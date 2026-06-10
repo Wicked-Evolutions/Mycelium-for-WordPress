@@ -1,0 +1,138 @@
+{
+  "_meta": {
+    "source_repo": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+    "version": "1.4.9",
+    "extraction_date": "2026-06-10",
+    "method": "static grep/AST-lite scan of *.php (excluding vendor/, tests/, bin/, releases/) for $reg->read|write|delete( with literal slug and direct wp_register_ability( with literal slug; comment/string aware; category and tier resolved per Registrar defaulting rules. Counts are static-extraction counts, not runtime registry counts (runtime depends on which target plugins are active and which modules are enabled).",
+    "total_call_sites": 12,
+    "distinct_slugs": 12,
+    "duplicate_slugs": {},
+    "ambiguities": [],
+    "expected_magnitude_note": "Expected 5+ mcp-adapter/* slugs. Found the 5 meta-tools plus 7 settings/* abilities (redaction/bucket safety settings), all registered in category 'mcp-adapter'. Total 12."
+  },
+  "abilities": [
+    {
+      "slug": "mcp-adapter/batch-execute",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "delete",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/BatchExecuteAbility.php",
+      "line": 32
+    },
+    {
+      "slug": "mcp-adapter/discover-abilities",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "read",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/DiscoverAbilitiesAbility.php",
+      "line": 36
+    },
+    {
+      "slug": "mcp-adapter/execute-ability",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "delete",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/ExecuteAbilityAbility.php",
+      "line": 39
+    },
+    {
+      "slug": "mcp-adapter/get-ability-info",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "read",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/GetAbilityInfoAbility.php",
+      "line": 36
+    },
+    {
+      "slug": "mcp-adapter/get-started",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "read",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/GetStartedAbility.php",
+      "line": 30
+    },
+    {
+      "slug": "settings/add-redaction-keyword",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "write",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 256
+    },
+    {
+      "slug": "settings/exempt-ability-from-bucket3",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "delete",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 585
+    },
+    {
+      "slug": "settings/get-redaction-list",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "read",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 187
+    },
+    {
+      "slug": "settings/remove-custom-keyword",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "write",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 329
+    },
+    {
+      "slug": "settings/remove-default-bucket3-keyword",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "delete",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 454
+    },
+    {
+      "slug": "settings/restore-redaction-defaults",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "write",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 402
+    },
+    {
+      "slug": "settings/unexempt-ability-from-bucket3",
+      "category": "mcp-adapter",
+      "tier": null,
+      "operation": "write",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "src/Abilities/Settings/SettingsAbilities.php",
+      "line": 714
+    }
+  ],
+  "category_counts": {
+    "mcp-adapter": 12
+  }
+}

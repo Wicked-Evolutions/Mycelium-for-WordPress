@@ -1,0 +1,3934 @@
+{
+  "_meta": {
+    "source_repo": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+    "version": "1.9.5",
+    "extraction_date": "2026-06-10",
+    "method": "static grep/AST-lite scan of *.php (excluding vendor/, tests/, bin/, releases/) for $reg->read|write|delete( with literal slug and direct wp_register_ability( with literal slug; comment/string aware; category and tier resolved per Registrar defaulting rules. Counts are static-extraction counts, not runtime registry counts (runtime depends on which target plugins are active and which modules are enabled).",
+    "total_call_sites": 389,
+    "distinct_slugs": 389,
+    "duplicate_slugs": {},
+    "ambiguities": [],
+    "expected_magnitude_note": "Expected magnitude given was ~137+ slugs (an older verified count from 2026-03-12 source). Static extraction of v1.9.5 finds 389 distinct slugs \u2014 the plugin has grown (suites: spectra, surecart, astra, presto-player; knowledge layer). 389 >= 137+, treated as growth, not extraction error."
+  },
+  "abilities": [
+    {
+      "slug": "astra/create-custom-layout",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/custom-layout-abilities.php",
+      "line": 184
+    },
+    {
+      "slug": "astra/create-page-header",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/page-header-abilities.php",
+      "line": 177
+    },
+    {
+      "slug": "astra/delete-custom-layout",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/custom-layout-abilities.php",
+      "line": 355
+    },
+    {
+      "slug": "astra/delete-page-header",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/page-header-abilities.php",
+      "line": 358
+    },
+    {
+      "slug": "astra/get-blog-config",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/blog-archive-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "astra/get-breadcrumb-config",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/breadcrumb-scroll-perf-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "astra/get-cpt-layout-defaults",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/blog-archive-abilities.php",
+      "line": 226
+    },
+    {
+      "slug": "astra/get-custom-layout",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/custom-layout-abilities.php",
+      "line": 117
+    },
+    {
+      "slug": "astra/get-design-tokens",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/settings-abilities.php",
+      "line": 25
+    },
+    {
+      "slug": "astra/get-footer-config",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/header-footer-abilities.php",
+      "line": 101
+    },
+    {
+      "slug": "astra/get-global-styles",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/global-styles-abilities.php",
+      "line": 23
+    },
+    {
+      "slug": "astra/get-header-config",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/header-footer-abilities.php",
+      "line": 25
+    },
+    {
+      "slug": "astra/get-layout-presets",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/layout-abilities.php",
+      "line": 169
+    },
+    {
+      "slug": "astra/get-option",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/settings-abilities.php",
+      "line": 142
+    },
+    {
+      "slug": "astra/get-page-header",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/page-header-abilities.php",
+      "line": 94
+    },
+    {
+      "slug": "astra/get-page-layout",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/layout-abilities.php",
+      "line": 24
+    },
+    {
+      "slug": "astra/get-performance-settings",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/breadcrumb-scroll-perf-abilities.php",
+      "line": 237
+    },
+    {
+      "slug": "astra/get-pro-settings",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/pro-abilities.php",
+      "line": 56
+    },
+    {
+      "slug": "astra/get-pro-status",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/pro-abilities.php",
+      "line": 24
+    },
+    {
+      "slug": "astra/get-scroll-to-top",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/breadcrumb-scroll-perf-abilities.php",
+      "line": 134
+    },
+    {
+      "slug": "astra/get-single-post-config",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/blog-archive-abilities.php",
+      "line": 154
+    },
+    {
+      "slug": "astra/list-custom-layouts",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/custom-layout-abilities.php",
+      "line": 26
+    },
+    {
+      "slug": "astra/list-page-headers",
+      "category": "astra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/page-header-abilities.php",
+      "line": 39
+    },
+    {
+      "slug": "astra/update-blog-config",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/blog-archive-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "astra/update-breadcrumb-config",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/breadcrumb-scroll-perf-abilities.php",
+      "line": 74
+    },
+    {
+      "slug": "astra/update-cpt-layout-defaults",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/blog-archive-abilities.php",
+      "line": 265
+    },
+    {
+      "slug": "astra/update-custom-layout",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/custom-layout-abilities.php",
+      "line": 266
+    },
+    {
+      "slug": "astra/update-design-tokens",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/settings-abilities.php",
+      "line": 265
+    },
+    {
+      "slug": "astra/update-footer-builder",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/header-footer-abilities.php",
+      "line": 256
+    },
+    {
+      "slug": "astra/update-global-styles",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/global-styles-abilities.php",
+      "line": 94
+    },
+    {
+      "slug": "astra/update-header-builder",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/header-footer-abilities.php",
+      "line": 147
+    },
+    {
+      "slug": "astra/update-option",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/settings-abilities.php",
+      "line": 184
+    },
+    {
+      "slug": "astra/update-page-header",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/page-header-abilities.php",
+      "line": 255
+    },
+    {
+      "slug": "astra/update-page-layout",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/layout-abilities.php",
+      "line": 62
+    },
+    {
+      "slug": "astra/update-pro-settings",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/pro-abilities.php",
+      "line": 225
+    },
+    {
+      "slug": "astra/update-scroll-to-top",
+      "category": "astra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "astra",
+      "source_file": "includes/suites/astra/breadcrumb-scroll-perf-abilities.php",
+      "line": 175
+    },
+    {
+      "slug": "blocks/append-inner",
+      "category": "blocks",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 497
+    },
+    {
+      "slug": "blocks/find-in-post",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 202
+    },
+    {
+      "slug": "blocks/find-nested",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 333
+    },
+    {
+      "slug": "blocks/get-at-path",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 296
+    },
+    {
+      "slug": "blocks/get-type",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 151
+    },
+    {
+      "slug": "blocks/insert",
+      "category": "blocks",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 565
+    },
+    {
+      "slug": "blocks/list-types",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 90
+    },
+    {
+      "slug": "blocks/parse",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "blocks/remove",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 669
+    },
+    {
+      "slug": "blocks/replace",
+      "category": "blocks",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 616
+    },
+    {
+      "slug": "blocks/serialize",
+      "category": "blocks",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 61
+    },
+    {
+      "slug": "blocks/update-at-path",
+      "category": "blocks",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 443
+    },
+    {
+      "slug": "blocks/update-attributes",
+      "category": "blocks",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "blocks",
+      "source_file": "includes/blocks-abilities.php",
+      "line": 386
+    },
+    {
+      "slug": "cache/delete-transient",
+      "category": "cache",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 256
+    },
+    {
+      "slug": "cache/flush",
+      "category": "cache",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 280
+    },
+    {
+      "slug": "cache/flush-page-cache",
+      "category": "cache",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 189
+    },
+    {
+      "slug": "cache/get-transient",
+      "category": "cache",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 87
+    },
+    {
+      "slug": "cache/list-transients",
+      "category": "cache",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "cache/object-cache-status",
+      "category": "cache",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 127
+    },
+    {
+      "slug": "cache/set-transient",
+      "category": "cache",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "cache",
+      "source_file": "includes/transients-abilities.php",
+      "line": 161
+    },
+    {
+      "slug": "comments/create",
+      "category": "comments",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "comments",
+      "source_file": "includes/comment-abilities.php",
+      "line": 183
+    },
+    {
+      "slug": "comments/delete",
+      "category": "comments",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "comments",
+      "source_file": "includes/comment-abilities.php",
+      "line": 338
+    },
+    {
+      "slug": "comments/get",
+      "category": "comments",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "comments",
+      "source_file": "includes/comment-abilities.php",
+      "line": 134
+    },
+    {
+      "slug": "comments/list",
+      "category": "comments",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "comments",
+      "source_file": "includes/comment-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "comments/update",
+      "category": "comments",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "comments",
+      "source_file": "includes/comment-abilities.php",
+      "line": 256
+    },
+    {
+      "slug": "content/append",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1165
+    },
+    {
+      "slug": "content/batch-update",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1428
+    },
+    {
+      "slug": "content/change-type",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1213
+    },
+    {
+      "slug": "content/clone-to-site",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1703
+    },
+    {
+      "slug": "content/create",
+      "category": "content",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 790
+    },
+    {
+      "slug": "content/create-from-file",
+      "category": "content",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 919
+    },
+    {
+      "slug": "content/delete",
+      "category": "content",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1543
+    },
+    {
+      "slug": "content/discover-types",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 530
+    },
+    {
+      "slug": "content/duplicate",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1588
+    },
+    {
+      "slug": "content/find-by-url",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 575
+    },
+    {
+      "slug": "content/get",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 132
+    },
+    {
+      "slug": "content/get-by-slug",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 620
+    },
+    {
+      "slug": "content/get-site-map",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 472
+    },
+    {
+      "slug": "content/get-snapshot",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 174
+    },
+    {
+      "slug": "content/get-text",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 324
+    },
+    {
+      "slug": "content/list",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "content/list-structure",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 373
+    },
+    {
+      "slug": "content/render-page",
+      "category": "content",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 679
+    },
+    {
+      "slug": "content/search-replace",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1307
+    },
+    {
+      "slug": "content/update",
+      "category": "content",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "content",
+      "source_file": "includes/content-abilities.php",
+      "line": 1083
+    },
+    {
+      "slug": "cron/create-event",
+      "category": "cron",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 176
+    },
+    {
+      "slug": "cron/delete-event",
+      "category": "cron",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 285
+    },
+    {
+      "slug": "cron/get-event",
+      "category": "cron",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 123
+    },
+    {
+      "slug": "cron/list-events",
+      "category": "cron",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "cron/list-schedules",
+      "category": "cron",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 96
+    },
+    {
+      "slug": "cron/run-event",
+      "category": "cron",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "cron",
+      "source_file": "includes/cron-abilities.php",
+      "line": 240
+    },
+    {
+      "slug": "diagnostic/content-health",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 201
+    },
+    {
+      "slug": "diagnostic/content-narrative",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 147
+    },
+    {
+      "slug": "diagnostic/environment-info",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 233
+    },
+    {
+      "slug": "diagnostic/multisite-map",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 173
+    },
+    {
+      "slug": "diagnostic/network-overview",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 42
+    },
+    {
+      "slug": "diagnostic/registered-assets",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 248
+    },
+    {
+      "slug": "diagnostic/security-posture",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 103
+    },
+    {
+      "slug": "diagnostic/site-overview",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "diagnostic/taxonomy-health",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 76
+    },
+    {
+      "slug": "diagnostic/theme-audit",
+      "category": "diagnostic",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "diagnostic",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 125
+    },
+    {
+      "slug": "editorial/content-samples",
+      "category": "editorial",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "editorial",
+      "source_file": "includes/editorial-abilities.php",
+      "line": 47
+    },
+    {
+      "slug": "editorial/site-voice",
+      "category": "editorial",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "editorial",
+      "source_file": "includes/editorial-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "filesystem/create-directory",
+      "category": "filesystem",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 351
+    },
+    {
+      "slug": "filesystem/delete-file",
+      "category": "filesystem",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 559
+    },
+    {
+      "slug": "filesystem/fetch-remote",
+      "category": "filesystem",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 459
+    },
+    {
+      "slug": "filesystem/list-directory",
+      "category": "filesystem",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 123
+    },
+    {
+      "slug": "filesystem/read-file",
+      "category": "filesystem",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 178
+    },
+    {
+      "slug": "filesystem/write-binary",
+      "category": "filesystem",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 402
+    },
+    {
+      "slug": "filesystem/write-file",
+      "category": "filesystem",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 224
+    },
+    {
+      "slug": "knowledge/add-observation",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 378
+    },
+    {
+      "slug": "knowledge/assign-tags",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 165
+    },
+    {
+      "slug": "knowledge/boot",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 526
+    },
+    {
+      "slug": "knowledge/create",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 92
+    },
+    {
+      "slug": "knowledge/create-tag",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "knowledge/delete",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 147
+    },
+    {
+      "slug": "knowledge/delete-session",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 331
+    },
+    {
+      "slug": "knowledge/delete-tag",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 141
+    },
+    {
+      "slug": "knowledge/fork",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 168
+    },
+    {
+      "slug": "knowledge/get",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 60
+    },
+    {
+      "slug": "knowledge/get-revisions",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 428
+    },
+    {
+      "slug": "knowledge/get-session",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 241
+    },
+    {
+      "slug": "knowledge/get-tag",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 51
+    },
+    {
+      "slug": "knowledge/list",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 39
+    },
+    {
+      "slug": "knowledge/list-observations",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 358
+    },
+    {
+      "slug": "knowledge/list-sessions",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 222
+    },
+    {
+      "slug": "knowledge/list-tags",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 30
+    },
+    {
+      "slug": "knowledge/log-session",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 266
+    },
+    {
+      "slug": "knowledge/resolve-observation",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 403
+    },
+    {
+      "slug": "knowledge/resource-site-identity",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 475
+    },
+    {
+      "slug": "knowledge/resource-site-state",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 501
+    },
+    {
+      "slug": "knowledge/restore-revision",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 451
+    },
+    {
+      "slug": "knowledge/search",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 193
+    },
+    {
+      "slug": "knowledge/unassign-tags",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 199
+    },
+    {
+      "slug": "knowledge/update",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 120
+    },
+    {
+      "slug": "knowledge/update-session",
+      "category": "knowledge",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-layer-abilities.php",
+      "line": 301
+    },
+    {
+      "slug": "knowledge/update-tag",
+      "category": "knowledge",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "knowledge",
+      "source_file": "includes/knowledge-tag-abilities.php",
+      "line": 112
+    },
+    {
+      "slug": "media/create",
+      "category": "media",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 186
+    },
+    {
+      "slug": "media/delete",
+      "category": "media",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 471
+    },
+    {
+      "slug": "media/get",
+      "category": "media",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 120
+    },
+    {
+      "slug": "media/list",
+      "category": "media",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "media/update",
+      "category": "media",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 402
+    },
+    {
+      "slug": "media/upload",
+      "category": "media",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "media",
+      "source_file": "includes/media-abilities.php",
+      "line": 284
+    },
+    {
+      "slug": "menus/add-menu-item",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 260
+    },
+    {
+      "slug": "menus/assign-location",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 461
+    },
+    {
+      "slug": "menus/create-menu",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 227
+    },
+    {
+      "slug": "menus/delete-menu",
+      "category": "menus",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 528
+    },
+    {
+      "slug": "menus/delete-menu-item",
+      "category": "menus",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 565
+    },
+    {
+      "slug": "menus/get-menu",
+      "category": "menus",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 135
+    },
+    {
+      "slug": "menus/list-locations",
+      "category": "menus",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 200
+    },
+    {
+      "slug": "menus/list-menu-items",
+      "category": "menus",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 168
+    },
+    {
+      "slug": "menus/list-menus",
+      "category": "menus",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 97
+    },
+    {
+      "slug": "menus/reorder-menu-items",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 412
+    },
+    {
+      "slug": "menus/unassign-location",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 497
+    },
+    {
+      "slug": "menus/update-menu-item",
+      "category": "menus",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "menus",
+      "source_file": "includes/menu-abilities.php",
+      "line": 349
+    },
+    {
+      "slug": "meta/delete-post-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 384
+    },
+    {
+      "slug": "meta/delete-term-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 412
+    },
+    {
+      "slug": "meta/delete-user-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 443
+    },
+    {
+      "slug": "meta/get-post-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 51
+    },
+    {
+      "slug": "meta/get-term-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 113
+    },
+    {
+      "slug": "meta/get-user-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 189
+    },
+    {
+      "slug": "meta/list-post-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "meta/list-registered",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 228
+    },
+    {
+      "slug": "meta/list-term-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 80
+    },
+    {
+      "slug": "meta/list-user-meta",
+      "category": "meta",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 145
+    },
+    {
+      "slug": "meta/update-post-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 280
+    },
+    {
+      "slug": "meta/update-term-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 310
+    },
+    {
+      "slug": "meta/update-user-meta",
+      "category": "meta",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "meta",
+      "source_file": "includes/meta-abilities.php",
+      "line": 343
+    },
+    {
+      "slug": "multisite/create-site",
+      "category": "multisite",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 188
+    },
+    {
+      "slug": "multisite/delete-site",
+      "category": "multisite",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 358
+    },
+    {
+      "slug": "multisite/get-network-settings",
+      "category": "multisite",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 163
+    },
+    {
+      "slug": "multisite/get-site",
+      "category": "multisite",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 112
+    },
+    {
+      "slug": "multisite/list-sites",
+      "category": "multisite",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 26
+    },
+    {
+      "slug": "multisite/update-site",
+      "category": "multisite",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "multisite",
+      "source_file": "includes/multisite-abilities.php",
+      "line": 273
+    },
+    {
+      "slug": "patterns/get",
+      "category": "patterns",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "patterns",
+      "source_file": "includes/patterns-abilities.php",
+      "line": 83
+    },
+    {
+      "slug": "patterns/list",
+      "category": "patterns",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "patterns",
+      "source_file": "includes/patterns-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "patterns/list-categories",
+      "category": "patterns",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "patterns",
+      "source_file": "includes/patterns-abilities.php",
+      "line": 139
+    },
+    {
+      "slug": "patterns/register",
+      "category": "patterns",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "patterns",
+      "source_file": "includes/patterns-abilities.php",
+      "line": 168
+    },
+    {
+      "slug": "patterns/unregister",
+      "category": "patterns",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "patterns",
+      "source_file": "includes/patterns-abilities.php",
+      "line": 215
+    },
+    {
+      "slug": "plugins/activate",
+      "category": "plugins",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 315
+    },
+    {
+      "slug": "plugins/deactivate",
+      "category": "plugins",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 378
+    },
+    {
+      "slug": "plugins/delete",
+      "category": "plugins",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 533
+    },
+    {
+      "slug": "plugins/get",
+      "category": "plugins",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 115
+    },
+    {
+      "slug": "plugins/install",
+      "category": "plugins",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 429
+    },
+    {
+      "slug": "plugins/list",
+      "category": "plugins",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "plugins/search-repository",
+      "category": "plugins",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "plugins",
+      "source_file": "includes/plugin-abilities.php",
+      "line": 177
+    },
+    {
+      "slug": "presto-player/create-audio-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/audio-preset-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "presto-player/create-email-collection",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/email-collection-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "presto-player/create-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/preset-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "presto-player/create-video",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 94
+    },
+    {
+      "slug": "presto-player/delete-audio-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/audio-preset-abilities.php",
+      "line": 289
+    },
+    {
+      "slug": "presto-player/delete-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/preset-abilities.php",
+      "line": 309
+    },
+    {
+      "slug": "presto-player/delete-video",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 243
+    },
+    {
+      "slug": "presto-player/get-audio-preset",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/audio-preset-abilities.php",
+      "line": 60
+    },
+    {
+      "slug": "presto-player/get-bunny-settings",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/bunny-abilities.php",
+      "line": 20
+    },
+    {
+      "slug": "presto-player/get-bunny-status",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/bunny-abilities.php",
+      "line": 35
+    },
+    {
+      "slug": "presto-player/get-email-collection",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/email-collection-abilities.php",
+      "line": 60
+    },
+    {
+      "slug": "presto-player/get-preset",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/preset-abilities.php",
+      "line": 60
+    },
+    {
+      "slug": "presto-player/get-settings",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/settings-abilities.php",
+      "line": 31
+    },
+    {
+      "slug": "presto-player/get-video",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 69
+    },
+    {
+      "slug": "presto-player/get-video-stats",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 274
+    },
+    {
+      "slug": "presto-player/get-webhook",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/webhook-abilities.php",
+      "line": 59
+    },
+    {
+      "slug": "presto-player/list-audio-presets",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/audio-preset-abilities.php",
+      "line": 20
+    },
+    {
+      "slug": "presto-player/list-email-collections",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/email-collection-abilities.php",
+      "line": 20
+    },
+    {
+      "slug": "presto-player/list-presets",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/preset-abilities.php",
+      "line": 20
+    },
+    {
+      "slug": "presto-player/list-setting-groups",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/settings-abilities.php",
+      "line": 56
+    },
+    {
+      "slug": "presto-player/list-videos",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 20
+    },
+    {
+      "slug": "presto-player/list-webhooks",
+      "category": "presto-player",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/webhook-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "presto-player/top-users",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 86
+    },
+    {
+      "slug": "presto-player/top-videos",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 58
+    },
+    {
+      "slug": "presto-player/update-audio-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/audio-preset-abilities.php",
+      "line": 179
+    },
+    {
+      "slug": "presto-player/update-email-collection",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/email-collection-abilities.php",
+      "line": 143
+    },
+    {
+      "slug": "presto-player/update-preset",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/preset-abilities.php",
+      "line": 195
+    },
+    {
+      "slug": "presto-player/update-setting",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/settings-abilities.php",
+      "line": 76
+    },
+    {
+      "slug": "presto-player/update-video",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/video-abilities.php",
+      "line": 164
+    },
+    {
+      "slug": "presto-player/user-video-stats",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 170
+    },
+    {
+      "slug": "presto-player/video-timeline",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 142
+    },
+    {
+      "slug": "presto-player/views-by-day",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 124
+    },
+    {
+      "slug": "presto-player/watch-time-by-day",
+      "category": "presto-player",
+      "tier": "pro",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "presto-player",
+      "source_file": "includes/suites/presto-player/analytics-abilities.php",
+      "line": 106
+    },
+    {
+      "slug": "rest/get-index",
+      "category": "rest",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rest",
+      "source_file": "includes/rest-discovery-abilities.php",
+      "line": 130
+    },
+    {
+      "slug": "rest/get-route-schema",
+      "category": "rest",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rest",
+      "source_file": "includes/rest-discovery-abilities.php",
+      "line": 84
+    },
+    {
+      "slug": "rest/list-namespaces",
+      "category": "rest",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rest",
+      "source_file": "includes/rest-discovery-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "rest/list-routes",
+      "category": "rest",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rest",
+      "source_file": "includes/rest-discovery-abilities.php",
+      "line": 38
+    },
+    {
+      "slug": "revisions/delete",
+      "category": "revisions",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "revisions",
+      "source_file": "includes/revision-abilities.php",
+      "line": 157
+    },
+    {
+      "slug": "revisions/get",
+      "category": "revisions",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "revisions",
+      "source_file": "includes/revision-abilities.php",
+      "line": 69
+    },
+    {
+      "slug": "revisions/list",
+      "category": "revisions",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "revisions",
+      "source_file": "includes/revision-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "revisions/purge",
+      "category": "revisions",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "revisions",
+      "source_file": "includes/revision-abilities.php",
+      "line": 199
+    },
+    {
+      "slug": "revisions/restore",
+      "category": "revisions",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "revisions",
+      "source_file": "includes/revision-abilities.php",
+      "line": 112
+    },
+    {
+      "slug": "rewrite/flush",
+      "category": "rewrite",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "rewrite",
+      "source_file": "includes/rewrite-abilities.php",
+      "line": 97
+    },
+    {
+      "slug": "rewrite/get-structure",
+      "category": "rewrite",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rewrite",
+      "source_file": "includes/rewrite-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "rewrite/list-rules",
+      "category": "rewrite",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "rewrite",
+      "source_file": "includes/rewrite-abilities.php",
+      "line": 46
+    },
+    {
+      "slug": "settings/delete",
+      "category": "settings",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 174
+    },
+    {
+      "slug": "settings/get",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 64
+    },
+    {
+      "slug": "settings/get-group",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 90
+    },
+    {
+      "slug": "settings/get-permalink-structure",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 119
+    },
+    {
+      "slug": "settings/list",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 43
+    },
+    {
+      "slug": "settings/update",
+      "category": "settings",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "settings",
+      "source_file": "includes/settings-abilities.php",
+      "line": 143
+    },
+    {
+      "slug": "site-health/info",
+      "category": "site-health",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "site-health",
+      "source_file": "includes/site-health-abilities.php",
+      "line": 258
+    },
+    {
+      "slug": "site-health/list-tests",
+      "category": "site-health",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "site-health",
+      "source_file": "includes/site-health-abilities.php",
+      "line": 58
+    },
+    {
+      "slug": "site-health/pulse",
+      "category": "site-health",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "site-health",
+      "source_file": "includes/site-health-abilities.php",
+      "line": 156
+    },
+    {
+      "slug": "site-health/run-test",
+      "category": "site-health",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "site-health",
+      "source_file": "includes/site-health-abilities.php",
+      "line": 86
+    },
+    {
+      "slug": "site-health/status",
+      "category": "site-health",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "site-health",
+      "source_file": "includes/site-health-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "spectra/build-image",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/image-abilities.php",
+      "line": 24
+    },
+    {
+      "slug": "spectra/create-reusable-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/reusable-block-abilities.php",
+      "line": 165
+    },
+    {
+      "slug": "spectra/delete-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-parser-abilities.php",
+      "line": 250
+    },
+    {
+      "slug": "spectra/delete-reusable-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/reusable-block-abilities.php",
+      "line": 313
+    },
+    {
+      "slug": "spectra/duplicate-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-operations-abilities.php",
+      "line": 218
+    },
+    {
+      "slug": "spectra/flush-caches",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/validation-abilities.php",
+      "line": 177
+    },
+    {
+      "slug": "spectra/get-asset-info",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/asset-abilities.php",
+      "line": 150
+    },
+    {
+      "slug": "spectra/get-block-css",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/inspection-abilities.php",
+      "line": 77
+    },
+    {
+      "slug": "spectra/get-page-blocks",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-parser-abilities.php",
+      "line": 28
+    },
+    {
+      "slug": "spectra/get-page-outline",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/inspection-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "spectra/get-reusable-block",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/reusable-block-abilities.php",
+      "line": 103
+    },
+    {
+      "slug": "spectra/get-settings",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/settings-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "spectra/get-theme-classes",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/inspection-abilities.php",
+      "line": 233
+    },
+    {
+      "slug": "spectra/insert-blocks",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-parser-abilities.php",
+      "line": 71
+    },
+    {
+      "slug": "spectra/list-patterns",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/settings-abilities.php",
+      "line": 173
+    },
+    {
+      "slug": "spectra/list-reusable-blocks",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/reusable-block-abilities.php",
+      "line": 29
+    },
+    {
+      "slug": "spectra/move-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-operations-abilities.php",
+      "line": 107
+    },
+    {
+      "slug": "spectra/regenerate-all-assets",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/asset-abilities.php",
+      "line": 73
+    },
+    {
+      "slug": "spectra/regenerate-assets",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/asset-abilities.php",
+      "line": 25
+    },
+    {
+      "slug": "spectra/update-block-attrs",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-operations-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "spectra/update-reusable-block",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/reusable-block-abilities.php",
+      "line": 232
+    },
+    {
+      "slug": "spectra/update-section",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/block-parser-abilities.php",
+      "line": 177
+    },
+    {
+      "slug": "spectra/update-settings",
+      "category": "spectra",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/settings-abilities.php",
+      "line": 109
+    },
+    {
+      "slug": "spectra/validate-markup",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/validation-abilities.php",
+      "line": 243
+    },
+    {
+      "slug": "spectra/validate-page",
+      "category": "spectra",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "spectra",
+      "source_file": "includes/suites/spectra/validation-abilities.php",
+      "line": 27
+    },
+    {
+      "slug": "suite/get-status",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "wp_register_ability",
+      "module": null,
+      "source_file": "includes/status-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "surecart/cancel-subscription",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 89
+    },
+    {
+      "slug": "surecart/complete-subscription",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 137
+    },
+    {
+      "slug": "surecart/create-coupon",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 79
+    },
+    {
+      "slug": "surecart/create-customer",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 177
+    },
+    {
+      "slug": "surecart/create-fulfillment",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 79
+    },
+    {
+      "slug": "surecart/create-price",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 303
+    },
+    {
+      "slug": "surecart/create-product",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 87
+    },
+    {
+      "slug": "surecart/create-product-collection",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 484
+    },
+    {
+      "slug": "surecart/create-promotion",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 230
+    },
+    {
+      "slug": "surecart/create-refund",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 138
+    },
+    {
+      "slug": "surecart/create-webhook",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/webhook-abilities.php",
+      "line": 70
+    },
+    {
+      "slug": "surecart/delete-coupon",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 149
+    },
+    {
+      "slug": "surecart/delete-customer",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 209
+    },
+    {
+      "slug": "surecart/delete-price",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 377
+    },
+    {
+      "slug": "surecart/delete-product",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 156
+    },
+    {
+      "slug": "surecart/delete-product-collection",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 542
+    },
+    {
+      "slug": "surecart/delete-webhook",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/webhook-abilities.php",
+      "line": 104
+    },
+    {
+      "slug": "surecart/duplicate-product",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 566
+    },
+    {
+      "slug": "surecart/find-customer-by-email",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 149
+    },
+    {
+      "slug": "surecart/get-account",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/get-brand",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 39
+    },
+    {
+      "slug": "surecart/get-charge",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 57
+    },
+    {
+      "slug": "surecart/get-checkout",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 145
+    },
+    {
+      "slug": "surecart/get-coupon",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 55
+    },
+    {
+      "slug": "surecart/get-customer",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 54
+    },
+    {
+      "slug": "surecart/get-customer-portal-protocol",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 124
+    },
+    {
+      "slug": "surecart/get-fulfillment",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 55
+    },
+    {
+      "slug": "surecart/get-invoice",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 226
+    },
+    {
+      "slug": "surecart/get-license",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/license-abilities.php",
+      "line": 57
+    },
+    {
+      "slug": "surecart/get-order",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 59
+    },
+    {
+      "slug": "surecart/get-order-protocol",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 107
+    },
+    {
+      "slug": "surecart/get-order-stats",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 170
+    },
+    {
+      "slug": "surecart/get-price",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 279
+    },
+    {
+      "slug": "surecart/get-product",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 62
+    },
+    {
+      "slug": "surecart/get-product-collection",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 460
+    },
+    {
+      "slug": "surecart/get-promotion",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 206
+    },
+    {
+      "slug": "surecart/get-purchase",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 255
+    },
+    {
+      "slug": "surecart/get-refund",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 114
+    },
+    {
+      "slug": "surecart/get-return-request",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 146
+    },
+    {
+      "slug": "surecart/get-shipping-protocol",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 73
+    },
+    {
+      "slug": "surecart/get-statistics",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/extras-abilities.php",
+      "line": 70
+    },
+    {
+      "slug": "surecart/get-subscription",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 64
+    },
+    {
+      "slug": "surecart/get-subscription-protocol",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 90
+    },
+    {
+      "slug": "surecart/get-subscription-stats",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 185
+    },
+    {
+      "slug": "surecart/get-tax-protocol",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 56
+    },
+    {
+      "slug": "surecart/get-variant",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 401
+    },
+    {
+      "slug": "surecart/get-webhook",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/webhook-abilities.php",
+      "line": 46
+    },
+    {
+      "slug": "surecart/invoke-purchase",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 304
+    },
+    {
+      "slug": "surecart/list-abandoned-checkouts",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 208
+    },
+    {
+      "slug": "surecart/list-activations",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/license-abilities.php",
+      "line": 81
+    },
+    {
+      "slug": "surecart/list-affiliations",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/extras-abilities.php",
+      "line": 111
+    },
+    {
+      "slug": "surecart/list-bumps",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/extras-abilities.php",
+      "line": 46
+    },
+    {
+      "slug": "surecart/list-charges",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-checkouts",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 112
+    },
+    {
+      "slug": "surecart/list-collections",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 254
+    },
+    {
+      "slug": "surecart/list-coupons",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-customers",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "surecart/list-downloads",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/license-abilities.php",
+      "line": 114
+    },
+    {
+      "slug": "surecart/list-fulfillments",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-invoices",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 193
+    },
+    {
+      "slug": "surecart/list-licenses",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/license-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-orders",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "surecart/list-payment-intents",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 168
+    },
+    {
+      "slug": "surecart/list-prices",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 180
+    },
+    {
+      "slug": "surecart/list-processors",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/settings-abilities.php",
+      "line": 141
+    },
+    {
+      "slug": "surecart/list-products",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-promotions",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 173
+    },
+    {
+      "slug": "surecart/list-purchases",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 113
+    },
+    {
+      "slug": "surecart/list-referrals",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/extras-abilities.php",
+      "line": 136
+    },
+    {
+      "slug": "surecart/list-refunds",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/payment-abilities.php",
+      "line": 81
+    },
+    {
+      "slug": "surecart/list-return-reasons",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 170
+    },
+    {
+      "slug": "surecart/list-return-requests",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/fulfillment-abilities.php",
+      "line": 111
+    },
+    {
+      "slug": "surecart/list-shipping-methods",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/shipping-abilities.php",
+      "line": 46
+    },
+    {
+      "slug": "surecart/list-shipping-profiles",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/shipping-abilities.php",
+      "line": 94
+    },
+    {
+      "slug": "surecart/list-shipping-rates",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/shipping-abilities.php",
+      "line": 70
+    },
+    {
+      "slug": "surecart/list-shipping-zones",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/shipping-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-subscriptions",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-upsell-funnels",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/extras-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/list-variant-options",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 425
+    },
+    {
+      "slug": "surecart/list-variants",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 219
+    },
+    {
+      "slug": "surecart/list-webhooks",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/webhook-abilities.php",
+      "line": 22
+    },
+    {
+      "slug": "surecart/preview-upcoming-period",
+      "category": "surecart",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 223
+    },
+    {
+      "slug": "surecart/renew-subscription",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 161
+    },
+    {
+      "slug": "surecart/restore-subscription",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 113
+    },
+    {
+      "slug": "surecart/revoke-purchase",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/subscription-abilities.php",
+      "line": 280
+    },
+    {
+      "slug": "surecart/update-coupon",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/coupon-abilities.php",
+      "line": 117
+    },
+    {
+      "slug": "surecart/update-customer",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/customer-abilities.php",
+      "line": 79
+    },
+    {
+      "slug": "surecart/update-order",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/order-abilities.php",
+      "line": 84
+    },
+    {
+      "slug": "surecart/update-price",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 345
+    },
+    {
+      "slug": "surecart/update-product",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 121
+    },
+    {
+      "slug": "surecart/update-product-collection",
+      "category": "surecart",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "surecart",
+      "source_file": "includes/suites/surecart/product-abilities.php",
+      "line": 512
+    },
+    {
+      "slug": "taxonomies/assign-to-content",
+      "category": "taxonomies",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 405
+    },
+    {
+      "slug": "taxonomies/batch-assign",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 466
+    },
+    {
+      "slug": "taxonomies/create-term",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 268
+    },
+    {
+      "slug": "taxonomies/delete-term",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 574
+    },
+    {
+      "slug": "taxonomies/discover",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "taxonomies/get-content-terms",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 192
+    },
+    {
+      "slug": "taxonomies/get-term",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 153
+    },
+    {
+      "slug": "taxonomies/list-terms",
+      "category": "taxonomies",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 65
+    },
+    {
+      "slug": "taxonomies/update-term",
+      "category": "taxonomies",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "taxonomies",
+      "source_file": "includes/taxonomy-abilities.php",
+      "line": 336
+    },
+    {
+      "slug": "theme/update-asset",
+      "category": "filesystem",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "filesystem",
+      "source_file": "includes/filesystem-abilities.php",
+      "line": 280
+    },
+    {
+      "slug": "themes/activate",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 291
+    },
+    {
+      "slug": "themes/delete",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 503
+    },
+    {
+      "slug": "themes/delete-mod",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 548
+    },
+    {
+      "slug": "themes/dequeue-asset",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/theme-enqueue-abilities.php",
+      "line": 247
+    },
+    {
+      "slug": "themes/design-snapshot",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 187
+    },
+    {
+      "slug": "themes/enqueue-asset",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/theme-enqueue-abilities.php",
+      "line": 113
+    },
+    {
+      "slug": "themes/get-active",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 51
+    },
+    {
+      "slug": "themes/get-mod",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 113
+    },
+    {
+      "slug": "themes/get-theme-json",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 140
+    },
+    {
+      "slug": "themes/install",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 328
+    },
+    {
+      "slug": "themes/list",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 19
+    },
+    {
+      "slug": "themes/list-enqueued-assets",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/theme-enqueue-abilities.php",
+      "line": 300
+    },
+    {
+      "slug": "themes/list-mods",
+      "category": "themes",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 85
+    },
+    {
+      "slug": "themes/set-mod",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 414
+    },
+    {
+      "slug": "themes/set-mods-batch",
+      "category": "themes",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "themes",
+      "source_file": "includes/themes-abilities.php",
+      "line": 458
+    },
+    {
+      "slug": "users/create",
+      "category": "users",
+      "tier": "free",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 181
+    },
+    {
+      "slug": "users/create-app-password",
+      "category": "users",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 489
+    },
+    {
+      "slug": "users/delete",
+      "category": "users",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 384
+    },
+    {
+      "slug": "users/delete-all-app-passwords",
+      "category": "users",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 589
+    },
+    {
+      "slug": "users/delete-app-password",
+      "category": "users",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 546
+    },
+    {
+      "slug": "users/get",
+      "category": "users",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 116
+    },
+    {
+      "slug": "users/list",
+      "category": "users",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 21
+    },
+    {
+      "slug": "users/list-app-passwords",
+      "category": "users",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 429
+    },
+    {
+      "slug": "users/update",
+      "category": "users",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "users",
+      "source_file": "includes/user-abilities.php",
+      "line": 276
+    }
+  ],
+  "category_counts": {
+    "astra": 36,
+    "blocks": 13,
+    "cache": 7,
+    "comments": 5,
+    "content": 20,
+    "cron": 6,
+    "diagnostic": 10,
+    "editorial": 2,
+    "filesystem": 8,
+    "knowledge": 27,
+    "media": 6,
+    "menus": 12,
+    "meta": 13,
+    "multisite": 6,
+    "patterns": 5,
+    "plugins": 7,
+    "presto-player": 33,
+    "rest": 4,
+    "revisions": 5,
+    "rewrite": 3,
+    "settings": 7,
+    "site-health": 5,
+    "spectra": 25,
+    "surecart": 91,
+    "taxonomies": 9,
+    "themes": 15,
+    "users": 9
+  }
+}

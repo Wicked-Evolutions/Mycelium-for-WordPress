@@ -1,0 +1,101 @@
+{
+  "_meta": {
+    "source_repos": {
+      "abilities-for-ai": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+        "version": "1.9.5"
+      },
+      "abilities-for-fluent-plugins": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-fluent-plugins",
+        "version": "1.2.0"
+      },
+      "abilities-mcp-adapter": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+        "version": "1.4.9"
+      }
+    },
+    "extraction_date": "2026-06-10",
+    "method": "Read from abilities-for-ai v1.9.5: src/Knowledge/Schema.php (get_sql CREATE TABLE list, VERSION/VERSION_KEY consts) and src/Knowledge/REST/*.php controllers ($namespace, $rest_base, register_rest_route calls)."
+  },
+  "tables": {
+    "note": "All tables use $wpdb->prefix; created via dbDelta() in Schema::up(). Schema VERSION '0.7.0', option key 'kl_schema_version'.",
+    "list": [
+      "{prefix}kl_documents",
+      "{prefix}kl_sessions",
+      "{prefix}kl_observations",
+      "{prefix}kl_meta",
+      "{prefix}kl_revisions",
+      "{prefix}kl_tags",
+      "{prefix}kl_activity",
+      "{prefix}kl_boundary",
+      "{prefix}kl_taggables"
+    ],
+    "source_file": "src/Knowledge/Schema.php"
+  },
+  "rest_namespace": "abilities-kl/v1",
+  "rest_routes": [
+    {
+      "controller": "src/Knowledge/REST/DocumentsController.php",
+      "rest_base": "documents",
+      "routes": [
+        "/wp-json/abilities-kl/v1/documents",
+        "/wp-json/abilities-kl/v1/documents/(?P<id>[\\d]+)",
+        "/wp-json/abilities-kl/v1/documents/(?P<id>[\\d]+)/fork",
+        "/wp-json/abilities-kl/v1/documents/(?P<id>[\\d]+)/revisions",
+        "/wp-json/abilities-kl/v1/documents/(?P<id>[\\d]+)/restore/(?P<version>[\\d]+)",
+        "/wp-json/abilities-kl/v1/documents/bulk-action",
+        "/wp-json/abilities-kl/v1/documents/(?P<id>[\\d]+)/publish"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/TagsController.php",
+      "rest_base": "tags",
+      "routes": [
+        "/wp-json/abilities-kl/v1/tags",
+        "/wp-json/abilities-kl/v1/tags/(?P<id>[\\d]+)",
+        "/wp-json/abilities-kl/v1/tags/bulk"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/SessionsController.php",
+      "rest_base": "sessions",
+      "routes": [
+        "/wp-json/abilities-kl/v1/sessions",
+        "/wp-json/abilities-kl/v1/sessions/(?P<id>[\\d]+)"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/ObservationsController.php",
+      "rest_base": "observations",
+      "routes": [
+        "/wp-json/abilities-kl/v1/observations",
+        "/wp-json/abilities-kl/v1/observations/(?P<id>[\\d]+)/resolve",
+        "/wp-json/abilities-kl/v1/observations/bulk-action"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/ActivityController.php",
+      "rest_base": "activity",
+      "routes": [
+        "/wp-json/abilities-kl/v1/activity",
+        "/wp-json/abilities-kl/v1/activity/stats"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/BoundaryController.php",
+      "rest_base": "boundary",
+      "routes": [
+        "/wp-json/abilities-kl/v1/boundary",
+        "/wp-json/abilities-kl/v1/boundary/stats",
+        "/wp-json/abilities-kl/v1/timeline"
+      ]
+    },
+    {
+      "controller": "src/Knowledge/REST/DashboardController.php",
+      "rest_base": "dashboard",
+      "routes": [
+        "/wp-json/abilities-kl/v1/dashboard/stats"
+      ]
+    }
+  ]
+}

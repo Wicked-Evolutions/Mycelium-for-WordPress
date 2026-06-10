@@ -1,0 +1,322 @@
+{
+  "_meta": {
+    "source_repos": {
+      "abilities-for-ai": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+        "version": "1.9.5"
+      },
+      "abilities-for-fluent-plugins": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-fluent-plugins",
+        "version": "1.2.0"
+      },
+      "abilities-mcp-adapter": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+        "version": "1.4.9"
+      }
+    },
+    "extraction_date": "2026-06-10",
+    "method": "grep wp_register_ability_category across all three repos (excluding vendor/, tests/); guards read from surrounding conditionals in includes/ability-categories.php. Fluent category registration is unconditional (module gating happens at ability-registration level, not category level).",
+    "notes": [
+      "abilities-for-ai includes/suites/TEMPLATE-loader.php mentions wp_register_ability_category only in comments (template file, no runtime registration).",
+      "abilities-for-fluent-plugins includes/player/abilities.php contains a second, defensive registration of 'fluent-player' on the same hook at priority 5 (idempotent duplicate of the canonical entry in includes/ability-categories.php), guarded by function_exists( 'wp_register_ability_category' ).",
+      "Total distinct category slugs: 27 (abilities-for-ai) + 14 (abilities-for-fluent-plugins) + 1 (abilities-mcp-adapter) = 42."
+    ],
+    "total_distinct_categories": 42
+  },
+  "categories": [
+    {
+      "slug": "content",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "taxonomies",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "plugins",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "media",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "users",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "comments",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "menus",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "blocks",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "patterns",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "meta",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "settings",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "site-health",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "cache",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "cron",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "themes",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "rest",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "rewrite",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "filesystem",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "revisions",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "multisite",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "diagnostic",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "editorial",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "presto-player",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": "class_exists( 'PrestoPlayer\\Plugin' )"
+    },
+    {
+      "slug": "spectra",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": "class_exists( 'UAGB_Loader' )"
+    },
+    {
+      "slug": "surecart",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": "defined( 'SURECART_PLUGIN_FILE' )"
+    },
+    {
+      "slug": "astra",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": "defined( 'ASTRA_THEME_VERSION' )"
+    },
+    {
+      "slug": "knowledge",
+      "repo": "abilities-for-ai",
+      "source_file": "includes/knowledge-abilities.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-crm",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-community",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-forms",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-support",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-boards",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-booking",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-smtp",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-auth",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-snippets",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-messaging",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-cart",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-affiliate",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent-player",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "fluent",
+      "repo": "abilities-for-fluent-plugins",
+      "source_file": "includes/ability-categories.php",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    },
+    {
+      "slug": "mcp-adapter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpAdapter.php (register_default_category())",
+      "hook": "wp_abilities_api_categories_init",
+      "detection_guard": null
+    }
+  ]
+}

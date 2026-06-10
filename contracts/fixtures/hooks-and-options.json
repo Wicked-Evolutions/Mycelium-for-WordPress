@@ -1,0 +1,295 @@
+{
+  "_meta": {
+    "source_repos": {
+      "abilities-for-ai": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+        "version": "1.9.5"
+      },
+      "abilities-for-fluent-plugins": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-fluent-plugins",
+        "version": "1.2.0"
+      },
+      "abilities-mcp-adapter": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+        "version": "1.4.9"
+      }
+    },
+    "extraction_date": "2026-06-10",
+    "method": "grep do_action/apply_filters for prefixes mcp_adapter_*, abilities_mcp_*, wp_abilities_* across all three repos (vendor/tests excluded); option keys located by grepping the literal names. Static extraction; line numbers are v-pinned to the versions above.",
+    "notes": [
+      "abilities-for-ai and abilities-for-fluent-plugins fire NO hooks matching the three prefixes in shipped code (the only do_action('wp_abilities_api_init') calls are in Fluent's tests/). Both plugins CONSUME wp_abilities_api_init and wp_abilities_api_categories_init (WP core hooks) via add_action \u2014 consumption sites are not enumerated here, only fired hooks.",
+      "The adapter additionally stores many abilities_mcp_* settings options (redaction keywords/buckets, rate limits, trusted proxy, cloudflare IPs, allowed origins) in src/Settings/ and src/RateLimit/; the option-name inventory here covers only the keys the Stage 0 plan names. The wider abilities_mcp_* settings surface is visible in src/Settings/SafetySettingsRepository.php and src/RateLimit/."
+    ]
+  },
+  "fired_hooks": [
+    {
+      "name": "mcp_adapter_init",
+      "kind": "action",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpAdapter.php",
+      "line": 89,
+      "note": "fires with adapter instance after bootstrap"
+    },
+    {
+      "name": "mcp_adapter_register_observability",
+      "kind": "action",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpAdapter.php",
+      "line": 95,
+      "note": "fires with adapter instance"
+    },
+    {
+      "name": "mcp_adapter_boundary_event",
+      "kind": "action",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Infrastructure/Observability/BoundaryEventEmitter.php",
+      "line": 101,
+      "note": "also fired from src/Auth/OAuth/helpers.php:97; args: event, tags/sanitized, duration_ms"
+    },
+    {
+      "name": "mcp_adapter_create_default_server",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpAdapter.php",
+      "line": 298,
+      "note": "default true"
+    },
+    {
+      "name": "mcp_adapter_default_server_config",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Servers/DefaultServerFactory.php",
+      "line": 75,
+      "note": "default: WordPress defaults array"
+    },
+    {
+      "name": "mcp_adapter_default_transport_permission_user_capability",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Transport/HttpTransport.php",
+      "line": 230,
+      "note": "default 'read'"
+    },
+    {
+      "name": "mcp_adapter_get_started_capability",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Abilities/GetStartedAbility.php",
+      "line": 101,
+      "note": "default 'read'"
+    },
+    {
+      "name": "mcp_adapter_discover_abilities_capability",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Abilities/DiscoverAbilitiesAbility.php",
+      "line": 139,
+      "note": "default 'read'"
+    },
+    {
+      "name": "mcp_adapter_get_ability_info_capability",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Abilities/GetAbilityInfoAbility.php",
+      "line": 129,
+      "note": "default 'read'"
+    },
+    {
+      "name": "mcp_adapter_execute_ability_capability",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Abilities/ExecuteAbilityAbility.php",
+      "line": 162,
+      "note": "default 'read'"
+    },
+    {
+      "name": "mcp_adapter_enable_stdio_transport",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Cli/StdioServerBridge.php",
+      "line": 75,
+      "note": "default true"
+    },
+    {
+      "name": "mcp_adapter_session_max_per_user",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Transport/Infrastructure/SessionManager.php",
+      "line": 129,
+      "note": "default DEFAULT_MAX_SESSIONS"
+    },
+    {
+      "name": "mcp_adapter_session_inactivity_timeout",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Transport/Infrastructure/SessionManager.php",
+      "line": 130,
+      "note": "default DEFAULT_INACTIVITY_TIMEOUT"
+    },
+    {
+      "name": "mcp_adapter_request_rate_limit",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/RateLimit/RateLimiter.php",
+      "line": 180,
+      "note": "default null verdict; args: method, tags"
+    },
+    {
+      "name": "mcp_adapter_validation_enabled",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpServer.php",
+      "line": 159,
+      "note": "default false"
+    },
+    {
+      "name": "mcp_adapter_observability_record_component_registration",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Core/McpComponentRegistry.php",
+      "line": 108,
+      "note": "default false"
+    },
+    {
+      "name": "abilities_mcp_allowed_origins",
+      "kind": "filter",
+      "repo": "abilities-mcp-adapter",
+      "source_file": "src/Transport/Infrastructure/OriginValidator.php",
+      "line": 88,
+      "note": "default origins array; args: request"
+    }
+  ],
+  "options": [
+    {
+      "name": "abilities_for_ai_permissions",
+      "repo": "abilities-for-ai",
+      "used_in": [
+        "abilities-for-ai.php",
+        "includes/permissions.php",
+        "includes/helpers.php",
+        "includes/diagnostic-abilities.php"
+      ],
+      "note": "per-module read/write/delete permission toggles; read by abilities_for_ai_get_permissions() / abilities_for_ai_ability_enabled()"
+    },
+    {
+      "name": "fluent_abilities_enabled_modules",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "abilities-for-fluent-plugins.php",
+        "includes/security.php",
+        "admin/dashboard.php"
+      ],
+      "note": "site option listing enabled modules; auto-detect only on fresh installs"
+    },
+    {
+      "name": "wp_abilities_suite_permissions",
+      "repo": null,
+      "used_in": [],
+      "note": "REQUESTED KEY NOT FOUND in any repo at these versions. Zero occurrences (vendor and tests included in the check). Superseded by abilities_for_ai_permissions; treat references to it in older docs/memory as stale."
+    },
+    {
+      "name": "abilities_for_ai_license_key",
+      "repo": "abilities-for-ai",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "license option; sibling: abilities_for_ai_license_scope (same file); abilities_for_ai_license_nonce is a nonce action name in admin/dashboard.php, not an option"
+    },
+    {
+      "name": "abilities_for_ai_license_scope",
+      "repo": "abilities-for-ai",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "license scope option"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_license_key",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "license option family in the same file: wkdevo_abilities_fluent_license_scope, _pro_status, _product_id, _activation_hash, _last_valid_ts"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_license_scope",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "license scope"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_pro_status",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "pro status cache"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_product_id",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "licensed product id"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_activation_hash",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "activation hash"
+    },
+    {
+      "name": "wkdevo_abilities_fluent_last_valid_ts",
+      "repo": "abilities-for-fluent-plugins",
+      "used_in": [
+        "includes/license-manager.php"
+      ],
+      "note": "last validation timestamp"
+    },
+    {
+      "name": "abilities_mcp_adapter_license_key",
+      "repo": "abilities-mcp-adapter",
+      "used_in": [
+        "includes/class-license-manager.php"
+      ],
+      "note": "license option family: _license_scope, _license_status in same file"
+    },
+    {
+      "name": "abilities_mcp_adapter_license_scope",
+      "repo": "abilities-mcp-adapter",
+      "used_in": [
+        "includes/class-license-manager.php"
+      ],
+      "note": "license scope"
+    },
+    {
+      "name": "abilities_mcp_adapter_license_status",
+      "repo": "abilities-mcp-adapter",
+      "used_in": [
+        "includes/class-license-manager.php"
+      ],
+      "note": "license status"
+    },
+    {
+      "name": "kl_schema_version",
+      "repo": "abilities-for-ai",
+      "used_in": [
+        "src/Knowledge/Schema.php (VERSION_KEY const)"
+      ],
+      "note": "Knowledge Layer schema version option; current VERSION = '0.7.0'"
+    },
+    {
+      "name": "abilities_oauth_db_version",
+      "repo": "abilities-mcp-adapter",
+      "used_in": [
+        "src/Auth/OAuth/AuthorizationServer.php (maybe_run_migration)"
+      ],
+      "note": "OAuth table schema version; current value '1.2.0'"
+    }
+  ]
+}

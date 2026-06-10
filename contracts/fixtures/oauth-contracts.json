@@ -1,0 +1,137 @@
+{
+  "_meta": {
+    "source_repos": {
+      "abilities-for-ai": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+        "version": "1.9.5"
+      },
+      "abilities-for-fluent-plugins": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-fluent-plugins",
+        "version": "1.2.0"
+      },
+      "abilities-mcp-adapter": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+        "version": "1.4.9"
+      }
+    },
+    "extraction_date": "2026-06-10",
+    "method": "Read from abilities-mcp-adapter v1.4.9 source: src/Auth/OAuth/AuthorizationServer.php (tables, schema option, routes), src/Auth/OAuth/DiscoveryEndpoints.php (advertised metadata), src/Auth/OAuth/McpResourcePath.php (MCP REST path constants), src/Transport/HttpTransport.php (MCP endpoint methods), src/Handlers/Initialize/InitializeHandler.php (protocol versions)."
+  },
+  "oauth_tables": {
+    "note": "All four tables use $wpdb->prefix; created/updated via dbDelta() in AuthorizationServer::run_migration() (InnoDB).",
+    "tables": [
+      "{prefix}kl_oauth_clients",
+      "{prefix}kl_oauth_codes",
+      "{prefix}kl_oauth_tokens",
+      "{prefix}kl_oauth_refresh_tokens"
+    ],
+    "source_file": "src/Auth/OAuth/AuthorizationServer.php (run_migration)"
+  },
+  "schema_version_option": {
+    "option_name": "abilities_oauth_db_version",
+    "current_value": "1.2.0",
+    "history": {
+      "1.0.0": "initial four-table schema",
+      "1.1.0": "refresh replay blob columns (C-2)",
+      "1.2.0": "selected_role on codes / access tokens / refresh tokens (#88)"
+    },
+    "source_file": "src/Auth/OAuth/AuthorizationServer.php (maybe_run_migration, line ~98)"
+  },
+  "well_known_endpoints": [
+    {
+      "path": "/.well-known/oauth-protected-resource",
+      "rfc": "RFC 9728",
+      "served_by": "pre-WP interception in AuthorizationServer (priority-0 hook), DiscoveryEndpoints serves the body",
+      "multisite": "path-style subsite suffix variants supported, e.g. /.well-known/oauth-protected-resource/sub2"
+    },
+    {
+      "path": "/.well-known/oauth-authorization-server",
+      "rfc": "RFC 8414",
+      "served_by": "pre-WP interception in AuthorizationServer; DiscoveryEndpoints::as_metadata()",
+      "multisite": "suffix variants supported"
+    },
+    {
+      "path": "/.well-known/openid-configuration",
+      "rfc": "OIDC discovery fallback",
+      "served_by": "pre-WP interception; same metadata body as RFC 8414 endpoint; also matches /sub2/.well-known/openid-configuration prefix form",
+      "multisite": "suffix and prefix variants supported"
+    }
+  ],
+  "oauth_endpoints": [
+    {
+      "path": "/oauth/authorize",
+      "transport": "pre-WP interception (any path ending in /oauth/authorize; leading multisite prefix extracted)",
+      "handler": "src/Auth/OAuth/Endpoints/AuthorizeEndpoint.php"
+    },
+    {
+      "path": "/wp-json/mcp/oauth/register",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "transport": "register_rest_route( 'mcp', '/oauth/register' )",
+      "handler": "src/Auth/OAuth/Endpoints/RegisterEndpoint.php (DCR)"
+    },
+    {
+      "path": "/wp-json/mcp/oauth/token",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "transport": "register_rest_route( 'mcp', '/oauth/token' )",
+      "handler": "src/Auth/OAuth/Endpoints/TokenEndpoint.php"
+    },
+    {
+      "path": "/wp-json/mcp/oauth/revoke",
+      "methods": [
+        "GET",
+        "POST"
+      ],
+      "transport": "register_rest_route( 'mcp', '/oauth/revoke' )",
+      "handler": "src/Auth/OAuth/Endpoints/RevokeEndpoint.php"
+    }
+  ],
+  "mcp_endpoint": {
+    "path": "/wp-json/mcp/abilities-mcp-adapter-default-server",
+    "rest_namespace": "mcp",
+    "route": "abilities-mcp-adapter-default-server",
+    "methods": [
+      "POST",
+      "GET",
+      "DELETE",
+      "OPTIONS"
+    ],
+    "methods_note": "POST = JSON-RPC, GET = SSE stream, DELETE = session termination, OPTIONS = CORS preflight",
+    "constants_source": "src/Auth/OAuth/McpResourcePath.php (REST_NAMESPACE, ROUTE, PATH, LEADING_SLASH_PATH)",
+    "registration_source": "src/Transport/HttpTransport.php (register_routes)",
+    "plain_permalinks_form": "?rest_route=/mcp/abilities-mcp-adapter-default-server"
+  },
+  "advertised_metadata": {
+    "note": "DiscoveryEndpoints::as_metadata() advertises these endpoint URLs ({issuer} = site origin [+ multisite path prefix], {base} = OAuth REST base, i.e. {issuer}/wp-json/mcp).",
+    "authorization_endpoint": "{issuer}/oauth/authorize",
+    "token_endpoint": "{base}/oauth/token",
+    "registration_endpoint": "{base}/oauth/register",
+    "revocation_endpoint": "{base}/oauth/revoke",
+    "response_types_supported": [
+      "code"
+    ],
+    "grant_types_supported": [
+      "authorization_code",
+      "refresh_token"
+    ],
+    "code_challenge_methods_supported": [
+      "S256"
+    ],
+    "token_endpoint_auth_methods_supported": [
+      "none"
+    ]
+  },
+  "mcp_protocol_versions": {
+    "supported_versions": [
+      "2025-06-18",
+      "2025-11-25"
+    ],
+    "source_file": "src/Handlers/Initialize/InitializeHandler.php (SUPPORTED_VERSIONS const, line 44)",
+    "negotiation": "server reflects the client's requested version if supported, else falls back to the latest supported version"
+  }
+}

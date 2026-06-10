@@ -1,0 +1,632 @@
+{
+  "_meta": {
+    "source_repos": {
+      "abilities-for-ai": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+        "version": "1.9.5"
+      },
+      "abilities-for-fluent-plugins": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-fluent-plugins",
+        "version": "1.2.0"
+      },
+      "abilities-mcp-adapter": {
+        "path": "/Users/wicked/dev/repos/wicked-evolutions/abilities-mcp-adapter",
+        "version": "1.4.9"
+      }
+    },
+    "extraction_date": "2026-06-10",
+    "method": "grep '^function fluent_abilities_' / '^function abilities_for_ai_' over includes/ + main plugin file (vendor/tests excluded); class aliases read directly from includes/compat.php in both repos. These global function names and class aliases are load-bearing for module files and any third-party code calling into the plugins; a merged plugin must keep them defined.",
+    "notes": [
+      "Neither compat.php contains procedural function aliases yet \u2014 each contains exactly one class_alias. Both files are the designated canonical migration points for future renames.",
+      "abilities-for-fluent-plugins includes/class-registrar.php still defines a legacy non-namespaced Fluent_Abilities_Registrar class but is NOT require'd by the main plugin file (dead file as of v1.2.0); the live class comes from src/Core/Registrar.php via the compat alias.",
+      "abilities_for_ai_* function inventory included as well: AFA module files depend on these the same way Fluent modules depend on fluent_abilities_*."
+    ]
+  },
+  "class_aliases": [
+    {
+      "repo": "abilities-for-ai",
+      "alias": "Abilities_For_AI_Registrar",
+      "target": "\\WickedEvolutions\\AbilitiesForAI\\Core\\Registrar",
+      "source_file": "includes/compat.php",
+      "guard": "! class_exists( 'Abilities_For_AI_Registrar' )"
+    },
+    {
+      "repo": "abilities-for-fluent-plugins",
+      "alias": "Fluent_Abilities_Registrar",
+      "target": "\\WickedEvolutions\\AbilitiesForFluent\\Core\\Registrar",
+      "source_file": "includes/compat.php",
+      "guard": "! class_exists( 'Fluent_Abilities_Registrar' )"
+    }
+  ],
+  "fluent_abilities_functions": [
+    {
+      "name": "fluent_abilities_register_categories",
+      "source_file": "includes/ability-categories.php",
+      "line": 18
+    },
+    {
+      "name": "fluent_abilities_schema_item_object_output",
+      "source_file": "includes/booking/abilities-global-settings.php",
+      "line": 122
+    },
+    {
+      "name": "fluent_abilities_booking_redact_host_secrets",
+      "source_file": "includes/booking/abilities.php",
+      "line": 28
+    },
+    {
+      "name": "fluent_abilities_register_community_v2",
+      "source_file": "includes/community/abilities-v2.php",
+      "line": 33
+    },
+    {
+      "name": "fluent_abilities_space_accessible",
+      "source_file": "includes/community/abilities.php",
+      "line": 25
+    },
+    {
+      "name": "fluent_abilities_in_clause",
+      "source_file": "includes/crm/cohort-abilities.php",
+      "line": 20
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_campaigns",
+      "source_file": "includes/crm/extended-campaigns.php",
+      "line": 19
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_funnels",
+      "source_file": "includes/crm/extended-funnels.php",
+      "line": 19
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_misc_medium",
+      "source_file": "includes/crm/extended-misc-medium.php",
+      "line": 23
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_misc_small",
+      "source_file": "includes/crm/extended-misc-small.php",
+      "line": 17
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_pro_companies",
+      "source_file": "includes/crm/extended-pro-companies.php",
+      "line": 19
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_pro_marketing",
+      "source_file": "includes/crm/extended-pro-marketing.php",
+      "line": 19
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_pro_settings_and_commerce",
+      "source_file": "includes/crm/extended-pro-settings-and-commerce.php",
+      "line": 16
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_reports",
+      "source_file": "includes/crm/extended-reports.php",
+      "line": 30
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_settings",
+      "source_file": "includes/crm/extended-settings.php",
+      "line": 23
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_subscribers",
+      "source_file": "includes/crm/extended-subscribers.php",
+      "line": 27
+    },
+    {
+      "name": "fluent_abilities_crm_register_extended_templates_and_patterns",
+      "source_file": "includes/crm/extended-templates-and-patterns.php",
+      "line": 19
+    },
+    {
+      "name": "fluent_abilities_safe_array",
+      "source_file": "includes/helpers.php",
+      "line": 120
+    },
+    {
+      "name": "fluent_abilities_project_response",
+      "source_file": "includes/helpers.php",
+      "line": 158
+    },
+    {
+      "name": "fluent_abilities_unwrap_paginator",
+      "source_file": "includes/helpers.php",
+      "line": 184
+    },
+    {
+      "name": "fluent_abilities_resolve_user",
+      "source_file": "includes/helpers.php",
+      "line": 20
+    },
+    {
+      "name": "fluent_abilities_is_list",
+      "source_file": "includes/helpers.php",
+      "line": 282
+    },
+    {
+      "name": "fluent_abilities_normalize_collection",
+      "source_file": "includes/helpers.php",
+      "line": 319
+    },
+    {
+      "name": "fluent_abilities_pagination",
+      "source_file": "includes/helpers.php",
+      "line": 358
+    },
+    {
+      "name": "fluent_abilities_pagination_schema",
+      "source_file": "includes/helpers.php",
+      "line": 376
+    },
+    {
+      "name": "fluent_abilities_active_modules",
+      "source_file": "includes/helpers.php",
+      "line": 396
+    },
+    {
+      "name": "fluent_abilities_resolve_cohort",
+      "source_file": "includes/helpers.php",
+      "line": 429
+    },
+    {
+      "name": "fluent_abilities_error",
+      "source_file": "includes/helpers.php",
+      "line": 72
+    },
+    {
+      "name": "fluent_abilities_to_array",
+      "source_file": "includes/helpers.php",
+      "line": 91
+    },
+    {
+      "name": "fluent_abilities_register_messaging_v2",
+      "source_file": "includes/messaging/abilities-v2.php",
+      "line": 26
+    },
+    {
+      "name": "fluent_abilities_player_register_analytics_abilities",
+      "source_file": "includes/player/abilities-analytics.php",
+      "line": 16
+    },
+    {
+      "name": "fluent_abilities_player_register_bunny_abilities",
+      "source_file": "includes/player/abilities-bunny.php",
+      "line": 18
+    },
+    {
+      "name": "fluent_abilities_player_register_email_abilities",
+      "source_file": "includes/player/abilities-email.php",
+      "line": 18
+    },
+    {
+      "name": "fluent_abilities_player_register_license_abilities",
+      "source_file": "includes/player/abilities-license.php",
+      "line": 20
+    },
+    {
+      "name": "fluent_abilities_player_register_media_abilities",
+      "source_file": "includes/player/abilities-media.php",
+      "line": 20
+    },
+    {
+      "name": "fluent_abilities_player_register_mux_abilities",
+      "source_file": "includes/player/abilities-mux.php",
+      "line": 17
+    },
+    {
+      "name": "fluent_abilities_player_register_playlists_abilities",
+      "source_file": "includes/player/abilities-playlists.php",
+      "line": 17
+    },
+    {
+      "name": "fluent_abilities_player_register_presets_abilities",
+      "source_file": "includes/player/abilities-presets.php",
+      "line": 17
+    },
+    {
+      "name": "fluent_abilities_schema_success_output",
+      "source_file": "includes/schemas.php",
+      "line": 119
+    },
+    {
+      "name": "fluent_abilities_schema_item_output",
+      "source_file": "includes/schemas.php",
+      "line": 139
+    },
+    {
+      "name": "fluent_abilities_schema_timestamps",
+      "source_file": "includes/schemas.php",
+      "line": 152
+    },
+    {
+      "name": "fluent_abilities_schema_id",
+      "source_file": "includes/schemas.php",
+      "line": 165
+    },
+    {
+      "name": "fluent_abilities_item_schema_node",
+      "source_file": "includes/schemas.php",
+      "line": 46
+    },
+    {
+      "name": "fluent_abilities_schema_list_output",
+      "source_file": "includes/schemas.php",
+      "line": 75
+    },
+    {
+      "name": "fluent_abilities_schema_collection_output",
+      "source_file": "includes/schemas.php",
+      "line": 99
+    },
+    {
+      "name": "fluent_abilities_maybe_register_caps",
+      "source_file": "includes/security.php",
+      "line": 118
+    },
+    {
+      "name": "fluent_abilities_user_can",
+      "source_file": "includes/security.php",
+      "line": 147
+    },
+    {
+      "name": "fluent_abilities_is_anonymous_cli",
+      "source_file": "includes/security.php",
+      "line": 173
+    },
+    {
+      "name": "fluent_abilities_module_enabled",
+      "source_file": "includes/security.php",
+      "line": 187
+    },
+    {
+      "name": "fluent_abilities_get_enabled_modules",
+      "source_file": "includes/security.php",
+      "line": 199
+    },
+    {
+      "name": "fluent_abilities_validate_url",
+      "source_file": "includes/security.php",
+      "line": 218
+    },
+    {
+      "name": "fluent_abilities_get_caps",
+      "source_file": "includes/security.php",
+      "line": 21
+    },
+    {
+      "name": "fluent_abilities_get_module_status",
+      "source_file": "includes/security.php",
+      "line": 273
+    },
+    {
+      "name": "fluent_abilities_register_caps",
+      "source_file": "includes/security.php",
+      "line": 95
+    },
+    {
+      "name": "fluent_abilities_pro_gate",
+      "source_file": "includes/tier-gate.php",
+      "line": 20
+    }
+  ],
+  "fluent_abilities_function_count": 55,
+  "abilities_for_ai_functions": [
+    {
+      "name": "abilities_for_ai_register_categories",
+      "source_file": "includes/ability-categories.php",
+      "line": 22
+    },
+    {
+      "name": "abilities_for_ai_set_block_at_path",
+      "source_file": "includes/block-helpers.php",
+      "line": 157
+    },
+    {
+      "name": "abilities_for_ai_find_blocks_recursive",
+      "source_file": "includes/block-helpers.php",
+      "line": 249
+    },
+    {
+      "name": "abilities_for_ai_normalize_block",
+      "source_file": "includes/block-helpers.php",
+      "line": 31
+    },
+    {
+      "name": "abilities_for_ai_get_block_at_path",
+      "source_file": "includes/block-helpers.php",
+      "line": 89
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_multisite_map",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 1076
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_site_role",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 1270
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_content_health",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 1313
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_content_narrative",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 1649
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_taxonomy_health",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 1921
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_environment",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2043
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_health",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2063
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_plugins",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2124
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_theme",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2155
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_cache",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2171
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_cron",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2190
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_settings",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2243
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_content",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2258
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_abilities",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2283
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_environment_info",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2316
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_registered_assets",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 2377
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_gather_sections",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 285
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_site_overview",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 420
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_network_overview",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 436
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_network_info",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 506
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_network_flags",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 524
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_theme_audit",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 634
+    },
+    {
+      "name": "abilities_for_ai_diagnostic_security_posture",
+      "source_file": "includes/diagnostic-abilities.php",
+      "line": 888
+    },
+    {
+      "name": "abilities_for_ai_editorial_strip",
+      "source_file": "includes/editorial-abilities.php",
+      "line": 103
+    },
+    {
+      "name": "abilities_for_ai_editorial_site_voice",
+      "source_file": "includes/editorial-abilities.php",
+      "line": 115
+    },
+    {
+      "name": "abilities_for_ai_editorial_content_samples",
+      "source_file": "includes/editorial-abilities.php",
+      "line": 442
+    },
+    {
+      "name": "abilities_for_ai_safe_value",
+      "source_file": "includes/helpers.php",
+      "line": 113
+    },
+    {
+      "name": "abilities_for_ai_permission_defaults",
+      "source_file": "includes/helpers.php",
+      "line": 216
+    },
+    {
+      "name": "abilities_for_ai_module_prefix_map",
+      "source_file": "includes/helpers.php",
+      "line": 264
+    },
+    {
+      "name": "abilities_for_ai_module_labels",
+      "source_file": "includes/helpers.php",
+      "line": 274
+    },
+    {
+      "name": "abilities_for_ai_get_permissions",
+      "source_file": "includes/helpers.php",
+      "line": 312
+    },
+    {
+      "name": "abilities_for_ai_ability_enabled",
+      "source_file": "includes/helpers.php",
+      "line": 340
+    },
+    {
+      "name": "abilities_for_ai_can",
+      "source_file": "includes/helpers.php",
+      "line": 369
+    },
+    {
+      "name": "abilities_for_ai_is_private_ip",
+      "source_file": "includes/helpers.php",
+      "line": 457
+    },
+    {
+      "name": "abilities_for_ai_require_editable_post",
+      "source_file": "includes/helpers.php",
+      "line": 92
+    },
+    {
+      "name": "abilities_for_ai_menu_build_tree",
+      "source_file": "includes/menu-abilities.php",
+      "line": 35
+    },
+    {
+      "name": "abilities_for_ai_menu_format_item",
+      "source_file": "includes/menu-abilities.php",
+      "line": 73
+    },
+    {
+      "name": "abilities_for_ai_patch_permissions",
+      "source_file": "includes/permissions.php",
+      "line": 104
+    },
+    {
+      "name": "abilities_for_ai_get_ability_counts",
+      "source_file": "includes/permissions.php",
+      "line": 195
+    },
+    {
+      "name": "abilities_for_ai_enabled_count",
+      "source_file": "includes/permissions.php",
+      "line": 241
+    },
+    {
+      "name": "abilities_for_ai_handle_permissions_save",
+      "source_file": "includes/permissions.php",
+      "line": 46
+    },
+    {
+      "name": "abilities_for_ai_schema_list_output",
+      "source_file": "includes/schemas.php",
+      "line": 115
+    },
+    {
+      "name": "abilities_for_ai_schema_collection_output",
+      "source_file": "includes/schemas.php",
+      "line": 143
+    },
+    {
+      "name": "abilities_for_ai_schema_success_output",
+      "source_file": "includes/schemas.php",
+      "line": 166
+    },
+    {
+      "name": "abilities_for_ai_schema_item_output",
+      "source_file": "includes/schemas.php",
+      "line": 186
+    },
+    {
+      "name": "abilities_for_ai_schema_pagination",
+      "source_file": "includes/schemas.php",
+      "line": 32
+    },
+    {
+      "name": "abilities_for_ai_schema_post_type",
+      "source_file": "includes/schemas.php",
+      "line": 56
+    },
+    {
+      "name": "abilities_for_ai_schema_search",
+      "source_file": "includes/schemas.php",
+      "line": 71
+    },
+    {
+      "name": "abilities_for_ai_schema_orderby",
+      "source_file": "includes/schemas.php",
+      "line": 87
+    },
+    {
+      "name": "abilities_for_ai_get_status",
+      "source_file": "includes/status-abilities.php",
+      "line": 70
+    },
+    {
+      "name": "abilities_for_ai_get_permissions_summary",
+      "source_file": "includes/status-abilities.php",
+      "line": 98
+    },
+    {
+      "name": "abilities_for_ai_surecart_call",
+      "source_file": "includes/suites/surecart/helpers.php",
+      "line": 17
+    },
+    {
+      "name": "abilities_for_ai_surecart_pagination_schema",
+      "source_file": "includes/suites/surecart/helpers.php",
+      "line": 38
+    },
+    {
+      "name": "abilities_for_ai_surecart_format_paginated",
+      "source_file": "includes/suites/surecart/helpers.php",
+      "line": 51
+    },
+    {
+      "name": "abilities_for_ai_surecart_format_model",
+      "source_file": "includes/suites/surecart/helpers.php",
+      "line": 82
+    },
+    {
+      "name": "abilities_for_ai_evaluate_enqueue_condition",
+      "source_file": "includes/theme-enqueue-abilities.php",
+      "line": 28
+    },
+    {
+      "name": "abilities_for_ai_pro_gate",
+      "source_file": "includes/tier-gate.php",
+      "line": 24
+    }
+  ],
+  "abilities_for_ai_function_count": 62
+}
