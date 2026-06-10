@@ -1,0 +1,38 @@
+name: contracts
+
+# Preserved-contract harness CI.
+#
+# Until plugin code exists (Stage 1), this runs the harness against the
+# fixtures THEMSELVES:
+#   - schema meta-validation self-check (every ability snapshot), and
+#   - all checks in fixture-vs-fixture mode (smoke test of the harness
+#     machinery: every check must PASS when candidate == fixture).
+#
+# When a merged build exists, add a job that generates a candidate snapshot
+# (contracts/bin/extract-registry.py --root <build>) and/or a runtime
+# discover-abilities dump, then runs run-all.py --candidates <snapshots>.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  harness-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Schema meta-validation self-check (fixtures)
+        run: |
+          for f in afa-abilities.json afp-abilities.json adapter-abilities.json; do
+            python3 contracts/bin/check_schemas.py "contracts/fixtures/$f" \
+              --fixture "contracts/fixtures/$f"
+          done
+
+      - name: All checks, fixture-vs-fixture smoke test
+        run: python3 contracts/bin/run-all.py
