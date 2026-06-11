@@ -149,3 +149,57 @@ jobs:
         run: |
           python3 contracts/bin/check_schemas.py /tmp/mycelium-core-library.json \
             --fixture contracts/fixtures/afa-abilities.json
+
+  fluent-suite-move:
+    name: Fluent suite move (Stage 2.2) verification
+    runs-on: ubuntu-latest
+    needs: [unit-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      # Scoped fixture diff (zero drift across all 1,097). The scope is derived
+      # programmatically: a static extract of the MOVED Fluent subtree
+      # (extract-registry.py --profile fluent) is the candidate, diffed against
+      # the whole afp-abilities.json — which IS the Fluent contract (1,097 slugs /
+      # 14 categories, 1:1). Static extraction (call-site scan) is used here, not
+      # a runtime dump, because many Fluent abilities are guarded at registration
+      # by live vendor classes; the contract is the source call-sites, and the
+      # fixture itself is a static extraction of the same shape.
+      - name: Extract the moved Fluent subtree (static)
+        run: |
+          python3 contracts/bin/extract-registry.py \
+            --root includes/abilities/fluent --profile fluent \
+            --version stage2.2 -o /tmp/fluent-candidate.json
+
+      - name: Scoped ability diff (zero drift across all 1,097)
+        run: |
+          python3 contracts/bin/check_abilities.py /tmp/fluent-candidate.json \
+            --fixture contracts/fixtures/afp-abilities.json
+
+      # Strict draft-2020-12 schema gate over the FULL emitted Fluent
+      # registrations, BLOCKING with the pinned known-failures allowlist (issue
+      # #9 F1). dump-fluent-suite.php boots the suite (vendor guards stubbed so
+      # the maximum ability set emits its real shipped schemas) and seeds
+      # _meta.schema_allowlist with the 121 INHERITED shipped-source schema
+      # defects (PENDING-TICKET, ticketed on Wicked-Evolutions/abilities-for-
+      # fluent-plugins). Those pass as NOTICEs; ANY new or non-allowlisted
+      # invalid schema FAILs the build. The abilities ship byte-as-is; the gate
+      # is correct; never blanket-non-blocked, never adapted.
+      - name: Dump the full Fluent emission
+        run: php tests/tools/dump-fluent-suite.php > /tmp/fluent-emit.json
+
+      - name: Schema gate over full Fluent emission (allowlisted, BLOCKING)
+        run: |
+          python3 contracts/bin/check_schemas.py /tmp/fluent-emit.json \
+            --fixture contracts/fixtures/afp-abilities.json

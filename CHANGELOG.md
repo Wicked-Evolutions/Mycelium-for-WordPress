@@ -10,6 +10,85 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Abilities for Fluent Plugins suite (Stage 2.2)
+
+The complete **Abilities for Fluent Plugins** suite (v1.2.0) moved into Mycelium
+through the kernel: **1,097 abilities across 14 categories** — `fluent-crm` (250),
+`fluent-boards` (188), `fluent-cart` (149), `fluent-booking` (107), `fluent-player`
+(99), `fluent-community` (98), `fluent-forms` (81), `fluent-affiliate` (50),
+`fluent-support` (41), `fluent-messaging` (13), `fluent-snippets` (7), `fluent` (5,
+cross-module), `fluent-smtp` (5), `fluent-auth` (4). Slugs, categories, operations,
+and tiers are byte-preserved against the `afp-abilities.json` contract — the
+scoped fixture diff is zero-drift across all 1,097.
+
+- **Files moved byte-identical** into `includes/abilities/fluent/includes/<module>/`,
+  preserving the alpha directory layout so every internal `__DIR__` require chain
+  and the one `FLUENT_ABILITIES_PATH`-relative chain (boards) resolves unchanged.
+- **Module detection by Fluent product constants** (`FLUENTCRM_PLUGIN_VERSION`,
+  `FLUENTCART_VERSION`, …) declared as manifest DATA in
+  `includes/modules-fluent.php` (13 product modules + the cross-module `fluent`
+  category, which detects on the "any Fluent product active" rule). When a
+  product constant is absent, its category is guard_skipped (not registered) and
+  its ability files never load.
+- **The special-case routing table** (cart / affiliate / booking / crm /
+  community / messaging sub-file loading) moved VERBATIM from the alpha main
+  plugin file into `includes/abilities/fluent/loader.php` (a glob refactor is a
+  later lane — moving the files without these if-blocks silently drops abilities).
+- **The 55 `fluent_abilities_*()` compat globals** moved as the contract surface
+  (helpers, schemas, security, tier-gate), with the `Fluent_Abilities_Registrar`
+  compat ADAPTER (not an alias — the alpha 1-arg `( $module )` constructor differs
+  from the kernel's `( $module, $category, $args )`): it preserves the alpha
+  category-defaulting rule (`fluent-{module}`, or `{module}` when already
+  fluent-prefixed) and the all-pro tier policy, with the kernel-injected
+  permission + tier gates.
+
+#### Migration — `ability_disabled` / meta relocation apply to the Fluent suite too
+
+The Fluent abilities register through the same kernel `Core\Registrar`, so the
+`mycelium_ability_disabled` error-code rename and the namespaced
+`meta['wicked_evolutions']` placement (above) apply to every moved Fluent ability.
+
+#### Known issue — 121 inherited Fluent schema defects (flagged, shipped as-is)
+
+The strict draft-2020-12 schema gate over the full Fluent emission (1,030
+abilities, 2,022 schemas) surfaced **121 inherited shipped-source schema defects**
+across 8 categories (fluent-crm 37, fluent-booking 27, fluent-forms 23,
+fluent-boards 14, fluent-cart 10, fluent-community 5, fluent-player 4, fluent-smtp
+1), in two classes: array-typed schema properties missing `items`, and
+`properties` declared as an empty/sequential list instead of an object map. Each
+is byte-identical to the Abilities for Fluent Plugins v1.2.0 source (NOT
+introduced by the move). The abilities ship byte-as-is; the schema gate is
+correct; each is recorded in the `_meta.schema_allowlist`
+(`tests/tools/dump-fluent-suite.php`) with a `PENDING-TICKET` ref pending the
+source-repo tickets. The blocking allowlisted gate passes them as NOTICEs while
+FAILing on any new or non-allowlisted invalid schema.
+
+#### Stubbed seams (flagged)
+
+- **License manager** (`includes/abilities/fluent/_shared/license-manager-seam.php`):
+  the moved `tier-gate.php` defines `fluent_abilities_pro_gate()` (a compat global)
+  which references `Fluent_Abilities_License_Manager`. The real license client is
+  excluded (release/licensing stage); the seam defines only the two methods the
+  tier-gate references. Tiering is kernel-injected, so the alpha pro_gate is never
+  on the live path.
+- **Alpha plugin constants** (`FLUENT_ABILITIES_PATH`, `FLUENT_ABILITIES_VERSION`)
+  are defined as a compat shim in the Fluent loader (after the sibling-guard
+  snapshot) for the byte-faithful boards + security + cross-module files.
+
+### Changed — kernel: callable module detection + SiblingGuard decision snapshot
+
+- `Core\Module` gained a third detection type, `callable` (a bool predicate),
+  alongside `constant` and `class` — for composite rules like the Fluent
+  cross-module "any product active" detection. Constants stay preferred.
+- `Core\SiblingGuard` now SNAPSHOTS its active-sibling decision on first
+  evaluation instead of re-scanning `defined()` each call. This is load-bearing
+  for the Fluent move: the moved suite defines a `FLUENT_ABILITIES_VERSION` compat
+  constant whose name is also the standalone-sibling detection signal. The guard
+  is consulted at boot before that constant is defined; snapshotting prevents
+  Mycelium from later detecting itself as a sibling and refusing to register
+  (a self-deadlock). A real standalone sibling — which defines the constant at its
+  own boot, before Mycelium's guard is constructed — is still caught.
+
 ### Added — pinned known-failures schema allowlist + Registrar callback guard (issue #9)
 
 Two pre-conditions for the Fluent suite move landed:
