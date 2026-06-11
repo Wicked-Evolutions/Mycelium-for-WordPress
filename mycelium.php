@@ -83,6 +83,23 @@ if ( file_exists( $mycelium_compat ) ) {
 	require_once $mycelium_compat;
 }
 
+// Core ability-library module manifests (Stage 2.1). Declares one Module per
+// in-scope category (categories as manifest DATA) on mycelium_register_modules,
+// so the module registry registers them in Phase 1. Required before the shared
+// registry is first built below (it fires mycelium_register_modules on init).
+$mycelium_modules = MYCELIUM_PATH . 'includes/modules.php';
+if ( file_exists( $mycelium_modules ) ) {
+	require_once $mycelium_modules;
+}
+
+// The ability-library loader function (the moved Abilities for AI core library:
+// support helpers + the 24 byte-faithful ability files). Invoked after the
+// sibling guard boots (step 4b) so its should_register() gating is authoritative.
+$mycelium_abilities_loader = MYCELIUM_PATH . 'includes/abilities-loader.php';
+if ( file_exists( $mycelium_abilities_loader ) ) {
+	require_once $mycelium_abilities_loader;
+}
+
 // ── 4. Host services ─────────────────────────────────────────────────────────
 // Permission store (Slot 5) and license manager arrive as injected gate
 // callables in later stages. Seam reserved; nothing to boot yet.
@@ -156,6 +173,18 @@ add_action(
 // so should_register() is available to gate both registration phases below.
 $mycelium_sibling_guard = new \WickedEvolutions\Mycelium\Core\SiblingGuard();
 $mycelium_sibling_guard->boot();
+
+// ── 4c. Core ability-library load (Stage 2.1) ────────────────────────────────
+// Loads the moved Abilities for AI core library through the compat seam: the
+// support helpers (compat globals) always, the 24 byte-faithful ability files
+// only when the sibling guard permits (a still-active consolidated sibling owns
+// the registry this request). Each ability file adds its own
+// wp_abilities_api_init action at include time, so abilities register in Phase 2
+// after the module registry's categories register in Phase 1 — the two-phase
+// discipline, with categories declared as manifest data (includes/modules.php).
+if ( function_exists( 'mycelium_load_core_ability_library' ) ) {
+	mycelium_load_core_ability_library( $mycelium_sibling_guard );
+}
 
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
 // Phase 1 of the two-phase discipline. Categories MUST register before the
