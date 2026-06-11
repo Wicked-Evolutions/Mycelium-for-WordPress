@@ -9,7 +9,8 @@
   "autoload": {
     "psr-4": {
       "WickedEvolutions\\Mycelium\\": "src/",
-      "WickedEvolutions\\McpAdapter\\": "src/McpAdapter/"
+      "WickedEvolutions\\McpAdapter\\": "src/McpAdapter/",
+      "WickedEvolutions\\AbilitiesForAI\\": "src/AbilitiesForAI/"
     }
   },
   "config": {

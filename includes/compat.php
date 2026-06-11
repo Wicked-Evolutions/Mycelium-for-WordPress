@@ -113,6 +113,23 @@ if ( ! class_exists( 'Abilities_For_AI_Registrar' ) ) {
 
 /*
  * ─────────────────────────────────────────────────────────────────────────────
+ * Stage 5 — Knowledge Layer subsystem move: the alpha NAMESPACED Registrar shim.
+ *
+ * The moved Knowledge Layer ability files register through the alpha's namespaced
+ * canonical Registrar (`use WickedEvolutions\AbilitiesForAI\Core\Registrar;` then
+ * `new Registrar( 'knowledge', 'manage_options' )`), NOT the global
+ * Abilities_For_AI_Registrar above. PHP forbids mixing a namespaced class
+ * declaration into this global-namespace (braceless) file, so the namespaced
+ * compat shim lives in its own file, required here. It is the exact analogue of
+ * the global adapter above — same ( $module, $capability ) constructor, category
+ * defaults to the module slug, the one Slot 5 permission gate injected — so the
+ * moved knowledge ability files stay BYTE-IDENTICAL.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+require_once __DIR__ . '/compat-knowledge.php';
+
+/*
+ * ─────────────────────────────────────────────────────────────────────────────
  * Stage 2.2 — Abilities for Fluent Plugins suite move.
  *
  * The moved Fluent ability files construct `new Fluent_Abilities_Registrar(

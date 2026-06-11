@@ -61,14 +61,19 @@ if ( file_exists( $mycelium_autoloader ) ) {
 } else {
 	spl_autoload_register(
 		static function ( $class ) {
-			// Two PSR-4 prefixes, both rooted under src/ (mirrors composer.json):
-			//   WickedEvolutions\Mycelium\   -> src/
-			//   WickedEvolutions\McpAdapter\ -> src/McpAdapter/  (Stage 3 — the
+			// Three PSR-4 prefixes, all rooted under src/ (mirrors composer.json):
+			//   WickedEvolutions\Mycelium\      -> src/
+			//   WickedEvolutions\McpAdapter\    -> src/McpAdapter/  (Stage 3 — the
 			//     Abilities MCP Adapter subsystem moved with its namespace
 			//     preserved byte-identically; only the PSR-4 base dir differs).
+			//   WickedEvolutions\AbilitiesForAI\ -> src/AbilitiesForAI/ (Stage 5 —
+			//     the Knowledge Layer subsystem moved with its
+			//     WickedEvolutions\AbilitiesForAI\Knowledge namespace preserved
+			//     byte-identically; only the PSR-4 base dir differs).
 			$prefixes = array(
-				'WickedEvolutions\\Mycelium\\'   => 'src/',
-				'WickedEvolutions\\McpAdapter\\' => 'src/McpAdapter/',
+				'WickedEvolutions\\Mycelium\\'      => 'src/',
+				'WickedEvolutions\\McpAdapter\\'    => 'src/McpAdapter/',
+				'WickedEvolutions\\AbilitiesForAI\\' => 'src/AbilitiesForAI/',
 			);
 			foreach ( $prefixes as $prefix => $base_dir ) {
 				if ( strpos( $class, $prefix ) !== 0 ) {
@@ -122,6 +127,17 @@ if ( file_exists( $mycelium_suite_modules ) ) {
 	require_once $mycelium_suite_modules;
 }
 
+// Knowledge Layer module manifest (Stage 5 — Arc 2). Declares the one `knowledge`
+// Module (always-active core surface, detection null) on mycelium_register_modules
+// so the registry registers its category in Phase 1. The byte-faithful Knowledge
+// Layer ability files register their abilities in Phase 2 through the namespaced
+// WickedEvolutions\AbilitiesForAI\Core\Registrar compat shim (includes/compat-
+// knowledge.php, required by includes/compat.php below).
+$mycelium_knowledge_modules = MYCELIUM_PATH . 'includes/modules-knowledge.php';
+if ( file_exists( $mycelium_knowledge_modules ) ) {
+	require_once $mycelium_knowledge_modules;
+}
+
 // The ability-library loader function (the moved Abilities for AI core library:
 // support helpers + the 24 byte-faithful ability files). Invoked after the
 // sibling guard boots (step 4b) so its should_register() gating is authoritative.
@@ -162,6 +178,22 @@ if ( file_exists( $mycelium_suites_loader ) ) {
 $mycelium_mcp_adapter = MYCELIUM_PATH . 'includes/mcp-adapter.php';
 if ( file_exists( $mycelium_mcp_adapter ) ) {
 	require_once $mycelium_mcp_adapter;
+}
+
+// The Knowledge Layer subsystem boot wiring (Stage 5 — Arc 2, operational memory).
+// Defines mycelium_boot_knowledge_layer(): the byte-faithful Schema migration
+// (existing-data-safe, plugins_loaded:5 + activation + new-subsite), the moved
+// knowledge ability files (Phase 2 through the namespaced Registrar compat shim),
+// the abilities-kl/v1 REST controllers, the kl_activity/kl_boundary table sink
+// swapped into the Stage 1 ActivityListener seam (issue #6 closing), and the SPA
+// asset enqueue on the cockpit Knowledge page. The 19 moved
+// src/AbilitiesForAI/Knowledge/** classes keep their WickedEvolutions\AbilitiesForAI
+// namespace; this glue file replaces the standalone plugin's inline Knowledge boot.
+// Invoked at the step-7 Knowledge Layer seam (after the sibling guard boots) so its
+// should_register() gating is authoritative.
+$mycelium_knowledge = MYCELIUM_PATH . 'includes/knowledge.php';
+if ( file_exists( $mycelium_knowledge ) ) {
+	require_once $mycelium_knowledge;
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
@@ -381,8 +413,16 @@ add_action(
 );
 
 // ── 7. Subsystem seams (Knowledge Layer, MCP early boot, admin shell) ────────
-// Knowledge Layer boot seam — schema migration + read/write abilities (later stage).
-//
+// Knowledge Layer boot (Stage 5 — Arc 2). Schema migration (existing-data-safe),
+// the moved knowledge abilities + REST surface, the kl_activity/kl_boundary table
+// sink into the Stage 1 ActivityListener seam, and the SPA enqueue on the cockpit
+// Knowledge page. Gated by the sibling guard (no double migration / REST / sink
+// when a standalone Abilities for AI is active). Booted here so the table sink
+// filter is in place before the ActivityListener resolves it on plugins_loaded:5.
+if ( function_exists( 'mycelium_boot_knowledge_layer' ) ) {
+	mycelium_boot_knowledge_layer( $mycelium_sibling_guard );
+}
+
 // MCP subsystem early boot (Stage 3 — the security boundary). The Abilities MCP
 // Adapter projection layer boots early and independently: AuthorizationServer's
 // route interception (init priority 0), DB migration (plugins_loaded:10), and
@@ -435,8 +475,35 @@ register_activation_hook(
 		if ( class_exists( \WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::class ) ) {
 			\WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::schedule();
 		}
-		// Seam: per-site permission defaults + Knowledge Layer table creation
-		// land here in later stages.
+
+		// Stage 5: Knowledge Layer table creation + seed, byte-faithful to the
+		// alpha activation block (minus the legacy abilities_for_ai_permissions
+		// default-set — Mycelium's one permission store owns per-site defaults,
+		// ledger Slot 5). Existing-data-safe: Schema::up() runs dbDelta
+		// (idempotent — existing kl_* tables/rows read back unchanged) then writes
+		// kl_schema_version; Seeder::seed() is idempotent (bails when docs exist).
+		// On a network-wide activation, create per site (the alpha pattern).
+		if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::class ) ) {
+			if ( is_multisite() && $network_wide ) {
+				$mycelium_site_ids = function_exists( 'get_sites' )
+					? get_sites( array( 'fields' => 'ids', 'number' => 0 ) )
+					: array();
+				foreach ( $mycelium_site_ids as $mycelium_site_id ) {
+					switch_to_blog( (int) $mycelium_site_id );
+					\WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
+					if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
+						\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+					}
+					restore_current_blog();
+				}
+			} else {
+				\WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
+				if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
+					\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+				}
+			}
+		}
+
 		wp_cache_flush();
 	}
 );
