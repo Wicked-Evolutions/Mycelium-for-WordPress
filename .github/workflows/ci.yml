@@ -1,0 +1,48 @@
+name: CI
+
+# PHP lint + unit tests for the Mycelium kernel. Runs alongside the contracts
+# harness workflow (contracts.yml), which gates the preserved-contract surface.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    name: PHP Lint (php -l)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.2 (the ratified floor)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Lint every PHP file
+        run: |
+          set -e
+          find . -path ./vendor -prune -o -name '*.php' -print \
+            | while read -r f; do php -l "$f"; done
+
+  unit-tests:
+    name: Unit Tests (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.2', '8.3', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-progress
+
+      - name: Run Unit Tests
+        run: vendor/bin/phpunit --testsuite Unit

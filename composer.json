@@ -1,0 +1,25 @@
+{
+  "name": "wicked-evolutions/mycelium",
+  "description": "Mycelium by Wicked Evolutions — the AI Operation Layer for WordPress. Consolidates Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into one product.",
+  "type": "wordpress-plugin",
+  "license": "GPL-2.0-or-later",
+  "require": {
+    "php": ">=8.2"
+  },
+  "autoload": {
+    "psr-4": {
+      "WickedEvolutions\\Mycelium\\": "src/"
+    }
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "sort-packages": true
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^10.5",
+    "opis/json-schema": "^2.3"
+  },
+  "scripts": {
+    "test": "phpunit --testsuite Unit"
+  }
+}
