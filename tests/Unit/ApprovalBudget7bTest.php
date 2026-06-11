@@ -274,6 +274,37 @@ class ApprovalBudget7bTest extends TestCase {
 		$this->assertSame( 'ip:203.0.113.7', $budget->session_key() );
 	}
 
+	/**
+	 * Issue #22 F2: a provider-error turn must NOT be metered.
+	 *
+	 * Turn 1 is a real (proxy-counted) turn; turn 2 is a typed provider error that
+	 * ends the run. The proxy must tick the turn-1 work only — the error turn never
+	 * accrues a phantom proxy estimate (the error check now precedes the meter).
+	 */
+	public function test_errored_turn_does_not_accrue_a_proxy_cost() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+
+		$provider = new FakeProvider( array(
+			// Turn 1: a normal tool turn, no usage surfaced => proxy ticks 1000.
+			new ProviderResult( 'working', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			// Turn 2: a typed provider error ends the run BEFORE metering.
+			ProviderResult::from_error( 'provider_boom', 'the provider failed mid-run' ),
+		) );
+		$budget = new CostBudgetMeter( array( 'max_turns' => 50, 'max_cost' => 1000000 ) );
+
+		$ctx    = $this->ctx( $provider, array( 'budget' => $budget ) );
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'run then fail', $ctx );
+
+		$this->assertSame( TurnResult::ERROR, $result->outcome );
+		// Exactly ONE turn's proxy was charged (turn 1). The errored turn 2 added
+		// nothing — were it metered, tokens_spent would be 2000.
+		$this->assertSame(
+			CostBudgetMeter::PROXY_TOKENS_PER_TURN,
+			$budget->tokens_spent(),
+			'the errored turn must not accrue a proxy estimate.'
+		);
+	}
+
 	// ── resumable pause + resume via a remembered allow ──────────────────────────
 
 	public function test_defer_pauses_then_a_remembered_allow_resumes_the_run() {

@@ -100,14 +100,12 @@ final class TurnEngine {
 			$spec   = new PromptSpec( $system, $messages, $resolved_scope );
 			$result = $ctx->provider->generate( $spec );
 
-			// Cost metering (7b): hand the turn's usage to the budget BEFORE acting
-			// on the result. A meter that surfaces usage from the provider result
-			// (real tokens, when the SDK exposes them) or a turns proxy accumulates
-			// here; can_continue() then sees it on the next iteration, and an
-			// over-cost turn is caught right after recording the turn (below).
-			$this->meter_cost( $ctx->budget, $result, $turns_taken );
-
-			// A typed provider error ends the run (recorded), never fatals.
+			// A typed provider error ends the run (recorded), never fatals. The
+			// error check comes FIRST, before cost metering (issue #22 F2): an
+			// errored turn produced no usable work, so the proxy must not tick it as
+			// a spent turn — a provider-error result carries no real token usage, and
+			// the blunt per-turn proxy would otherwise charge a phantom turn into the
+			// cost figure. A real (non-errored) turn is metered just below.
 			if ( $result->is_error() ) {
 				$run_error = $result->error;
 				$outcome   = TurnResult::ERROR;
@@ -122,6 +120,14 @@ final class TurnEngine {
 				) );
 				break;
 			}
+
+			// Cost metering (7b): hand the turn's usage to the budget AFTER the error
+			// check, so only a real turn is metered. A meter that surfaces usage from
+			// the provider result (real tokens, when the SDK exposes them) or a turns
+			// proxy accumulates here; can_continue() then sees it on the next
+			// iteration, and an over-cost turn is caught right after recording the
+			// turn (below).
+			$this->meter_cost( $ctx->budget, $result, $turns_taken );
 
 			$messages[]    = array( 'role' => 'assistant', 'content' => $result->text );
 			$turn_requested = array();

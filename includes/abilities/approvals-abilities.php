@@ -9,9 +9,28 @@
  *
  *   approvals/list    read   — list remembered approval grants (per agent, or all)
  *   approvals/grant   write  — remember an allow/deny for an agent + ability pattern
- *   approvals/respond delete — DENY semantics: revoke a remembered allow (or record
- *                              a deny) for a pending/deferred action by an agent
+ *   approvals/respond delete — answer a pending/deferred action in EITHER direction
+ *                              (allow it so the resumed run proceeds, or deny it so
+ *                              future turns are blocked)
  *   approvals/revoke  delete — forget a remembered decision (soft-delete the grant)
+ *
+ * ── F1 decision (issue #22): approvals/respond stays UNIFIED ──────────────────
+ * The 7b review flagged that `respond` is a bidirectional verb (it accepts both
+ * `allow` and `deny`) registered at the destructive (`delete`) tier. The decision
+ * for 7c is to KEEP IT UNIFIED rather than split it into respond-allow (write) /
+ * respond-deny (delete):
+ *   - Both directions are the SAME operator action — answering one pending pause —
+ *     and both map to the same GrantStore::grant() call. A split would double the
+ *     frozen ability surface (PRINCIPLES 10: every ability is a frozen contract)
+ *     for zero capability gain.
+ *   - Both are operator-gated on `manage_options` identically, so there is no
+ *     privilege distinction to encode in two slugs.
+ *   - The slug is tiered to its MOST-destructive outcome (`delete`): a deny
+ *     enforces a block, which is the conservative tier for the verb regardless of
+ *     which direction a given call takes. Tiering to the most-destructive outcome
+ *     is the correct posture for a bidirectional verb (deny-when-unsure).
+ * The clarification — `respond` answers a pending pause in EITHER direction — is
+ * carried in the label/description below so a consumer reads the contract right.
  *
  * These COMPOSE atop scope + WordPress caps (PRINCIPLES 5): a grant can only
  * loosen an approval DEFER or enforce a DENY — it never widens scope (an
