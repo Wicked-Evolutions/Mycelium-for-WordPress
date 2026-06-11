@@ -1,0 +1,133 @@
+<?php
+/**
+ * Unit Tests — Skills + Agents emitted-schema gate (Stage 6).
+ *
+ * These are OUR FIRST authored ability schemas (issue #17) — frozen public
+ * contracts the day they ship. The schema gate runs over the emission with ZERO
+ * tolerance: every input/output schema the two new ability files emit through the
+ * kernel Core\Registrar must pass the SAME strict JSON Schema draft-2020-12
+ * meta-validator the contracts harness uses (contracts/bin/check_schemas.py),
+ * with NO allowlist entries. Like SchemaValidationTest, this dumps the emitted
+ * registrations and invokes the real Python validator (single source of truth for
+ * the schema rules; skips gracefully if python3 is unavailable).
+ *
+ * @package WickedEvolutions\Mycelium\Tests\Unit
+ */
+
+use PHPUnit\Framework\TestCase;
+
+class SkillsAgentsSchemaTest extends TestCase {
+
+	private function repo_root(): string {
+		return dirname( __DIR__, 2 );
+	}
+
+	private function have_python(): bool {
+		$out = array();
+		$rc  = 0;
+		exec( 'command -v python3 2>/dev/null', $out, $rc );
+		return 0 === $rc && ! empty( $out );
+	}
+
+	public function test_fourteen_native_abilities_emit() {
+		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
+		$data = json_decode( (string) $json, true );
+
+		$this->assertIsArray( $data );
+		$this->assertCount( 14, $data['abilities'] ?? array(), '8 skills/* + 6 agents/* = 14.' );
+
+		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
+		sort( $slugs );
+		$this->assertSame(
+			array(
+				'agents/archive', 'agents/create', 'agents/get', 'agents/list',
+				'agents/resolve-scope', 'agents/update',
+				'skills/archive', 'skills/create', 'skills/export', 'skills/get',
+				'skills/import', 'skills/list', 'skills/resolve', 'skills/update',
+			),
+			$slugs
+		);
+	}
+
+	public function test_every_array_property_declares_items() {
+		// The array-without-items silent-failure class — assert it directly on the
+		// emitted shapes (independent of the Python gate).
+		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
+		$data = json_decode( (string) $json, true );
+
+		foreach ( $data['abilities'] as $a ) {
+			foreach ( array( 'input_schema', 'output_schema' ) as $which ) {
+				if ( empty( $a[ $which ]['properties'] ) ) {
+					continue;
+				}
+				foreach ( $a[ $which ]['properties'] as $prop => $spec ) {
+					if ( ( $spec['type'] ?? null ) === 'array' ) {
+						$this->assertArrayHasKey(
+							'items',
+							$spec,
+							"{$a['slug']}.{$which}.{$prop} is array and must declare items."
+						);
+					}
+				}
+			}
+		}
+	}
+
+	public function test_emitted_schemas_pass_strict_validator_zero_allowlist() {
+		if ( ! $this->have_python() ) {
+			$this->markTestSkipped( 'python3 not available; CI runs the strict validator.' );
+		}
+
+		$root      = $this->repo_root();
+		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-' ) . '.json';
+
+		$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
+		file_put_contents( $candidate, (string) $dump );
+
+		$cmd = sprintf(
+			'python3 %s %s --fixture %s 2>&1',
+			escapeshellarg( $root . '/contracts/bin/check_schemas.py' ),
+			escapeshellarg( $candidate ),
+			escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
+		);
+		$output = array();
+		$rc     = 0;
+		exec( $cmd, $output, $rc );
+
+		@unlink( $candidate );
+
+		$joined = implode( "\n", $output );
+		$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
+		$this->assertStringContainsString( 'RESULT: PASS', $joined );
+		// ZERO allowlist entries — new code gets none.
+		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
+		// All 14 carry schemas.
+		$this->assertStringContainsString( 'schemas found: 14', $joined );
+	}
+
+	public function test_scoped_diff_zero_drift_against_native_fixture() {
+		if ( ! $this->have_python() ) {
+			$this->markTestSkipped( 'python3 not available; CI runs the scoped diff.' );
+		}
+
+		$root      = $this->repo_root();
+		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-diff-' ) . '.json';
+		$dump      = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
+		file_put_contents( $candidate, (string) $dump );
+
+		$cmd = sprintf(
+			'python3 %s %s --fixture %s 2>&1',
+			escapeshellarg( $root . '/contracts/bin/check_abilities.py' ),
+			escapeshellarg( $candidate ),
+			escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
+		);
+		$output = array();
+		$rc     = 0;
+		exec( $cmd, $output, $rc );
+		@unlink( $candidate );
+
+		$joined = implode( "\n", $output );
+		$this->assertSame( 0, $rc, "check_abilities.py FAILED:\n$joined" );
+		$this->assertStringContainsString( 'missing=0 changed=0 added=0', $joined );
+	}
+}

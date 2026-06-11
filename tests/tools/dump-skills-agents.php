@@ -1,0 +1,100 @@
+<?php
+/**
+ * Dump the emitted skills/* + agents/* registrations to a contracts snapshot.
+ *
+ * Boots the two Stage 6 Mycelium-native ability files (skills-abilities.php +
+ * agents-abilities.php) through the kernel Core\Registrar (no sibling guard, no
+ * permission store — the Registrar's allow-all fake applies), then projects the
+ * registered abilities into the contracts-harness snapshot shape:
+ *
+ *   { "_runtime": {...}, "abilities": [ { "slug", "category", "operation",
+ *     "tier", "input_schema", "output_schema", "meta" } ] }
+ *
+ * The output is the candidate for:
+ *   - check_abilities.py vs contracts/fixtures/mycelium-abilities.json (zero-drift
+ *     scoped diff over the 14 Mycelium-native slugs), and
+ *   - check_schemas.py (strict draft-2020-12 meta-validation — ZERO allowlist
+ *     entries: these are OUR first authored schemas; every one must pass clean),
+ *   - check_meta_shape.py (compiled/replaces, if any, only under the namespaced
+ *     bucket — none here, so it skips cleanly).
+ *
+ * Run: php tests/tools/dump-skills-agents.php > /tmp/skills-agents-emit.json
+ *
+ * @package WickedEvolutions\Mycelium\Tests
+ */
+
+require_once __DIR__ . '/../stubs/wordpress-stubs.php';
+
+if ( ! defined( 'ABSPATH' ) ) {
+	define( 'ABSPATH', sys_get_temp_dir() . '/' );
+}
+if ( ! defined( 'MYCELIUM_PATH' ) ) {
+	define( 'MYCELIUM_PATH', dirname( __DIR__, 2 ) . '/' );
+}
+
+// The kernel Registrar + the Knowledge services the ability callbacks reference.
+require_once MYCELIUM_PATH . 'src/Core/Registrar.php';
+require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Document.php';
+require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Frontmatter.php';
+require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/SkillDocument.php';
+require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Agent.php';
+
+global $_wp_registered_abilities;
+$_wp_registered_abilities = array();
+
+// Reset the registry, then include the ability files — each adds its own
+// wp_abilities_api_init action; fire the hook to register them.
+require_once MYCELIUM_PATH . 'includes/abilities/skills-abilities.php';
+require_once MYCELIUM_PATH . 'includes/abilities/agents-abilities.php';
+
+do_action( 'wp_abilities_api_init' );
+
+// Map each registered ability's op-type from its annotations so the fixture
+// carries operation + tier (matching the alpha fixture shape).
+$abilities = array();
+foreach ( wp_get_abilities() as $slug => $args ) {
+	$annotations = $args['meta']['annotations'] ?? array();
+	$operation   = 'read';
+	if ( ! empty( $annotations['destructive'] ) ) {
+		$operation = 'delete';
+	} elseif ( empty( $annotations['readonly'] ) ) {
+		$operation = 'write';
+	}
+
+	$entry = array(
+		'slug'      => $slug,
+		'category'  => $args['category'] ?? '',
+		'operation' => $operation,
+		'tier'      => $args['meta']['tier'] ?? 'free',
+	);
+	if ( isset( $args['input_schema'] ) ) {
+		$entry['input_schema'] = $args['input_schema'];
+	}
+	if ( isset( $args['output_schema'] ) ) {
+		$entry['output_schema'] = $args['output_schema'];
+	}
+	if ( isset( $args['meta'] ) ) {
+		$entry['meta'] = $args['meta'];
+	}
+	$abilities[] = $entry;
+}
+
+// Stable order for a deterministic diff.
+usort(
+	$abilities,
+	static function ( $a, $b ) {
+		return strcmp( $a['slug'], $b['slug'] );
+	}
+);
+
+$doc = array(
+	// Runtime snapshot: mode=partial (the kernel's own emission, no vendor guards).
+	// check_schemas then enforces the >=1 schema floor against this dump.
+	'_runtime'  => array(
+		'mode'   => 'partial',
+		'guards' => new stdClass(),
+	),
+	'abilities' => $abilities,
+);
+
+echo json_encode( $doc, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES ) . "\n";

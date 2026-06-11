@@ -78,11 +78,13 @@ final class FluentSuiteMoveTest extends TestCase {
 			define( 'MYCELIUM_PATH', dirname( __DIR__, 2 ) . '/' );
 		}
 
-		// Capture the Fluent manifest registration handler on a clean queue,
-		// before a sibling test wipes the shared action queue (same require_once
-		// / queue-wipe hazard the CoreLibraryMoveTest documents).
+		// Capture the Fluent manifest registration handler on a clean queue. Bare
+		// `require` (re-includable) so the capture is independent of whether an
+		// earlier-alphabetical test class loaded modules-fluent.php first (a
+		// require_once would then no-op and leave this empty). Matches the
+		// KnowledgeLayerMoveTest bare-require form.
 		$_wp_test_action_callbacks = array();
-		require_once MYCELIUM_PATH . 'includes/modules-fluent.php';
+		require MYCELIUM_PATH . 'includes/modules-fluent.php';
 		self::$captured_module_actions = $_wp_test_action_callbacks['mycelium_register_modules'] ?? array();
 	}
 

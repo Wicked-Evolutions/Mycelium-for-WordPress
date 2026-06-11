@@ -285,7 +285,7 @@ class Frontmatter {
 		if ( is_array( $value ) ) {
 			$items = array();
 			foreach ( $value as $v ) {
-				$items[] = self::serialize_scalar( $v );
+				$items[] = self::serialize_scalar( $v, true );
 			}
 			return $key . ': [' . implode( ', ', $items ) . ']';
 		}
@@ -295,15 +295,26 @@ class Frontmatter {
 	/**
 	 * Serialize a scalar to its YAML token.
 	 *
-	 * Strings that would otherwise parse back as a non-string (a bare `true`,
-	 * `false`, `null`, or an integer) — or that contain a YAML-significant
-	 * character (`:`, `#`, `[`, `]`, `,`, leading/trailing space) — are quoted so
-	 * the round-trip is exact.
+	 * Quotes ONLY when the value would otherwise parse back as something else:
+	 *   - a bare reserved word (`true`/`false`/`null`/`~`) or integer,
+	 *   - a value that would be misread as a flow sequence (leading `[` with a
+	 *     trailing `]`),
+	 *   - a value carrying the key/comment markers `: ` (colon-space) or `#`,
+	 *   - leading/trailing whitespace, or a leading `- ` (sequence marker).
+	 * A bare comma or a colon NOT followed by a space is safe in a plain scalar
+	 * (it round-trips verbatim), so those alone do not force quoting — this keeps
+	 * prose values like a role sentence with commas unquoted and byte-faithful.
 	 *
-	 * @param mixed $value
+	 * NOTE: this method also serializes flow-sequence ITEMS. A list item that
+	 * itself contains a comma would corrupt the `[a, b]` shape, so list items with
+	 * a comma ARE quoted (handled by the comma branch below, scoped to items).
+	 *
+	 * @param mixed $value    The scalar.
+	 * @param bool  $in_flow  True when serializing a flow-sequence item (a comma
+	 *                        then forces quoting to protect the `[...]` shape).
 	 * @return string
 	 */
-	private static function serialize_scalar( $value ) {
+	private static function serialize_scalar( $value, $in_flow = false ) {
 		if ( true === $value ) {
 			return 'true';
 		}
@@ -319,13 +330,19 @@ class Frontmatter {
 
 		$s = (string) $value;
 
+		$looks_like_flow = ( '' !== $s && '[' === $s[0] && ']' === substr( $s, -1 ) );
+
 		$needs_quote = (
 			'' === $s
 			|| in_array( $s, array( 'true', 'false', 'null', '~' ), true )
 			|| preg_match( '/^-?\d+$/', $s )
-			|| preg_match( '/[:#\[\],]/', $s )
+			|| $looks_like_flow
+			|| false !== strpos( $s, ': ' )
+			|| ':' === substr( $s, -1 )
+			|| false !== strpos( $s, '#' )
 			|| $s !== trim( $s )
 			|| '- ' === substr( $s, 0, 2 )
+			|| ( $in_flow && false !== strpos( $s, ',' ) )
 		);
 
 		if ( $needs_quote ) {

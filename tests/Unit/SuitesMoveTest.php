@@ -66,11 +66,14 @@ final class SuitesMoveTest extends TestCase {
 			define( 'MYCELIUM_PATH', dirname( __DIR__, 2 ) . '/' );
 		}
 
-		// Capture the suite manifest registration handler on a clean queue, before
-		// a sibling test wipes the shared action queue (the same require_once /
-		// queue-wipe hazard the Fluent + core-library tests document).
+		// Capture the suite manifest registration handler on a clean queue. Bare
+		// `require` (re-includable), so this capture is independent of whether a
+		// sibling test class loaded modules-suites.php first — a require_once here
+		// would no-op if an earlier-alphabetical test (e.g. SkillsAgentsModulesTest,
+		// which spans all manifests) already triggered the one-time load, leaving
+		// this capture empty. Matches the KnowledgeLayerMoveTest bare-require form.
 		$_wp_test_action_callbacks = array();
-		require_once MYCELIUM_PATH . 'includes/modules-suites.php';
+		require MYCELIUM_PATH . 'includes/modules-suites.php';
 		self::$captured_module_actions = $_wp_test_action_callbacks['mycelium_register_modules'] ?? array();
 	}
 

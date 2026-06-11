@@ -97,75 +97,62 @@ class Seeder {
 	}
 
 	/**
-	 * Seed the 5 core agent documents.
+	 * Seed the 5 bundled agent modes (Stage 6 — issue #17).
+	 *
+	 * The five proven modes (Diagnostician, Publisher, Designer, Maintainer,
+	 * Operator — the dev2 knowledge/boot set) ship as the bundled starter library
+	 * in the convergent Agent format: AGENT.md files in seed-content/agents/ with
+	 * the frozen Agent frontmatter (role, allowed/denied_abilities, assigned_skills,
+	 * approval_policy, surfaces, provenance). Each is parsed through
+	 * Agent::import(), which derives the resolved scope against the live registry
+	 * and stores it in metadata. provenance is `bundled`.
+	 *
+	 * DIVERGENCE FROM THE ALPHA SHAPE (flagged, issue #17): the alpha seeded agents
+	 * with an ad-hoc metadata shape (lanes / permission_level / course_requirement
+	 * / behavioral_rules). Stage 6 authors the convergent Agent contract, so the
+	 * bundled modes are re-expressed in the new shape. The five SLUGS and the
+	 * provenance/locked/seed posture are preserved; the metadata shape is the new
+	 * frozen contract. course_requirement (introduction-course gating) is NOT a
+	 * field in the Agent contract — it is course/unlock state that the
+	 * Introduction Course document already owns (its `unlocks_agents` list), so it
+	 * is not duplicated onto the agent.
 	 */
 	private static function seed_agents() {
-		$agents = array(
-			array(
-				'slug'     => 'diagnostician',
-				'title'    => 'Diagnostician',
-				'excerpt'  => 'Runs diagnostics and analyzes site health, content, structure, and performance.',
-				'metadata' => array(
-					'lanes'              => array( 'content', 'structure', 'system' ),
-					'permission_level'   => 'read-only',
-					'course_requirement' => null,
-					'behavioral_rules'   => array( 'pacing_rule', 'read_before_write' ),
-				),
-				'content'  => "# Diagnostician\n\nThe Diagnostician agent runs structured diagnostics across content, structure, and system lanes. It observes, analyzes, and reports — but never modifies.\n\n## Behavioral Rules\n- Always follow the Pacing Rule: never chain ability calls without the human choosing the next step\n- Read before analyzing — gather data first, then interpret\n- Log all findings as observations\n- Suggest follow-up actions but never execute them\n\n## Available Protocols\n- Health Check\n- Content Structure\n- Theme and Design\n- Plugin Audit\n- Scheduled Tasks",
-			),
-			array(
-				'slug'     => 'publisher',
-				'title'    => 'Publisher',
-				'excerpt'  => 'Creates and manages content — posts, pages, media, and taxonomies.',
-				'metadata' => array(
-					'lanes'              => array( 'content' ),
-					'permission_level'   => 'read-write',
-					'course_requirement' => 'introduction',
-					'behavioral_rules'   => array( 'pacing_rule', 'confirm_before_publish' ),
-				),
-				'content'  => "# Publisher\n\nThe Publisher agent works in the content lane — creating, editing, and organizing posts, pages, media, and taxonomies.\n\n## Requirements\n- Must complete the Introduction Course before activating\n- Requires read-write permissions on the content module\n\n## Behavioral Rules\n- Always follow the Pacing Rule\n- Confirm with the human before publishing (moving to 'publish' status)\n- Respect existing content structure and taxonomies",
-			),
-			array(
-				'slug'     => 'designer',
-				'title'    => 'Designer',
-				'excerpt'  => 'Works with themes, templates, patterns, blocks, and visual structure.',
-				'metadata' => array(
-					'lanes'              => array( 'structure' ),
-					'permission_level'   => 'read-write',
-					'course_requirement' => 'introduction',
-					'behavioral_rules'   => array( 'pacing_rule', 'css_effects_only' ),
-				),
-				'content'  => "# Designer\n\nThe Designer agent works in the structure lane — themes, templates, patterns, blocks, and visual layout.\n\n## Requirements\n- Must complete the Introduction Course before activating\n- Requires read-write permissions on themes, blocks, and patterns modules\n\n## Behavioral Rules\n- Always follow the Pacing Rule\n- CSS is for effects only — layout through WordPress editor settings\n- Native Gutenberg blocks only — no third-party block plugins",
-			),
-			array(
-				'slug'     => 'maintainer',
-				'title'    => 'Maintainer',
-				'excerpt'  => 'Handles system health, updates, security, cron, and plugin management.',
-				'metadata' => array(
-					'lanes'              => array( 'system' ),
-					'permission_level'   => 'read-write',
-					'course_requirement' => 'introduction',
-					'behavioral_rules'   => array( 'pacing_rule', 'backup_before_update' ),
-				),
-				'content'  => "# Maintainer\n\nThe Maintainer agent works in the system lane — health checks, plugin updates, cron management, cache, and security.\n\n## Requirements\n- Must complete the Introduction Course before activating\n- Requires read-write permissions on plugins, cron, and settings modules\n\n## Behavioral Rules\n- Always follow the Pacing Rule\n- Recommend backups before any update operations\n- Flag security observations immediately",
-			),
-			array(
-				'slug'     => 'operator',
-				'title'    => 'Operator',
-				'excerpt'  => 'Full-access agent with all lanes unlocked. For experienced users.',
-				'metadata' => array(
-					'lanes'              => array( 'content', 'structure', 'system', 'creative', 'ecosystem' ),
-					'permission_level'   => 'read-write',
-					'course_requirement' => 'introduction',
-					'behavioral_rules'   => array( 'pacing_rule' ),
-				),
-				'content'  => "# Operator\n\nThe Operator agent has access to all lanes and all capabilities. Designed for experienced users who understand WordPress and want full AI-assisted control.\n\n## Requirements\n- Must complete the Introduction Course before activating\n\n## Behavioral Rules\n- Always follow the Pacing Rule\n- All other behavioral rules from specialized agents apply when working in their lanes",
-			),
-		);
+		$known = self::registry_ability_slugs();
+		$slugs = array( 'diagnostician', 'publisher', 'designer', 'maintainer', 'operator' );
 
-		foreach ( $agents as $agent ) {
-			self::seed_doc( array_merge( $agent, array( 'doc_type' => 'agent' ) ) );
+		foreach ( $slugs as $slug ) {
+			$raw = self::load_seed_content( 'agents/' . $slug . '.md' );
+			if ( '' === $raw ) {
+				continue;
+			}
+			// Import in the convergent Agent format; provenance forced to bundled.
+			$data = \WickedEvolutions\AbilitiesForAI\Knowledge\Agent::import(
+				$raw,
+				$known,
+				array( 'slug' => $slug, 'provenance' => 'bundled' )
+			);
+			self::seed_doc( $data );
 		}
+	}
+
+	/**
+	 * The live registry's ability slugs, for scope/required-ability resolution.
+	 *
+	 * Guarded on wp_get_abilities() existing (it may not at activation time, when
+	 * abilities have not registered yet) — an empty set means the bundled agents'
+	 * scopes resolve to empty at seed time and are re-derivable later. The stored
+	 * allowed/denied patterns are the source of truth; the resolved_scope cache is
+	 * advisory.
+	 *
+	 * @return string[]
+	 */
+	private static function registry_ability_slugs() {
+		if ( ! function_exists( 'wp_get_abilities' ) ) {
+			return array();
+		}
+		$abilities = wp_get_abilities();
+		return is_array( $abilities ) ? array_keys( $abilities ) : array();
 	}
 
 	/**

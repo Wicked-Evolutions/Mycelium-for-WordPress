@@ -1,0 +1,355 @@
+<?php
+/**
+ * Skills management abilities (Stage 6 — issue #17).
+ *
+ * The first genuinely-new product surface: Skills as first-class stored assets,
+ * managed THROUGH registered abilities (Registry First — PRINCIPLES). Eight
+ * slugs in the Mycelium-native `skills` namespace (ledger Slot 7):
+ *
+ *   skills/list     read   — list skill documents (filters)
+ *   skills/get      read   — get one skill by id or slug
+ *   skills/create   write  — create from frontmatter fields or a raw SKILL.md
+ *   skills/update   write  — update an existing skill
+ *   skills/archive  delete — soft-delete (status -> archived)
+ *   skills/import   write  — import a raw SKILL.md document (round-trip in)
+ *   skills/export   read   — export a skill to a byte-faithful SKILL.md (round-trip out)
+ *   skills/resolve  read   — resolve a skill's required_abilities vs the live registry
+ *
+ * These are OUR FIRST authored schemas — frozen public contracts the day they
+ * ship (PRINCIPLES 10, Stable Ability Contracts). Class A discipline is enforced
+ * with ZERO tolerance by the schema gate over these emissions (no allowlist
+ * entries for new code): every array property carries `items`; no-arg abilities
+ * would omit `properties` entirely (none here are strictly no-arg — all carry an
+ * optional-filter object schema). WordPress-native field names (`slug`, `id`,
+ * `doc_id`-free — we reuse the kl_documents `id` + `slug` the Knowledge Layer
+ * already exposes, never an invented universal convention; PRINCIPLES 4).
+ *
+ * Read = free, write/delete = pro, per the kernel Registrar's op-type defaults
+ * and the store's per-module defaults (skills module = { read, write, delete:off }).
+ *
+ * @package WickedEvolutions\Mycelium
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use WickedEvolutions\Mycelium\Core\Registrar;
+use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\AbilitiesForAI\Knowledge\SkillDocument;
+
+add_action(
+	'wp_abilities_api_init',
+	static function () {
+
+		// The kernel Registrar for the `skills` module + `skills` category. The
+		// permission gate (Slot 5 store) is injected when the host service exists;
+		// in a unit/dump context without it the Registrar's allow-all fake applies.
+		$args = array( 'capability' => 'manage_options' );
+		if ( function_exists( 'mycelium_permission_gate' ) ) {
+			$args['permission_gate'] = mycelium_permission_gate();
+		}
+		$reg = new Registrar( 'skills', 'skills', $args );
+
+		// ── skills/list ──────────────────────────────────────────────────────
+		$reg->read(
+			'skills/list',
+			array(
+				'label'        => 'List Skills',
+				'description'  => 'List stored Skill documents, optionally filtered by status or search term.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'status'   => array( 'type' => 'string', 'description' => 'Filter by status (active, draft, seed, archived, all). Default: active.' ),
+						'search'   => array( 'type' => 'string', 'description' => 'Search title and excerpt.' ),
+						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.' ),
+						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.' ),
+					),
+				),
+				'callback'     => static function ( $input = null ) {
+					$input               = is_array( $input ) ? $input : array();
+					$input['doc_type']   = SkillDocument::DOC_TYPE;
+					return Document::list_documents( $input );
+				},
+			)
+		);
+
+		// ── skills/get ───────────────────────────────────────────────────────
+		$reg->read(
+			'skills/get',
+			array(
+				'label'        => 'Get Skill',
+				'description'  => 'Get a single Skill document by id, or by slug.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'   => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'slug' => array( 'type' => 'string', 'description' => 'Skill slug (the frontmatter name).' ),
+					),
+				),
+				'callback'     => static function ( $input = null ) {
+					$input = is_array( $input ) ? $input : array();
+					$doc   = mycelium_skill_find( $input );
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
+					return (array) $doc;
+				},
+			)
+		);
+
+		// ── skills/create ────────────────────────────────────────────────────
+		$reg->write(
+			'skills/create',
+			array(
+				'label'        => 'Create Skill',
+				'description'  => 'Create a Skill document from the convergent frontmatter fields. The body is the procedure in prose.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'name', 'description' ),
+					'properties' => array(
+						'name'                 => array( 'type' => 'string', 'description' => 'Kebab slug (the skill name).' ),
+						'description'          => array( 'type' => 'string', 'description' => 'One-line description.' ),
+						'when_to_use'          => array( 'type' => 'string', 'description' => 'When an agent should reach for this skill.' ),
+						'required_abilities'   => array(
+							'type'        => 'array',
+							'items'       => array( 'type' => 'string' ),
+							'description' => 'Ability slugs this skill needs. Resolved against the live registry; unknown slugs are flagged, not rejected.',
+						),
+						'required_permissions' => array(
+							'type'        => 'array',
+							'items'       => array( 'type' => 'string' ),
+							'description' => 'read/write/delete levels implied by the required abilities.',
+						),
+						'provenance'           => array( 'type' => 'string', 'description' => 'bundled | user | agent-created | hub. Default: user.' ),
+						'version'              => array( 'type' => 'string', 'description' => 'Skill version.' ),
+						'author'               => array( 'type' => 'string', 'description' => 'Optional author.' ),
+						'tags'                 => array(
+							'type'        => 'array',
+							'items'       => array( 'type' => 'string' ),
+							'description' => 'Optional tags.',
+						),
+						'related_skills'       => array(
+							'type'        => 'array',
+							'items'       => array( 'type' => 'string' ),
+							'description' => 'Optional related skill slugs.',
+						),
+						'body'                 => array( 'type' => 'string', 'description' => 'The procedure, in markdown prose.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$raw  = mycelium_skill_compose_md( (array) $input );
+					$data = SkillDocument::import( $raw, mycelium_registry_ability_slugs() );
+					$res  = Document::create( $data );
+					if ( is_wp_error( $res ) ) {
+						return $res;
+					}
+					return (array) $res;
+				},
+			)
+		);
+
+		// ── skills/update ────────────────────────────────────────────────────
+		$reg->write(
+			'skills/update',
+			array(
+				'label'        => 'Update Skill',
+				'description'  => 'Update an existing Skill document. Creates a revision. Rejects locked (bundled) skills — fork through the Knowledge Layer instead.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'id' ),
+					'properties' => array(
+						'id'      => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'title'   => array( 'type' => 'string', 'description' => 'New title.' ),
+						'body'    => array( 'type' => 'string', 'description' => 'New procedure body (markdown).' ),
+						'excerpt' => array( 'type' => 'string', 'description' => 'New excerpt.' ),
+						'status'  => array( 'type' => 'string', 'description' => 'New status.' ),
+						'metadata' => array( 'type' => 'object', 'description' => 'Frontmatter/curation fields to merge.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$update = $input;
+					if ( isset( $input['body'] ) ) {
+						$update['content'] = $input['body'];
+						unset( $update['body'] );
+					}
+					$res = Document::update( (int) $input['id'], $update );
+					if ( is_wp_error( $res ) ) {
+						return $res;
+					}
+					return (array) $res;
+				},
+			)
+		);
+
+		// ── skills/archive ───────────────────────────────────────────────────
+		$reg->delete(
+			'skills/archive',
+			array(
+				'label'        => 'Archive Skill',
+				'description'  => 'Soft-delete a Skill document (status -> archived). Locked (bundled) skills cannot be archived.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'id' ),
+					'properties' => array(
+						'id' => array( 'type' => 'integer', 'description' => 'Skill document ID to archive.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$res = Document::archive( (int) $input['id'] );
+					if ( is_wp_error( $res ) ) {
+						return $res;
+					}
+					return array( 'id' => (int) $input['id'], 'status' => 'archived' );
+				},
+			)
+		);
+
+		// ── skills/import ────────────────────────────────────────────────────
+		$reg->write(
+			'skills/import',
+			array(
+				'label'        => 'Import Skill',
+				'description'  => 'Import a raw SKILL.md document (YAML frontmatter + body). Stored under doc_type skill; unresolved required_abilities are flagged, never rejected.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'content' ),
+					'properties' => array(
+						'content'    => array( 'type' => 'string', 'description' => 'The raw SKILL.md text.' ),
+						'slug'       => array( 'type' => 'string', 'description' => 'Optional slug override (else the frontmatter name).' ),
+						'provenance' => array( 'type' => 'string', 'description' => 'bundled | user | agent-created | hub. Default: user.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$overrides = array();
+					if ( ! empty( $input['slug'] ) ) {
+						$overrides['slug'] = (string) $input['slug'];
+					}
+					if ( ! empty( $input['provenance'] ) ) {
+						$overrides['provenance'] = (string) $input['provenance'];
+					}
+					$data = SkillDocument::import( (string) $input['content'], mycelium_registry_ability_slugs(), $overrides );
+					$res  = Document::create( $data );
+					if ( is_wp_error( $res ) ) {
+						return $res;
+					}
+					return (array) $res;
+				},
+			)
+		);
+
+		// ── skills/export ────────────────────────────────────────────────────
+		$reg->read(
+			'skills/export',
+			array(
+				'label'        => 'Export Skill',
+				'description'  => 'Export a Skill document to a byte-faithful SKILL.md string (frontmatter + body).',
+				'input_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'   => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'slug' => array( 'type' => 'string', 'description' => 'Skill slug.' ),
+					),
+				),
+				'callback'     => static function ( $input = null ) {
+					$input = is_array( $input ) ? $input : array();
+					$doc   = mycelium_skill_find( $input );
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
+					return array(
+						'slug'    => $doc->slug,
+						'content' => SkillDocument::export( $doc ),
+					);
+				},
+			)
+		);
+
+		// ── skills/resolve ───────────────────────────────────────────────────
+		$reg->read(
+			'skills/resolve',
+			array(
+				'label'        => 'Resolve Skill Required Abilities',
+				'description'  => "Resolve a skill's required_abilities against the live ability registry. Returns the resolved set, the unresolved set, and whether all required abilities are present.",
+				'input_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'   => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'slug' => array( 'type' => 'string', 'description' => 'Skill slug.' ),
+					),
+				),
+				'callback'     => static function ( $input = null ) {
+					$input = is_array( $input ) ? $input : array();
+					$doc   = mycelium_skill_find( $input );
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
+					$metadata = is_array( $doc->metadata ?? null ) ? $doc->metadata : array();
+					$required = isset( $metadata['required_abilities'] ) && is_array( $metadata['required_abilities'] )
+						? $metadata['required_abilities']
+						: array();
+					return SkillDocument::resolve_required_abilities( $required, mycelium_registry_ability_slugs() );
+				},
+			)
+		);
+	}
+);
+
+if ( ! function_exists( 'mycelium_skill_find' ) ) {
+	/**
+	 * Find a skill document by id or by slug (doc_type forced to skill).
+	 *
+	 * @param array $input { id?:int, slug?:string }.
+	 * @return object|\WP_Error
+	 */
+	function mycelium_skill_find( array $input ) {
+		if ( ! empty( $input['id'] ) ) {
+			$doc = Document::find( (int) $input['id'] );
+		} elseif ( ! empty( $input['slug'] ) ) {
+			$doc = Document::find_by_slug( SkillDocument::DOC_TYPE, (string) $input['slug'] );
+		} else {
+			return new \WP_Error( 'missing_params', 'Provide either id or slug.' );
+		}
+		if ( ! $doc || SkillDocument::DOC_TYPE !== $doc->doc_type ) {
+			return new \WP_Error( 'not_found', 'Skill not found.' );
+		}
+		return $doc;
+	}
+}
+
+if ( ! function_exists( 'mycelium_skill_compose_md' ) ) {
+	/**
+	 * Compose a SKILL.md string from create()'s frontmatter-field input.
+	 *
+	 * Routes through the SAME Frontmatter::serialize() path the export uses, so a
+	 * create-then-export round-trips the authored fields. The body is the `body`
+	 * field (or empty).
+	 *
+	 * @param array $input The skills/create input.
+	 * @return string Raw SKILL.md.
+	 */
+	function mycelium_skill_compose_md( array $input ) {
+		$fm = array();
+		foreach ( array( 'name', 'description', 'when_to_use', 'required_abilities', 'required_permissions', 'provenance', 'version', 'author', 'tags', 'related_skills' ) as $key ) {
+			if ( ! array_key_exists( $key, $input ) ) {
+				continue;
+			}
+			$fm[ $key ] = $input[ $key ];
+		}
+		$body = isset( $input['body'] ) ? (string) $input['body'] : '';
+		return \WickedEvolutions\AbilitiesForAI\Knowledge\Frontmatter::serialize( $fm, $body );
+	}
+}
+
+if ( ! function_exists( 'mycelium_registry_ability_slugs' ) ) {
+	/**
+	 * The live registry's ability slugs, for skill/agent resolution.
+	 *
+	 * @return string[]
+	 */
+	function mycelium_registry_ability_slugs() {
+		if ( ! function_exists( 'wp_get_abilities' ) ) {
+			return array();
+		}
+		$abilities = wp_get_abilities();
+		return is_array( $abilities ) ? array_keys( $abilities ) : array();
+	}
+}

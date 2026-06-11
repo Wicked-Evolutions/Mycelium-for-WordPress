@@ -10,6 +10,95 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 6 (Arc 2 closes): Skills + Agents as first-class stored assets + management abilities (issue #17)
+
+The final Arc 2 stage, and the FIRST lane authoring genuinely-new product surface
+(prior lanes preserved inherited contracts; these are Mycelium's own, frozen the
+day they ship). Skill and Agent become first-class stored assets in the Knowledge
+Layer, managed THROUGH registered abilities (Registry First). No new tables —
+doc_type `skill` / `agent` over the existing `kl_documents` model; metadata over
+structure.
+
+**The convergent Skill format (frozen contract).** A Skill is a markdown document
+with YAML frontmatter: `name` · `description` · `when_to_use` · `required_abilities`
+(ability-slug list, resolved against the live registry) · `required_permissions` ·
+`provenance` (bundled | user | agent-created | hub) · `version` · optional `author`,
+`tags`, `related_skills`. Body = the procedure in prose.
+
+- **`src/AbilitiesForAI/Knowledge/Frontmatter.php`** — hand-written YAML-subset
+  parse/serialize (no external dependency — elegant-minimal), designed as exact
+  inverses. **Round-trip is byte-faithful**, including body-only files: the 7
+  alpha seeded skills carry NO frontmatter and round-trip verbatim (no fence
+  emitted for an empty frontmatter), preserving compatibility with the seeded docs.
+- **`SkillDocument.php`** — import (parse → `Document::create`-ready) / export
+  (byte-faithful reconstruction). **Unresolved `required_abilities` are STORED and
+  MARKED** (`metadata.resolved=false` + `unresolved_abilities`), never rejected
+  (pioneering-mindset). Curation metadata (`use_count`, `last_used_at`, `state`,
+  `pinned`) lives in the metadata JSON.
+
+**The Agent shape (frozen contract).** A stored definition binding `name` · `role`
+· `allowed_abilities` (slugs + `category/*` wildcards) · `denied_abilities` (deny
+wins) · `assigned_skills` · `approval_policy` (auto | ask-on-write |
+ask-on-destructive | read-only) · `budget` (placeholder max_turns/max_cost —
+enforcement is Arc 3) · `surfaces` (admin | frontend | mcp) · optional
+`wp_user_binding`.
+
+- **`Agent.php` + `Agent::resolve_scope()`** — a PURE function: `(allowed minus
+  denied)` against the live registry, with `category/*` and bare `*` wildcards
+  expanded, deny winning, and unknown literal allows flagged (reported, never
+  silently kept). **No runtime enforcement in this lane** (Arc 3 wires the resolved
+  set into the loop). Heavily matrix-tested.
+- **5 bundled agent modes** — Diagnostician, Publisher, Designer, Maintainer,
+  Operator (the dev2 knowledge/boot set) ship as `seed-content/agents/*.md` in the
+  convergent Agent format with provenance `bundled`. The `Seeder` re-expresses the
+  bundled agents in the new contract shape (FLAGGED divergence: the alpha's ad-hoc
+  `lanes`/`permission_level`/`behavioral_rules` shape is replaced by the frozen
+  Agent contract; the 5 slugs + bundled/locked/seed posture are preserved).
+
+**Management abilities (NEW Mycelium-native slugs — ledger Slot 7).** Registered
+through the kernel `Core\Registrar` (Class A discipline; read=free, write/delete=pro
+per op-type defaults):
+
+- `skills/list, get, create, update, archive, import, export, resolve` (8)
+- `agents/list, get, create, update, archive, resolve-scope` (6)
+- **Categories `skills` + `agents`** declared as inert manifest DATA
+  (`includes/modules-skills-agents.php`). The Slot 5 `PermissionStore` derives its
+  known-module set from the live registry, so registering the two manifests is the
+  ONLY step needed for the store to gate the new abilities — a new module cannot
+  ship ungated because it cannot ship without a manifest. **Module derivation 41 →
+  43** (NOTE: the brief said 40 → 42; the verified baseline at HEAD is 41 modules,
+  so the real derivation is 41 → 43 — the +2 delta and the Slot 6 machinery are as
+  specified; the absolute baseline differed).
+- **These are OUR first authored schemas.** The strict draft-2020-12 schema gate
+  runs over the emission with ZERO allowlist tolerance — all 14 pass clean (every
+  array property carries `items`).
+
+**Fixture grows deliberately + CI.** New `contracts/fixtures/mycelium-abilities.json`
+(the Mycelium-native contract — the alpha fixtures stay frozen as the inherited
+contract). Wired into `run-all.py` (`check_abilities` + `check_schemas`) and a new
+`skills-agents` CI job (zero-drift scoped diff + schema gate + meta-shape). Four new
+red-green positive controls prove the native fixture CATCHES drift (removed slug,
+changed tier, array-without-items) — "do not let the scanner become the oracle."
+
+**Design note (analysis only, no decision).**
+`docs/DESIGN-NOTE-agent-wp-user-binding.md` analyzes the dedicated-WP-user-per-agent
+model (capability floor via role, attribution via authorship) and how it composes
+with the three-layer permission architecture (Principle 5), what Arc 3 would
+enforce, and the risks. `wp_user_binding` exists in the contract as an optional,
+inert placeholder so the choice can be made later without a contract change.
+
+**Verification.** Round-trip tests (incl. the 7 seeded skills byte-faithful);
+`resolve_scope` 16-case matrix; the 14 emitted schemas pass the strict gate with 0
+allowlist entries; the new fixture's scoped diff is zero-drift; the two new
+categories appear in the registry-derived store + scope catalog (41 → 43).
+Test deltas: Unit 209 → 260 (+51 across FrontmatterRoundTrip, AgentResolveScope,
+SkillAgentDocument, BundledAgents, SkillsAgentsModules, SkillsAgentsSchema);
+Adapter 1056 unchanged; harness PASS (now covering mycelium-abilities.json);
+red-green 28 → 32. Test-infra hardening: the suite/fluent/core-library move tests'
+`setUpBeforeClass` manifest capture changed from `require_once` to bare `require`
+(re-includable) so it is independent of cross-class first-load order (a new
+all-manifest test span would otherwise steal their one-time load).
+
 ### Added — Stage 5 (Arc 2 opens): Knowledge Layer subsystem move + the MemoryClasses read-only lens (issue #16)
 
 Arc 2 opens. The Knowledge Layer — Mycelium's operational-memory substrate — moves

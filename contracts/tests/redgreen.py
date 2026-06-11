@@ -358,6 +358,58 @@ def main():
         expect("abilities/stale-allowlist-notice" + ("" if has_notice else " [MISSING NOTICE]"),
                rc, "PASS", out)
 
+        # ---- Stage 6 (issue #17): the Mycelium-native fixture is a real contract.
+        # "Do not let the scanner become the oracle" — prove the scoped diff over
+        # mycelium-abilities.json CATCHES drift, not just declares green when the
+        # candidate happens to match. Positive controls: identity PASSes; a removed
+        # slug FAILs; a flipped tier FAILs.
+        myc = os.path.join(FIXTURES, "mycelium-abilities.json")
+        with open(myc, encoding="utf-8") as fh:
+            myc_doc = json.load(fh)
+
+        # GREEN: identity candidate (the fixture itself) PASSes.
+        rc, out = run("check_abilities.py", myc_doc, fixture=myc, tmp=tmp)
+        expect("mycelium/identity (14 native slugs present)", rc, "PASS", out)
+
+        # RED: drop one native slug — a missing contract slug FAILs.
+        dropped = json.loads(json.dumps(myc_doc))
+        dropped["abilities"] = [a for a in dropped["abilities"] if a["slug"] != "agents/resolve-scope"]
+        rc, out = run("check_abilities.py", dropped, fixture=myc, tmp=tmp)
+        missed = "agents/resolve-scope" in out
+        expect("mycelium/removed-slug-fails" + ("" if missed else " [SLUG NOT FLAGGED]"),
+               rc, "FAIL", out)
+
+        # RED: flip a tier (skills/create write should be 'pro') — a changed tier FAILs.
+        tier_flip = json.loads(json.dumps(myc_doc))
+        for a in tier_flip["abilities"]:
+            if a["slug"] == "skills/create":
+                a["tier"] = "free"
+        rc, out = run("check_abilities.py", tier_flip, fixture=myc, tmp=tmp)
+        expect("mycelium/changed-tier-fails", rc, "FAIL", out)
+
+        # RED: a Mycelium-native ability with an array property missing `items`
+        # FAILs the strict schema gate with ZERO allowlist (new code gets none).
+        bad_schema = {
+            "_runtime": {"mode": "partial", "guards": {}},
+            "abilities": [
+                {
+                    "slug": "skills/create",
+                    "category": "skills",
+                    "operation": "write",
+                    "tier": "pro",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            # array WITHOUT items — the silent-failure class.
+                            "required_abilities": {"type": "array"},
+                        },
+                    },
+                }
+            ],
+        }
+        rc, out = run("check_schemas.py", bad_schema, fixture=myc, tmp=tmp)
+        expect("mycelium/array-without-items-fails", rc, "FAIL", out)
+
     failures = [r for r in results if not r[0]]
     print("\n" + "=" * 60)
     print(f"red-green cases: {len(results)} run, {len(failures)} unexpected")

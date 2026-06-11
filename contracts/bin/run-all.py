@@ -28,6 +28,11 @@ CHECKS = [
     ("check_abilities.py", "afa-abilities.json"),
     ("check_abilities.py", "afp-abilities.json"),
     ("check_abilities.py", "adapter-abilities.json"),
+    # Mycelium-native surface (Stage 6, issue #17): the Skills + Agents management
+    # contract. Separate from the frozen alpha fixtures (afa/afp/adapter); the
+    # alpha fixtures stay the inherited contract, this one grows with Mycelium's
+    # own authored slugs.
+    ("check_abilities.py", "mycelium-abilities.json"),
     ("check_oauth.py", "oauth-contracts.json"),
     ("check_compat_globals.py", "compat-globals.json"),
     ("check_hooks_options.py", "hooks-and-options.json"),
@@ -35,6 +40,7 @@ CHECKS = [
     ("check_schemas.py", "afa-abilities.json"),
     ("check_schemas.py", "afp-abilities.json"),
     ("check_schemas.py", "adapter-abilities.json"),
+    ("check_schemas.py", "mycelium-abilities.json"),
     # Meta-SHAPE check (issue #7 F1). Its --fixture is meta-contracts.json, but
     # its CANDIDATE is an ability snapshot — that is where per-ability `meta`
     # lives. Against the static slug fixtures (no meta) it skips with an

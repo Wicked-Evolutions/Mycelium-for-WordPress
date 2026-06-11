@@ -138,6 +138,19 @@ if ( file_exists( $mycelium_knowledge_modules ) ) {
 	require_once $mycelium_knowledge_modules;
 }
 
+// Skills + Agents module manifests (Stage 6 — issue #17). Declares the two NEW
+// Mycelium-native `skills` + `agents` Modules (always-active core surfaces,
+// detection null) on mycelium_register_modules so the registry registers their
+// categories in Phase 1. Their management ability files register their abilities
+// in Phase 2 through the kernel Core\Registrar (the loader is required below).
+// These two manifests are what the Slot 5 PermissionStore derives its two new
+// known-modules from — a new module cannot ship ungated because it cannot ship
+// without a manifest (the Slot 6 machinery proving itself on new surface).
+$mycelium_skills_agents_modules = MYCELIUM_PATH . 'includes/modules-skills-agents.php';
+if ( file_exists( $mycelium_skills_agents_modules ) ) {
+	require_once $mycelium_skills_agents_modules;
+}
+
 // The ability-library loader function (the moved Abilities for AI core library:
 // support helpers + the 24 byte-faithful ability files). Invoked after the
 // sibling guard boots (step 4b) so its should_register() gating is authoritative.
@@ -194,6 +207,18 @@ if ( file_exists( $mycelium_mcp_adapter ) ) {
 $mycelium_knowledge = MYCELIUM_PATH . 'includes/knowledge.php';
 if ( file_exists( $mycelium_knowledge ) ) {
 	require_once $mycelium_knowledge;
+}
+
+// The Skills + Agents management ability-file loader (Stage 6 — issue #17).
+// Defines mycelium_load_skills_agents_abilities(): the two Mycelium-native
+// ability files (skills-abilities.php + agents-abilities.php) register their
+// abilities in Phase 2 through the kernel Core\Registrar. Invoked after the
+// sibling guard boots (step 4f below) so its should_register() gating is
+// authoritative. Categories are owned by includes/modules-skills-agents.php
+// (Phase 1).
+$mycelium_skills_agents_loader = MYCELIUM_PATH . 'includes/abilities/skills-agents-loader.php';
+if ( file_exists( $mycelium_skills_agents_loader ) ) {
+	require_once $mycelium_skills_agents_loader;
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
@@ -352,6 +377,17 @@ if ( function_exists( 'mycelium_load_fluent_suite' ) ) {
 // categories register in Phase 1 (includes/modules-suites.php).
 if ( function_exists( 'mycelium_load_vendor_suites' ) ) {
 	mycelium_load_vendor_suites( $mycelium_sibling_guard );
+}
+
+// ── 4f. Skills + Agents management abilities load (Stage 6) ───────────────────
+// Loads the two NEW Mycelium-native ability files (skills/* + agents/*), guard
+// permitting. Each self-hooks wp_abilities_api_init, so the abilities register in
+// Phase 2 after their `skills` + `agents` categories register in Phase 1
+// (includes/modules-skills-agents.php). These are the first genuinely-new product
+// contracts (Registry First: skills/agents are managed through registered
+// abilities, same as everything else).
+if ( function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
+	mycelium_load_skills_agents_abilities( $mycelium_sibling_guard );
 }
 
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────

@@ -110,7 +110,11 @@ final class CoreLibraryMoveTest extends TestCase {
 		$GLOBALS['_wp_test_is_multisite'] = true;
 
 		$_wp_test_action_callbacks = array();
-		require_once MYCELIUM_PATH . 'includes/modules.php'; // first load -> adds handler.
+		// Bare `require` (re-includable; modules.php only adds the manifest closure
+		// and has function_exists-guarded defs) so this capture is independent of
+		// whether an earlier-alphabetical test class loaded modules.php first — a
+		// require_once would no-op and leave the capture empty.
+		require MYCELIUM_PATH . 'includes/modules.php'; // adds the register-modules handler.
 
 		$permissive_guard = new class() extends SiblingGuard {
 			public function should_register() {
