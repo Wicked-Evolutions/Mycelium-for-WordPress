@@ -58,8 +58,37 @@ def main():
     afa = os.path.join(FIXTURES, "afa-abilities.json")
     cats = os.path.join(FIXTURES, "categories.json")
     meta_fix = os.path.join(FIXTURES, "meta-contracts.json")
+    oauth_fix = os.path.join(FIXTURES, "oauth-contracts.json")
 
     with tempfile.TemporaryDirectory() as tmp:
+        # ---- Issue #13 F2: check_oauth schema-version VALUE comparison ----
+        # The fixture-as-candidate identity case PASSes (every surface present,
+        # value matches). Mutating the stamped schema version (1.2.0 -> 1.1.0)
+        # must FAIL — the bug the reviewer found: NAME-only comparison let the
+        # mutation through, but live tokens are bound to the 1.2.0 table shape.
+        with open(oauth_fix, encoding="utf-8") as fh:
+            oauth_doc = json.load(fh)
+
+        # GREEN: identity candidate — every contract item present, value matches.
+        rc, out = run("check_oauth.py", oauth_doc, fixture=oauth_fix, tmp=tmp)
+        expect("oauth/identity (value matches)", rc, "PASS", out)
+
+        # RED: schema-version value regressed 1.2.0 -> 1.1.0 (same option NAME).
+        mutated = json.loads(json.dumps(oauth_doc))  # deep copy
+        mutated["schema_version_option"]["current_value"] = "1.1.0"
+        rc, out = run("check_oauth.py", mutated, fixture=oauth_fix, tmp=tmp)
+        version_flagged = "schema version" in out
+        expect("oauth/schema-version-regressed" + ("" if version_flagged else " [VALUE NOT COMPARED]"),
+               rc, "FAIL", out)
+
+        # GREEN (negative control on the comparator): the SAME value still PASSes
+        # — proves the FAIL above is the value drift, not a false alarm on every
+        # candidate. Re-stamp the fixture value explicitly.
+        same = json.loads(json.dumps(oauth_doc))
+        same["schema_version_option"]["current_value"] = oauth_doc["schema_version_option"]["current_value"]
+        rc, out = run("check_oauth.py", same, fixture=oauth_fix, tmp=tmp)
+        expect("oauth/schema-version-unchanged", rc, "PASS", out)
+
         # A minimal fixture-like candidate built from a couple of real fixture
         # slugs so the diff core is satisfied and we isolate the NEW behavior.
         with open(afa, encoding="utf-8") as fh:

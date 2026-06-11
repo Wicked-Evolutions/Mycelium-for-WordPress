@@ -50,11 +50,26 @@ def main():
     for t in sorted(cand_tables - fix_tables):
         added.append(f"oauth table: {t}")
 
-    # --- schema version option -------------------------------------------
+    # --- schema version option (NAME and VALUE) --------------------------
+    # Live OAuth tokens are bound to the table shape stamped by current_value
+    # (#88 added selected_role at 1.2.0). Comparing the option NAME alone let a
+    # schema-version regression (1.2.0 -> 1.1.0) PASS — the reviewer's mutation
+    # (issue #13 F2). Compare current_value too: a different stamped version is a
+    # changed contract, not a missing one (the option still exists, its value
+    # drifted), so it lands in `changed`.
     f_opt = fix.get("schema_version_option", {})
     c_opt = cand.get("schema_version_option", {})
     if f_opt.get("option_name") and f_opt.get("option_name") != c_opt.get("option_name"):
         missing.append(f"schema option name: {f_opt.get('option_name')}")
+    elif f_opt.get("option_name"):
+        # Name matches (or fixture declares one) — now check the stamped value.
+        f_ver = f_opt.get("current_value")
+        c_ver = c_opt.get("current_value")
+        if f_ver is not None and f_ver != c_ver:
+            changed.append(
+                f"schema version: {f_opt.get('option_name')} expected current_value "
+                f"{f_ver!r}, candidate has {c_ver!r}"
+            )
 
     # --- well-known discovery endpoints ----------------------------------
     f_wk = {e["path"] for e in fix.get("well_known_endpoints", [])}

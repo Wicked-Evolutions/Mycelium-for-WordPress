@@ -10,6 +10,33 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage 4 pre-step: moved adapter License sub-tab fatal + OAuth contract value gap (issue #13)
+
+Two Stage 3 review findings (the Stage 4 governance lane's binding pre-step):
+
+- **F1 — latent fatal in the moved adapter License sub-tab, guarded (not
+  restored).** `src/McpAdapter/Admin/Tabs/AbilitiesTab.php` referenced
+  `\Abilities_MCP_Adapter_License_Manager` at four call sites unguarded (two in
+  `handle_license_actions()`, two in `render_license_subtab()`). The alpha loaded
+  that class unconditionally; Mycelium defers the license seam (ledger Slot 3) and
+  defines the class nowhere, so reaching Settings → adapter → Abilities → License
+  (render or POST) fataled. Per the #13 disposition, each reference is now behind a
+  `class_exists()` guard (`AbilitiesTab::license_manager_available()`); when absent
+  the sub-tab renders an informational deferred-license notice and the POST handler
+  no-ops cleanly. **This is the one adapter-subsystem file intentionally NOT
+  byte-identical to the alpha** — the divergence is declared in the file header
+  comment, reasoned and reviewer-bound. Unit coverage:
+  `tests/Adapter/Unit/Admin/Tabs/AbilitiesTabLicenseSeamTest.php` (License sub-tab
+  renders the notice with no fatal; stale license POST no-ops; the Abilities
+  sub-tab is unaffected — negative control).
+- **F2 — `contracts/bin/check_oauth.py` ignored the schema-version VALUE.** It
+  compared the option NAME only, so a stamped-version regression (`1.2.0` →
+  `1.1.0`) PASSed even though live OAuth tokens are bound to the 1.2.0 table shape
+  (#88's `selected_role`). The check now compares `current_value` and reports a
+  drift as `changed`. Red-green proof in `contracts/tests/redgreen.py`
+  (`oauth/identity`, `oauth/schema-version-regressed` → FAIL,
+  `oauth/schema-version-unchanged` → PASS).
+
 ### Added — Abilities MCP Adapter subsystem: the security boundary (Stage 3)
 
 The **Abilities MCP Adapter v1.4.9** moved into Mycelium as the internal

@@ -15,6 +15,19 @@
  * Abilities tab still lets the operator switch between "Abilities" and
  * "License" without leaving the new menu entry.
  *
+ * ── DECLARED DIVERGENCE FROM THE ALPHA (issue #13 F1) ────────────────────────
+ * This is the ONE adapter-subsystem file that is intentionally NOT byte-identical
+ * to abilities-mcp-adapter/src/Admin/Tabs/AbilitiesTab.php. The alpha loaded
+ * \Abilities_MCP_Adapter_License_Manager unconditionally; Mycelium defers the
+ * license seam (ledger Slot 3) and defines that class NOWHERE, so the four alpha
+ * references to it (the two handle_license_actions() activate/deactivate branches
+ * and the two render_license_subtab() status/PRODUCT_ID reads) are a latent fatal
+ * reachable via Settings → adapter → Abilities → License sub-tab. The disposition
+ * (issue #13: "guard, don't restore") wraps each reference in class_exists() and,
+ * when the class is absent, renders a deferred-license notice instead of fataling.
+ * The license wiring arrives at release per Slot 3; until then the License sub-tab
+ * is informational. Every other moved adapter file stays byte-identical.
+ *
  * Copyright (C) 2026 Wicked Evolutions
  * License: GPL-2.0-or-later
  *
@@ -42,6 +55,25 @@ final class AbilitiesTab {
 
 	/** Nonce action for license activate/deactivate. */
 	public const LICENSE_NONCE_ACTION = 'mcp_adapter_license_nonce';
+
+	/**
+	 * Fully-qualified license-manager class name (deferred — ledger Slot 3).
+	 *
+	 * The class is defined nowhere in Mycelium today; the license seam wires in
+	 * at release. Every license action/render path guards on this with
+	 * {@see self::license_manager_available()} so the deferred state degrades to
+	 * a notice instead of a fatal (issue #13 F1).
+	 */
+	private const LICENSE_MANAGER_CLASS = '\\Abilities_MCP_Adapter_License_Manager';
+
+	/**
+	 * Whether the deferred license-manager class is present on this host.
+	 *
+	 * @return bool True once the license seam is wired (release); false today.
+	 */
+	private static function license_manager_available(): bool {
+		return class_exists( self::LICENSE_MANAGER_CLASS );
+	}
 
 	/**
 	 * Handle the per-ability save form submission.
@@ -97,6 +129,13 @@ final class AbilitiesTab {
 	 */
 	public static function handle_license_actions(): void {
 		if ( ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		// Deferred license seam (Slot 3): the manager class is absent today, so a
+		// stale activate/deactivate POST has nothing to act on — no-op cleanly
+		// instead of fataling on the unguarded static call below (issue #13 F1).
+		if ( ! self::license_manager_available() ) {
 			return;
 		}
 
@@ -246,6 +285,14 @@ final class AbilitiesTab {
 	 * Render the license sub-tab.
 	 */
 	private static function render_license_subtab(): void {
+		// Deferred license seam (Slot 3): when the manager class is absent, render
+		// an informational notice instead of the status card. The card reads
+		// ::get_status() + ::PRODUCT_ID, both fatal without the class (issue #13 F1).
+		if ( ! self::license_manager_available() ) {
+			self::render_license_deferred_notice();
+			return;
+		}
+
 		$status    = \Abilities_MCP_Adapter_License_Manager::get_status();
 		$is_active = ! empty( $status['activated'] );
 		$has_key   = ! empty( $status['key'] );
@@ -321,6 +368,24 @@ final class AbilitiesTab {
 					<?php esc_html_e( 'A license key is required for automatic updates.', 'abilities-mcp-adapter' ); ?>
 				</p>
 			<?php endif; ?>
+		</div>
+		<?php
+	}
+
+	/**
+	 * Render the deferred-license notice (issue #13 F1).
+	 *
+	 * Shown in the License sub-tab while the license seam is deferred (Slot 3)
+	 * and {@see self::LICENSE_MANAGER_CLASS} is undefined. Informational only —
+	 * no form, nothing to submit.
+	 */
+	private static function render_license_deferred_notice(): void {
+		?>
+		<div class="wp-mcp-adapter-card wp-mcp-adapter-card--narrow">
+			<h3 class="wp-mcp-adapter-card-title"><?php esc_html_e( 'Abilities MCP Adapter', 'mcp-adapter' ); ?></h3>
+			<div class="notice notice-info inline">
+				<p><?php esc_html_e( 'Licensing is not configured for this build. The license activation form will appear here when licensing is enabled in a future release.', 'mcp-adapter' ); ?></p>
+			</div>
 		</div>
 		<?php
 	}
