@@ -21,7 +21,7 @@
  *     wp_initialize_site:200 (new multisite subsite), exactly as the alpha.
  *   - The moved knowledge ability files (Phase 2 registration through the
  *     namespaced Registrar compat shim) via includes/abilities/knowledge-loader.php.
- *   - The REST controllers (abilities-kl/v1, 20 routes) via knowledge-rest.php
+ *   - The REST controllers (abilities-kl/v1, 21 routes) via knowledge-rest.php
  *     on rest_api_init, gated on Schema::tables_exist() — byte-faithful.
  *   - The kl_activity / kl_boundary table sink (Observability\TableSink) swapped
  *     in for the Stage 1 NullSink via the mycelium_observability_sink filter. This
@@ -130,7 +130,7 @@ if ( ! function_exists( 'mycelium_boot_knowledge_layer' ) ) {
 
 		// ── 5. REST controllers (abilities-kl/v1) ────────────────────────────
 		// knowledge-rest.php self-hooks rest_api_init, gated on tables_exist().
-		// Byte-faithful — the 7 controllers + 20 routes register unchanged.
+		// Byte-faithful — the 7 controllers + 21 routes register unchanged.
 		require_once $inc . 'abilities/knowledge-rest.php';
 
 		// ── 6. SPA assets on the cockpit Knowledge page (assets only) ────────
