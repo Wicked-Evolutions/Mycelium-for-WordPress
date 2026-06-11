@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PHPUnit config for the moved Abilities MCP Adapter subsystem tests (Stage 3).
+
+  Separate from phpunit.xml.dist because the ported adapter tests need the rich
+  WordPress stub surface (the 887-line tests/Adapter/bootstrap.php: $wpdb, the
+  OAuth helpers, admin-page stubs, the RedirectException + TokenResponseSentinel
+  aliases) — a superset of the kernel Unit suite's minimal stubs. The alpha kept
+  this isolation too. Run: vendor/bin/phpunit -c phpunit-adapter.xml.dist
+-->
+<phpunit
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:noNamespaceSchemaLocation="https://schema.phpunit.de/10.5/phpunit.xsd"
+    bootstrap="tests/Adapter/bootstrap.php"
+    cacheDirectory=".phpunit.cache"
+    colors="true"
+    beStrictAboutOutputDuringTests="true"
+>
+    <testsuites>
+        <testsuite name="Adapter">
+            <directory>tests/Adapter/Unit</directory>
+        </testsuite>
+    </testsuites>
+
+    <source>
+        <include>
+            <directory>src/McpAdapter</directory>
+        </include>
+        <exclude>
+            <directory>vendor</directory>
+        </exclude>
+    </source>
+</phpunit>

@@ -47,6 +47,33 @@ jobs:
       - name: Run Unit Tests
         run: vendor/bin/phpunit --testsuite Unit
 
+  adapter-tests:
+    name: Adapter Subsystem Tests (PHP ${{ matrix.php }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: ['8.2', '8.3', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP ${{ matrix.php }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          coverage: none
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-progress
+
+      # The ported Abilities MCP Adapter subsystem tests (Stage 3 — the security
+      # boundary): the OAuth/auth/transport/redaction/scope suites + the full
+      # remainder, 93 files, on the rich stub bootstrap (tests/Adapter/bootstrap.php).
+      # Byte-faithful to the alpha v1.4.9 suite (one inherited non-static
+      # data-provider deprecation in Bucket3EmailFamilyTest; a PHPUnit-11 forward-
+      # compat notice, not a failure — shipped as-is).
+      - name: Run Adapter Subsystem Tests
+        run: vendor/bin/phpunit -c phpunit-adapter.xml.dist
+
   schema-validation:
     name: Emitted-registration schema validation
     runs-on: ubuntu-latest
