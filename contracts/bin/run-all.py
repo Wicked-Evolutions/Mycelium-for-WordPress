@@ -35,7 +35,22 @@ CHECKS = [
     ("check_schemas.py", "afa-abilities.json"),
     ("check_schemas.py", "afp-abilities.json"),
     ("check_schemas.py", "adapter-abilities.json"),
+    # Meta-SHAPE check (issue #7 F1). Its --fixture is meta-contracts.json, but
+    # its CANDIDATE is an ability snapshot — that is where per-ability `meta`
+    # lives. Against the static slug fixtures (no meta) it skips with an
+    # explicit notice; against a Mycelium-emitted meta-bearing snapshot it gates
+    # placement. The candidate file is an ability snapshot; the meta-contracts
+    # fixture is passed via --meta-fixture so run-all's fixture<->candidate
+    # same-name mapping still resolves the candidate correctly.
+    ("check_meta_shape.py", "afa-abilities.json"),
 ]
+
+# Checks whose --fixture is NOT the same-name file as the candidate. run-all
+# maps fixture_name -> candidate file of the same name; for these the contract
+# fixture is a separate, fixed file.
+FIXTURE_OVERRIDE = {
+    "check_meta_shape.py": "meta-contracts.json",
+}
 
 
 def main():
@@ -49,16 +64,24 @@ def main():
 
     failures = []
     for script, fixture_name in CHECKS:
-        fixture_path = os.path.join(args.fixtures, fixture_name)
+        # fixture_name names the CANDIDATE file (resolved against --candidates).
+        # Most checks use the same-name file as their --fixture; the few in
+        # FIXTURE_OVERRIDE use a fixed contract fixture instead.
         candidate_path = os.path.join(args.candidates, fixture_name)
+        fixture_file = FIXTURE_OVERRIDE.get(script, fixture_name)
+        fixture_path = os.path.join(args.fixtures, fixture_file)
         cmd = [sys.executable, os.path.join(HERE, script),
                candidate_path, "--fixture", fixture_path]
-        print(f"\n>>> {script}  (fixture={fixture_name}, candidate={candidate_path})")
+        # flush=True: the header is written by this parent process while the
+        # child writes directly to the same stdout. Without a flush the buffered
+        # header interleaves AFTER the child's output (issue #1 Finding 6).
+        print(f"\n>>> {script}  (fixture={fixture_name}, candidate={candidate_path})",
+              flush=True)
         rc = subprocess.run(cmd).returncode
         if rc != 0:
             failures.append(f"{script} [{fixture_name}]")
 
-    print("\n" + "=" * 60)
+    print("\n" + "=" * 60, flush=True)
     if failures:
         print("HARNESS RESULT: FAIL")
         for f in failures:
