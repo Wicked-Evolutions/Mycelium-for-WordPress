@@ -61,14 +61,25 @@ if ( file_exists( $mycelium_autoloader ) ) {
 } else {
 	spl_autoload_register(
 		static function ( $class ) {
-			$prefix = 'WickedEvolutions\\Mycelium\\';
-			if ( strpos( $class, $prefix ) !== 0 ) {
+			// Two PSR-4 prefixes, both rooted under src/ (mirrors composer.json):
+			//   WickedEvolutions\Mycelium\   -> src/
+			//   WickedEvolutions\McpAdapter\ -> src/McpAdapter/  (Stage 3 — the
+			//     Abilities MCP Adapter subsystem moved with its namespace
+			//     preserved byte-identically; only the PSR-4 base dir differs).
+			$prefixes = array(
+				'WickedEvolutions\\Mycelium\\'   => 'src/',
+				'WickedEvolutions\\McpAdapter\\' => 'src/McpAdapter/',
+			);
+			foreach ( $prefixes as $prefix => $base_dir ) {
+				if ( strpos( $class, $prefix ) !== 0 ) {
+					continue;
+				}
+				$relative = substr( $class, strlen( $prefix ) );
+				$file     = MYCELIUM_PATH . $base_dir . str_replace( '\\', '/', $relative ) . '.php';
+				if ( file_exists( $file ) ) {
+					require_once $file;
+				}
 				return;
-			}
-			$relative = substr( $class, strlen( $prefix ) );
-			$file     = MYCELIUM_PATH . 'src/' . str_replace( '\\', '/', $relative ) . '.php';
-			if ( file_exists( $file ) ) {
-				require_once $file;
 			}
 		}
 	);
@@ -137,6 +148,20 @@ if ( file_exists( $mycelium_fluent_loader ) ) {
 $mycelium_suites_loader = MYCELIUM_PATH . 'includes/abilities/suites/loader.php';
 if ( file_exists( $mycelium_suites_loader ) ) {
 	require_once $mycelium_suites_loader;
+}
+
+// The Abilities MCP Adapter subsystem boot wiring (Stage 3 — the security
+// boundary). Defines mycelium_boot_mcp_adapter_subsystem(): the byte-faithful
+// AuthorizationServer early boot (DB migration, OAuth route interception, bearer
+// auth), the default-server config + MCP server construction (built strictly
+// after registry population on the synthetic mcp_adapter_init), the 7 settings/*
+// abilities, admin pages, and cron wiring. The 108 moved src/McpAdapter/** classes
+// keep their WickedEvolutions\McpAdapter\ namespace; this glue file replaces the
+// standalone plugin-root boot. Invoked at the step-7 subsystem seam (after the
+// sibling guard boots) so its should_register() + setting gating is authoritative.
+$mycelium_mcp_adapter = MYCELIUM_PATH . 'includes/mcp-adapter.php';
+if ( file_exists( $mycelium_mcp_adapter ) ) {
+	require_once $mycelium_mcp_adapter;
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
@@ -310,8 +335,21 @@ add_action(
 
 // ── 7. Subsystem seams (Knowledge Layer, MCP early boot, admin shell) ────────
 // Knowledge Layer boot seam — schema migration + read/write abilities (later stage).
-// MCP subsystem early boot seam — the Abilities MCP Adapter projection layer
-// boots early (before ability registration completes) in a later stage.
+//
+// MCP subsystem early boot (Stage 3 — the security boundary). The Abilities MCP
+// Adapter projection layer boots early and independently: AuthorizationServer's
+// route interception (init priority 0), DB migration (plugins_loaded:10), and
+// bearer auth (determine_current_user:20) are registered now, before ability
+// registration completes; the MCP SERVER is built strictly after registry
+// population (deferred to the synthetic mcp_adapter_init on rest_api_init:15).
+// Gated by the sibling guard (no double OAuth interception / double migration
+// when a standalone adapter is active) and the connection-layer setting (default
+// ON). Boots here so the OAuth surface is up before any REST request is routed,
+// while the registry-population ordering for the server is preserved.
+if ( function_exists( 'mycelium_boot_mcp_adapter_subsystem' ) ) {
+	mycelium_boot_mcp_adapter_subsystem( $mycelium_sibling_guard );
+}
+
 // Admin shell seam — the consolidated admin dashboard mounts here under is_admin().
 if ( is_admin() ) {
 	/**
@@ -331,6 +369,17 @@ register_activation_hook(
 		} else {
 			update_option( 'mycelium_version', MYCELIUM_VERSION );
 		}
+		// Stage 3: the Abilities MCP Adapter's OAuth cleanup cron must be scheduled
+		// on the Mycelium plugin-root file (this hook), NOT the moved subsystem glue
+		// file — WordPress activation hooks key on the main plugin file. The
+		// standalone scheduled it on its own plugin-root activation; the consolidated
+		// equivalent lives here. (The init:25 OAuthCleanup::schedule in
+		// includes/mcp-adapter.php also schedules it on every request, covering
+		// updates — this activation call mirrors the standalone's first-activate
+		// scheduling.) Guarded: the subsystem class only exists when its src moved.
+		if ( class_exists( \WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::class ) ) {
+			\WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::schedule();
+		}
 		// Seam: per-site permission defaults + Knowledge Layer table creation
 		// land here in later stages.
 		wp_cache_flush();
@@ -340,6 +389,21 @@ register_activation_hook(
 register_deactivation_hook(
 	__FILE__,
 	static function () {
+		// Stage 3: byte-faithful to the standalone adapter deactivation — unschedule
+		// the trusted-proxy Cloudflare-IP refresh and the OAuth cleanup cron so no
+		// orphaned events survive deactivation. Guarded on the moved subsystem
+		// classes existing.
+		if ( class_exists( \WickedEvolutions\McpAdapter\RateLimit\TrustedProxyResolver::class )
+			&& function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_unschedule_event' )
+		) {
+			$timestamp = wp_next_scheduled( \WickedEvolutions\McpAdapter\RateLimit\TrustedProxyResolver::CRON_HOOK );
+			if ( $timestamp ) {
+				wp_unschedule_event( $timestamp, \WickedEvolutions\McpAdapter\RateLimit\TrustedProxyResolver::CRON_HOOK );
+			}
+		}
+		if ( class_exists( \WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::class ) ) {
+			\WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::unschedule();
+		}
 		wp_cache_flush();
 	}
 );

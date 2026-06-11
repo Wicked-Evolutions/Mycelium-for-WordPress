@@ -64,13 +64,30 @@ class BootstrapTest extends TestCase {
 	}
 
 	public function test_main_file_declares_psr4_autoloader_for_namespace() {
-		// The bootstrap encodes the PSR-4 mapping WickedEvolutions\Mycelium\ -> src/
-		// with an spl fallback. Assert the fallback prefix + src root are wired,
-		// independent of which classes exist yet.
+		// The bootstrap encodes the PSR-4 mapping with an spl fallback. Since the
+		// Stage 3 Abilities MCP Adapter move, TWO prefixes are wired (mirroring
+		// composer.json): WickedEvolutions\Mycelium\ -> src/ and
+		// WickedEvolutions\McpAdapter\ -> src/McpAdapter/. Assert both prefixes,
+		// both base dirs, and the spl fallback are present — independent of which
+		// classes exist yet.
 		$contents = file_get_contents( $this->main_file() );
 		$this->assertStringContainsString( "WickedEvolutions\\\\Mycelium\\\\", $contents );
+		$this->assertStringContainsString( "WickedEvolutions\\\\McpAdapter\\\\", $contents );
 		$this->assertStringContainsString( 'spl_autoload_register', $contents );
-		$this->assertMatchesRegularExpression( "/MYCELIUM_PATH\s*\.\s*'src\/'/", $contents );
+		// The base dirs are mapped as PSR-4 roots and joined to MYCELIUM_PATH.
+		$this->assertMatchesRegularExpression( "/'src\/'/", $contents );
+		$this->assertMatchesRegularExpression( "/'src\/McpAdapter\/'/", $contents );
+		$this->assertMatchesRegularExpression( '/MYCELIUM_PATH\s*\.\s*\$base_dir/', $contents );
+	}
+
+	public function test_composer_declares_psr4_mcp_adapter_namespace() {
+		// Stage 3: the moved Abilities MCP Adapter subsystem keeps its
+		// WickedEvolutions\McpAdapter\ namespace, mapped to src/McpAdapter/.
+		$composer = json_decode( file_get_contents( dirname( __DIR__, 2 ) . '/composer.json' ), true );
+		$this->assertSame(
+			'src/McpAdapter/',
+			$composer['autoload']['psr-4']['WickedEvolutions\\McpAdapter\\'] ?? null
+		);
 	}
 
 	public function test_composer_declares_psr4_root() {
