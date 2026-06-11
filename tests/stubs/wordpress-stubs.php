@@ -95,6 +95,29 @@ if ( ! function_exists( 'delete_option' ) ) {
 	}
 }
 
+// Multisite stubs. Default single-site ($_wp_test_is_multisite falsy); a test
+// can flip $GLOBALS['_wp_test_is_multisite'] = true to exercise the network path.
+// Network options share the same in-memory store under a `site:` prefix so the
+// single-site and multisite branches don't collide.
+if ( ! function_exists( 'is_multisite' ) ) {
+	function is_multisite() {
+		return ! empty( $GLOBALS['_wp_test_is_multisite'] );
+	}
+}
+if ( ! function_exists( 'get_site_option' ) ) {
+	function get_site_option( $option, $default = false ) {
+		global $_wp_options_store;
+		return $_wp_options_store[ 'site:' . $option ] ?? $default;
+	}
+}
+if ( ! function_exists( 'update_site_option' ) ) {
+	function update_site_option( $option, $value ) {
+		global $_wp_options_store;
+		$_wp_options_store[ 'site:' . $option ] = $value;
+		return true;
+	}
+}
+
 // In-memory registered abilities. wp_register_ability() records the full args
 // array so tests can assert exactly what the Registrar emitted.
 $_wp_registered_abilities = array();

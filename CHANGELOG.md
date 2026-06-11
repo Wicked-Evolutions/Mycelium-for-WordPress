@@ -10,6 +10,66 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 4: one permission model gating all registry abilities (ledger Slot 5, issue #14)
+
+`src/Core/PermissionStore.php` is now **the ONE permission source of truth** for
+the 1,459 registry abilities (the core library, the Abilities for Fluent Plugins
+suite, and the four third-party vendor suites). It adopts the hardened Abilities
+for AI permission model — option shape `module => { read, write, delete }` + a
+per-ability `_overrides` map, the intentional-patch save isolation, and the pure
+sanitizer (the #153 / #169 lessons) — as the Mycelium store under one option key
+`mycelium_permissions` (single-site + multisite).
+
+- **Defaults cover EVERY module in the registry (the `$source_map` closure).** The
+  alpha Abilities for AI dashboard recognised Fluent + adapter categories for
+  display, but its `permission_defaults` only covered Abilities for AI's own
+  modules + the four suites — Fluent + adapter categories were never in the
+  defaults and so fell through ungated. The store derives its known-module set
+  from the live `Core\ModuleRegistry` (manifests are the one source), so a module
+  cannot ship ungated because it cannot ship without a manifest. Verified against
+  the real manifests: **40 modules, defaults coverage 1:1 with the registry** —
+  18 core read/write/delete-default + 4 core read-only (`site-health`, `rest`,
+  `diagnostic`, `editorial`) + 13 Fluent + 1 Fluent cross-module (`fluent-cross`)
+  + 4 vendor suites. Default state: read ON, write ON, delete OFF (the hardened
+  alpha default); read-only modules carry only `read`.
+- **The kernel's injected permission gate gets its real implementation.** The
+  `Core\Registrar`'s `permission_gate` callable (previously a default allow-all
+  fake) is now wired, through the two compat adapters, to
+  `PermissionStore::is_ability_enabled( $ability_name, $module, $op )` via the
+  `mycelium_permission_gate()` host service. Per-ability overrides win over the
+  module level; an unknown module never silently write-enables.
+- **The Fluent compat module toggle becomes a wrapper over the one store** —
+  `fluent_abilities_get_enabled_modules()` (in the moved `_shared/security.php`)
+  now derives the enabled set from the one store on the merged plugin (a Fluent
+  module is enabled when its `read` is on), falling back to the legacy
+  `fluent_abilities_enabled_modules` option only off the merged plugin
+  (standalone / unit). **Declared divergence** from the byte-identical Fluent move
+  (the Stage 2.2 loader anticipated it); Layer 2 `current_user_can(
+  "fluent_{module}_{level}" )` is untouched — WordPress capability stays the base
+  truth (PRINCIPLES.md Principle 5). The Abilities MCP Adapter's 12 control-plane
+  abilities (`mcp-adapter` category) keep their own `PermissionManager` boundary
+  (Principle 3) and are not gated by this store.
+- **Permission matrix tests:** `tests/Unit/PermissionStoreTest.php` (15) —
+  every module class × read/write/delete × default/override, the sanitizer's
+  filtered-save isolation (unsubmitted modules preserved byte-identically),
+  override scoping + category→module mapping, the unknown-module deny, and the
+  multisite network-option path.
+
+### Notes — Stage 4: single module→tier/constant map (the AFP#33 drift class)
+
+Sweep result (unscoped grep + positive control): **the manifest is already the
+kernel's single detection source.** `Core\ModuleRegistry` resolves detection only
+through `Module::is_active()` (the manifest's declared constant/class/callable) —
+there is no kernel-level parallel detection map. The AFP#33 drift (an activation
+auto-detect map drifting from the runtime-loader map) does not exist in Mycelium's
+kernel: manifests replaced the activation auto-detect. The module→constant maps
+that remain (`_shared/helpers.php`, `_shared/security.php`,
+`fluent/loader.php`) are inside the byte-faithful Abilities for Fluent Plugins
+tree, consumed by byte-faithful ability callbacks, and are intentionally divergent
+alpha behaviour (e.g. `fluent_abilities_active_modules()` omits cart/player) — they
+are not kernel paths, and the `PermissionStore`'s category→module map is itself
+registry-derived, not a parallel table. No parallel kernel map to remove.
+
 ### Fixed — Stage 4 pre-step: moved adapter License sub-tab fatal + OAuth contract value gap (issue #13)
 
 Two Stage 3 review findings (the Stage 4 governance lane's binding pre-step):

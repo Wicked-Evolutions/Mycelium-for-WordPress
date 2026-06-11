@@ -5,6 +5,22 @@
  * Layer 1: Module toggles (admin UI, stored in options)
  * Layer 2: Custom capabilities per module (read/write/delete/send)
  *
+ * ── DECLARED DIVERGENCE FROM THE ALPHA (ledger Slot 5, issue #14) ────────────
+ * This moved file is NO LONGER byte-identical to abilities-for-fluent-plugins/
+ * includes/security.php. The Stage 2.2 loader anticipated exactly this (loader.php:
+ * "the admin enabled-modules toggle is preserved in the moved security.php for the
+ * runtime permission layer (Slot 5)"). Slot 5 unifies governance onto ONE store
+ * (Core\PermissionStore, option `mycelium_permissions`), so Layer 1's module
+ * toggle now reads from that one store instead of the standalone
+ * `fluent_abilities_enabled_modules` option:
+ *   - fluent_abilities_get_enabled_modules() consults the one store when the host
+ *     service (mycelium_permission_store) is present; it falls back to the legacy
+ *     option otherwise (standalone / unit contexts), so behaviour is unchanged off
+ *     the merged plugin.
+ * Layer 2 (current_user_can( "fluent_{module}_{level}" )) is UNTOUCHED — WordPress
+ * capability stays the BASE truth (PRINCIPLES.md Principle 5); the store is the
+ * opt-in layer on top, exactly as the kernel Registrar's injected gate.
+ *
  * @package Fluent_Abilities
  */
 
@@ -192,11 +208,37 @@ function fluent_abilities_module_enabled( $module ) {
 /**
  * Get the list of enabled modules, respecting multisite.
  *
- * Returns an empty array on fresh installs (explicit opt-in required).
+ * ── Slot 5 unification ───────────────────────────────────────────────────────
+ * When the merged plugin's one permission store is present
+ * (mycelium_permission_store), the enabled-module set is DERIVED from that store:
+ * a Fluent module is "enabled" when its module-level `read` permission is on. This
+ * is the single source of truth — the standalone `fluent_abilities_enabled_modules`
+ * option is no longer the toggle home on the merged plugin. Off the merged plugin
+ * (standalone / unit contexts where the host service is absent) the legacy option
+ * is read verbatim, so behaviour is unchanged.
+ *
+ * The store keys the cross-module category by its operational slug `fluent-cross`;
+ * this function returns the Fluent PRODUCT module slugs (crm, community, …) that
+ * callers compare against — the cross-module slug is intentionally not in the
+ * returned product list.
  *
  * @return array Array of enabled module slugs.
  */
 function fluent_abilities_get_enabled_modules() {
+	// One-store path (merged plugin): a module is enabled when its `read` is on.
+	if ( function_exists( 'mycelium_permission_store' ) ) {
+		$store    = mycelium_permission_store();
+		$products = array_keys( fluent_abilities_get_caps() ); // the 13 product slugs.
+		$enabled  = array();
+		foreach ( $products as $slug ) {
+			if ( $store->can( $slug, 'read' ) ) {
+				$enabled[] = $slug;
+			}
+		}
+		return $enabled;
+	}
+
+	// Legacy path (standalone / unit): the original enabled-modules option.
 	if ( is_multisite() ) {
 		$enabled = get_site_option( 'fluent_abilities_enabled_modules', array() );
 	} else {

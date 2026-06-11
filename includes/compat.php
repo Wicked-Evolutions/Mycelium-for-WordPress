@@ -64,10 +64,18 @@ if ( ! class_exists( 'Abilities_For_AI_Registrar' ) ) {
 		 * @param string $capability Default WordPress capability for the module.
 		 */
 		public function __construct( $module, $capability ) {
+			$args = array( 'capability' => $capability );
+			// Inject the ONE permission store (Slot 5) as the kernel gate. Guarded:
+			// in a unit context without the host-service functions the key is
+			// omitted and the Registrar's default allow-all fake applies (the prior
+			// behaviour), so isolated Registrar tests are unaffected.
+			if ( function_exists( 'mycelium_permission_gate' ) ) {
+				$args['permission_gate'] = mycelium_permission_gate();
+			}
 			$this->registrar = new \WickedEvolutions\Mycelium\Core\Registrar(
 				$module,
 				$module, // category defaults to the module slug (alpha behaviour).
-				array( 'capability' => $capability )
+				$args
 			);
 		}
 
@@ -171,17 +179,26 @@ if ( ! class_exists( 'Fluent_Abilities_Registrar' ) ) {
 			// Alpha default category rule (class-registrar.php:110), preserved.
 			$category = ( strpos( $module, 'fluent' ) === 0 ) ? $module : 'fluent-' . $module;
 
+			$args = array(
+				// The Fluent alpha permission_callback defaulted to
+				// fluent_abilities_user_can( module, level ); Mycelium's WP
+				// capability layer uses manage_options as the module default
+				// (the kernel Registrar default). Per-ability `capability`
+				// overrides in the config still flow through.
+				'capability' => 'manage_options',
+			);
+			// Inject the ONE permission store (Slot 5) as the kernel gate — the
+			// SAME store the Fluent compat fluent_abilities_user_can() /
+			// fluent_abilities_module_enabled() wrappers now consult, so the kernel
+			// gate and the in-callback Fluent checks agree on one source. Guarded
+			// for the unit context (see the Abilities for AI adapter above).
+			if ( function_exists( 'mycelium_permission_gate' ) ) {
+				$args['permission_gate'] = mycelium_permission_gate();
+			}
 			$this->registrar = new \WickedEvolutions\Mycelium\Core\Registrar(
 				$module,
 				$category,
-				array(
-					// The Fluent alpha permission_callback defaulted to
-					// fluent_abilities_user_can( module, level ); Mycelium's WP
-					// capability layer uses manage_options as the module default
-					// (the kernel Registrar default). Per-ability `capability`
-					// overrides in the config still flow through.
-					'capability' => 'manage_options',
-				)
+				$args
 			);
 		}
 

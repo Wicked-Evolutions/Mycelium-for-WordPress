@@ -25,8 +25,12 @@ use WickedEvolutions\Mycelium\Core\SiblingGuard;
 
 // Registration-time WP functions the moved files call outside their callbacks.
 // is_multisite() must be true so the multisite module's top-level guard does not
-// skip its six abilities.
+// skip its six abilities. The shared wordpress-stubs.php now owns the is_multisite()
+// stub (it reads $GLOBALS['_wp_test_is_multisite']); set the flag at file-parse
+// time, before the abilities-loader includes the multisite module file.
+$GLOBALS['_wp_test_is_multisite'] = true;
 if ( ! function_exists( 'is_multisite' ) ) {
+	// Fallback only when this file is parsed without the shared stubs loaded.
 	function is_multisite() {
 		return true;
 	}
@@ -98,6 +102,12 @@ final class CoreLibraryMoveTest extends TestCase {
 		if ( ! defined( 'MYCELIUM_PATH' ) ) {
 			define( 'MYCELIUM_PATH', dirname( __DIR__, 2 ) . '/' );
 		}
+
+		// is_multisite() (shared stub) must report true BEFORE the multisite module
+		// file is first required below — its top-level `if ( ! is_multisite() )`
+		// guard runs at include time. Set here so the result is order-independent of
+		// any sibling test that toggles the flag (e.g. PermissionStoreTest).
+		$GLOBALS['_wp_test_is_multisite'] = true;
 
 		$_wp_test_action_callbacks = array();
 		require_once MYCELIUM_PATH . 'includes/modules.php'; // first load -> adds handler.

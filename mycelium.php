@@ -165,8 +165,10 @@ if ( file_exists( $mycelium_mcp_adapter ) ) {
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
-// Permission store (Slot 5) and license manager arrive as injected gate
-// callables in later stages. Seam reserved; nothing to boot yet.
+// The license manager arrives as an injected gate callable at release (Slot 3).
+// The permission store (Slot 5) is wired below as the ONE permission source of
+// truth — its `is_ability_enabled()` is the real implementation of the kernel
+// Registrar's injected permission gate.
 //
 // The central module registry IS a host service — manifests register into it
 // (later stages add the merged module set), and it drives the two-phase
@@ -200,6 +202,51 @@ if ( ! function_exists( 'mycelium_module_registry' ) ) {
 			do_action( 'mycelium_register_modules', $registry );
 		}
 		return $registry;
+	}
+}
+
+// ── 4-0. Permission store (Slot 5) — the ONE permission source of truth ──────
+// Gates the 1,459 registry abilities (core library + Abilities for Fluent Plugins
+// suite + the four vendor suites). Its known-module set is DERIVED from the shared
+// registry (manifests are the one source — the $source_map lesson: Fluent/adapter
+// categories were never in the alpha's permission_defaults and so were ungated;
+// deriving from the registry closes exactly that). The Abilities MCP Adapter's 12
+// control-plane abilities stay inside the adapter's own PermissionManager boundary
+// (PRINCIPLES.md Principle 3) and are NOT gated here.
+//
+// Principle 5: WordPress capability is the BASE truth — the Registrar still emits
+// `current_user_can( $capability )` as the permission_callback; this store layers
+// operator opt-in on top via the injected execute-time gate.
+if ( ! function_exists( 'mycelium_permission_store' ) ) {
+	/**
+	 * The shared Core\PermissionStore instance.
+	 *
+	 * @return \WickedEvolutions\Mycelium\Core\PermissionStore
+	 */
+	function mycelium_permission_store() {
+		static $store = null;
+		if ( null === $store ) {
+			$store = new \WickedEvolutions\Mycelium\Core\PermissionStore( mycelium_module_registry() );
+		}
+		return $store;
+	}
+}
+
+if ( ! function_exists( 'mycelium_permission_gate' ) ) {
+	/**
+	 * The injected permission-gate callable the compat adapters hand to the kernel
+	 * Core\Registrar. Signature matches Registrar's `permission_gate`:
+	 *   ( string $ability_name, string $module, string $op_type ): bool
+	 *
+	 * A thin delegate to the one store so the Registrar stays decoupled from the
+	 * store class (unit tests inject their own fakes through the same seam).
+	 *
+	 * @return callable
+	 */
+	function mycelium_permission_gate() {
+		return static function ( $ability_name, $module, $op_type ) {
+			return mycelium_permission_store()->is_ability_enabled( $ability_name, $module, $op_type );
+		};
 	}
 }
 

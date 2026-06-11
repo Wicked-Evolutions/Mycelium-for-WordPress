@@ -1,0 +1,390 @@
+<?php
+/**
+ * Permission store — the ONE permission source of truth (ledger Slot 5).
+ *
+ * Mycelium gates 1,459 registry abilities (the core library, the Abilities for
+ * Fluent Plugins suite, and the four third-party vendor suites) through a single
+ * stored option, replacing the three product-specific permission layers the alpha
+ * plugins each carried:
+ *   - Abilities for AI's `abilities_for_ai_permissions` (module → {read,write,
+ *     delete} + per-ability `_overrides`) — the HARDENED model this store adopts
+ *     (admin-post save isolation, the pure `patch_permissions()` function, the
+ *     schema-free explorer — the #153 / #169 lessons).
+ *   - Abilities for Fluent Plugins' `fluent_abilities_enabled_modules` + custom
+ *     caps — folded in as wrappers (see includes/abilities/fluent/_shared/
+ *     security.php: `fluent_abilities_user_can()` / `fluent_abilities_module_*`
+ *     now consult THIS store).
+ *   - The Abilities MCP Adapter's PermissionManager — NOT folded in: the adapter's
+ *     12 control-plane abilities (the `mcp-adapter` category) stay inside the
+ *     adapter's own security boundary (PRINCIPLES.md Principle 3 — the adapter
+ *     projects the registry, it is not a registry module). They are not gated by
+ *     this store.
+ *
+ * ── The $source_map lesson (Evidence Map) ────────────────────────────────────
+ * The alpha Abilities for AI dashboard had a `$source_map` that RECOGNISED Fluent
+ * and adapter categories for display, but `abilities_for_ai_permission_defaults()`
+ * only covered Abilities for AI's own modules + the four suites — Fluent and
+ * adapter categories were NEVER in permission_defaults, so any gate over them fell
+ * through. Mycelium closes this exactly: the known-module set is DERIVED from the
+ * live Core\ModuleRegistry (manifests are the one source), so every module the
+ * registry knows — core, all 13 Fluent + the cross-module rule, the four vendor
+ * suites — is in the defaults and is gated. A module cannot ship ungated because
+ * it cannot ship without a manifest.
+ *
+ * ── Class G retired (the sanitizer) ──────────────────────────────────────────
+ * `patch_permissions()` is an INTENTIONAL PATCH: only modules submitted in a save
+ * are rewritten; modules absent from the POST are preserved byte-identically. It
+ * NEVER infers unchecked-from-absent across the full module set on a filtered POST
+ * (the #153 bug class: a filtered Explorer save silently disabling every module
+ * not visible in the current filter). The merge is against the full KNOWN-module
+ * set so a filtered save's submitted modules rebuild cleanly, and unrelated
+ * modules are untouched.
+ *
+ * Principle 5 (PRINCIPLES.md): WordPress capability stays the BASE truth. This
+ * store is the operator opt-in LAYER on top — the Registrar still emits a
+ * `permission_callback` of `current_user_can( $capability )`; this store's gate is
+ * an ADDITIONAL execute-time check, never a replacement for the WP cap.
+ *
+ * @package WickedEvolutions\Mycelium\Core
+ */
+
+namespace WickedEvolutions\Mycelium\Core;
+
+defined( 'ABSPATH' ) || exit;
+
+class PermissionStore {
+
+	/** Option key for the single permission store (single-site + multisite). */
+	const OPTION = 'mycelium_permissions';
+
+	/** Admin-post action for the permissions save form. */
+	const SAVE_ACTION = 'mycelium_save_permissions';
+
+	/** Form field name the permissions UI posts under. */
+	const FIELD = 'mycelium_permissions';
+
+	/**
+	 * Modules whose registry surfaces are read-only — only `read` is meaningful.
+	 *
+	 * Byte-faithful to the alpha Abilities for AI permission_defaults shape, which
+	 * stored `{ read: true }` (no write/delete keys) for these. Every other module
+	 * gets the full {read,write,delete} default. A module not listed here defaults
+	 * to read+write+(delete OFF); listing one here narrows it to read-only.
+	 *
+	 * This is a small CLASSIFICATION OVERLAY, not a parallel module map — the
+	 * module SET still comes from the registry. If a read-only module ever grows
+	 * write/delete abilities, removing it here is the one-line change.
+	 *
+	 * @var string[]
+	 */
+	const READ_ONLY_MODULES = array( 'site-health', 'rest', 'diagnostic', 'editorial' );
+
+	/** @var ModuleRegistry The live registry — the one source of the module set. */
+	private $registry;
+
+	/** @var array|null Memoised resolved option (defaults-merged). */
+	private $resolved = null;
+
+	/** @var array|null Memoised defaults (derived from the registry once). */
+	private $defaults = null;
+
+	/**
+	 * @param ModuleRegistry $registry The shared registry (manifests = one source).
+	 */
+	public function __construct( ModuleRegistry $registry ) {
+		$this->registry = $registry;
+	}
+
+	/**
+	 * Fresh-install default permissions for EVERY module in the registry.
+	 *
+	 * Light coexistence (no data shims): on a fresh install the defaults cover the
+	 * full module set so nothing is silently ungated. Read = ON, Write = ON,
+	 * Delete = OFF — the alpha Abilities for AI hardened default. Read-only modules
+	 * (see READ_ONLY_MODULES) carry only `read`.
+	 *
+	 * Note: the cross-module Fluent manifest's operational slug is `fluent-cross`
+	 * (so it does not collide with the `fluent` CATEGORY slug). Permissions key on
+	 * the module/operational slug — the same slug the Registrar passes the gate —
+	 * so `fluent-cross` is the stored key here.
+	 *
+	 * @return array module slug => { read:bool [, write:bool, delete:bool] }.
+	 */
+	public function default_permissions() {
+		if ( null !== $this->defaults ) {
+			return $this->defaults;
+		}
+
+		$defaults = array();
+		foreach ( $this->registry->all() as $slug => $module ) {
+			if ( in_array( $slug, self::READ_ONLY_MODULES, true ) ) {
+				$defaults[ $slug ] = array( 'read' => true );
+				continue;
+			}
+			$defaults[ $slug ] = array(
+				'read'   => true,
+				'write'  => true,
+				'delete' => false,
+			);
+		}
+
+		$this->defaults = $defaults;
+		return $this->defaults;
+	}
+
+	/**
+	 * The known-module set (slugs the store recognises) — derived from the registry.
+	 *
+	 * This is the merge target for the sanitizer and the iteration set for the UI.
+	 * Deriving it from the registry is the $source_map fix: a module is known iff
+	 * it has a manifest.
+	 *
+	 * @return string[]
+	 */
+	public function known_modules() {
+		return array_keys( $this->default_permissions() );
+	}
+
+	/**
+	 * Read the stored option, merged over defaults. Persists defaults on first read.
+	 *
+	 * @return array The resolved option (module perms + optional `_overrides`).
+	 */
+	public function resolved() {
+		if ( null !== $this->resolved ) {
+			return $this->resolved;
+		}
+
+		$defaults = $this->default_permissions();
+		$stored   = $this->get_option();
+		if ( false === $stored ) {
+			// Fresh install: persist the full defaults so the store is explicit.
+			$this->update_option( $defaults );
+			$stored = $defaults;
+		}
+		if ( ! is_array( $stored ) ) {
+			$stored = $defaults;
+		}
+
+		// Merge each known module's stored perms over its defaults (a stored module
+		// missing an op key falls back to the default for that op). `_overrides` is
+		// carried through verbatim.
+		$resolved = array();
+		foreach ( $defaults as $slug => $module_defaults ) {
+			$module_saved      = ( isset( $stored[ $slug ] ) && is_array( $stored[ $slug ] ) ) ? $stored[ $slug ] : array();
+			$resolved[ $slug ] = array_merge( $module_defaults, $module_saved );
+		}
+		if ( isset( $stored['_overrides'] ) && is_array( $stored['_overrides'] ) ) {
+			$resolved['_overrides'] = $stored['_overrides'];
+		}
+
+		$this->resolved = $resolved;
+		return $this->resolved;
+	}
+
+	/**
+	 * Resolved permissions for one module (op => bool).
+	 *
+	 * @param string $module Module/operational slug.
+	 * @return array { read:bool [, write:bool, delete:bool] }.
+	 */
+	public function module_permissions( $module ) {
+		$resolved = $this->resolved();
+		$defaults = $this->default_permissions();
+		$module_default = $defaults[ $module ] ?? array( 'read' => true );
+		$module_saved   = ( isset( $resolved[ $module ] ) && is_array( $resolved[ $module ] ) ) ? $resolved[ $module ] : array();
+		return array_merge( $module_default, $module_saved );
+	}
+
+	/**
+	 * Module-level operation check: is `$op` allowed for `$module`?
+	 *
+	 * @param string $module Module/operational slug.
+	 * @param string $op     'read' | 'write' | 'delete'.
+	 * @return bool
+	 */
+	public function can( $module, $op ) {
+		$perms = $this->module_permissions( $module );
+		return ! empty( $perms[ $op ] );
+	}
+
+	/**
+	 * The injected-gate check: is THIS ability enabled?
+	 *
+	 * Resolution order (the alpha Abilities for AI rule, preserved):
+	 *   1. A per-ability override (`_overrides[ ability_name ]`) wins.
+	 *   2. Otherwise the module-level permission for the operation.
+	 *
+	 * Shape matches the kernel Registrar's injected `permission_gate` callable:
+	 * `( string $ability_name, string $module, string $op_type ): bool`. Wire it as
+	 * `array( $store, 'is_ability_enabled' )` (or a closure delegating here).
+	 *
+	 * An unknown module (no manifest) is NOT silently allowed: it has no defaults,
+	 * so module_permissions() returns `{ read:true }` and write/delete deny. This
+	 * is the safe direction — a surface the store does not recognise cannot write.
+	 *
+	 * @param string $ability_name Full ability name (e.g. 'content/update-post').
+	 * @param string $module       Module/operational slug.
+	 * @param string $op           'read' | 'write' | 'delete'.
+	 * @return bool
+	 */
+	public function is_ability_enabled( $ability_name, $module, $op ) {
+		$resolved  = $this->resolved();
+		$overrides = ( isset( $resolved['_overrides'] ) && is_array( $resolved['_overrides'] ) ) ? $resolved['_overrides'] : array();
+
+		if ( array_key_exists( $ability_name, $overrides ) ) {
+			return ! empty( $overrides[ $ability_name ] );
+		}
+
+		return $this->can( $module, $op );
+	}
+
+	/**
+	 * Apply an INTENTIONAL PATCH to the stored option (Class G retired).
+	 *
+	 * Only modules present in `$input` are rewritten; modules absent from the POST
+	 * are preserved verbatim from `$existing`. Per-ability overrides are scoped the
+	 * same way — an override is only dropped/replaced when its owning module is in
+	 * the submitted set. Pure function: no globals, no option reads — unit-testable
+	 * against captured fixtures, exactly like the alpha
+	 * `abilities_for_ai_patch_permissions()`.
+	 *
+	 * @param array $existing Previously stored option (or defaults on first save).
+	 * @param array $input    Raw posted payload (self::FIELD contents).
+	 * @return array Patched option ready for update_option().
+	 */
+	public function patch_permissions( array $existing, array $input ) {
+		$defaults = $this->default_permissions();
+		$patched  = $existing;
+
+		// Which modules did the operator submit (visible in this filtered save)?
+		$submitted = array();
+		foreach ( $defaults as $module => $ops ) {
+			if ( isset( $input[ $module ] ) && is_array( $input[ $module ] ) ) {
+				$submitted[ $module ] = true;
+			}
+		}
+
+		// Rebuild each submitted module from its defaults shape; a missing op key
+		// in the POST means unchecked. Unsubmitted modules are untouched.
+		foreach ( $submitted as $module => $_ ) {
+			$patched[ $module ] = array();
+			foreach ( $defaults[ $module ] as $op => $_default ) {
+				$patched[ $module ][ $op ] = ! empty( $input[ $module ][ $op ] );
+			}
+		}
+
+		// Per-ability overrides — scoped to the submitted modules. The ability name's
+		// first segment is its CATEGORY; map it back to a module slug. For the core
+		// library and suites the category equals the module slug; for Fluent the
+		// category is `fluent-<module>` and the cross-module category is `fluent`.
+		$category_to_module = $this->category_to_module_map();
+		$existing_overrides = ( isset( $existing['_overrides'] ) && is_array( $existing['_overrides'] ) ) ? $existing['_overrides'] : array();
+
+		// Keep overrides whose module was NOT submitted; the operator made an
+		// authoritative module-level decision for the submitted ones.
+		$kept = array();
+		foreach ( $existing_overrides as $ability_name => $enabled ) {
+			$parts  = explode( '/', (string) $ability_name );
+			$module = $category_to_module[ $parts[0] ] ?? null;
+			if ( $module && isset( $submitted[ $module ] ) ) {
+				continue;
+			}
+			$kept[ (string) $ability_name ] = (bool) $enabled;
+		}
+
+		// Apply newly submitted overrides — only for submitted modules, and only a
+		// genuine OFF deviation from the resulting module-level permission (an
+		// override that agrees with the module is dead weight).
+		$new = array();
+		if ( isset( $input['_overrides'] ) && is_array( $input['_overrides'] ) ) {
+			foreach ( $input['_overrides'] as $ability_name => $enabled ) {
+				$ability_name = preg_replace( '/[^a-z0-9\-\/]/', '', (string) $ability_name );
+				if ( '' === $ability_name ) {
+					continue;
+				}
+				$parts  = explode( '/', $ability_name );
+				$module = $category_to_module[ $parts[0] ] ?? null;
+				if ( ! $module || ! isset( $submitted[ $module ] ) ) {
+					continue;
+				}
+				if ( ! empty( $enabled ) ) {
+					continue; // Only OFF overrides are stored (the alpha rule).
+				}
+
+				$mp           = $patched[ $module ] ?? array();
+				$module_allows = ! empty( $mp['read'] ) || ! empty( $mp['write'] ) || ! empty( $mp['delete'] );
+				if ( $module_allows ) {
+					$new[ $ability_name ] = false;
+				}
+			}
+		}
+
+		$merged = array_merge( $kept, $new );
+		if ( ! empty( $merged ) ) {
+			$patched['_overrides'] = $merged;
+		} else {
+			unset( $patched['_overrides'] );
+		}
+
+		return $patched;
+	}
+
+	/**
+	 * Category-slug → module-slug map, derived from the live registry.
+	 *
+	 * Each manifest declares the category slugs it owns; the module/operational
+	 * slug is the manifest key. Inverting gives category → module. This is the
+	 * mapping the override sanitizer needs (an ability name's first segment is its
+	 * category) and it is DERIVED, never a parallel hardcoded table.
+	 *
+	 * @return array<string,string> category slug => module slug.
+	 */
+	public function category_to_module_map() {
+		$map = array();
+		foreach ( $this->registry->all() as $slug => $module ) {
+			foreach ( $module->categories() as $category ) {
+				// First module wins for a shared category (matches register order).
+				if ( ! isset( $map[ $category ] ) ) {
+					$map[ $category ] = $slug;
+				}
+			}
+		}
+		return $map;
+	}
+
+	/**
+	 * Invalidate memoised state (after a save). Test seam + post-save refresh.
+	 *
+	 * @return void
+	 */
+	public function flush_cache() {
+		$this->resolved = null;
+		$this->defaults = null;
+	}
+
+	// ── Option I/O (multisite-aware) ─────────────────────────────────────────
+
+	/**
+	 * @return array|false The raw stored option, or false when never saved.
+	 */
+	private function get_option() {
+		if ( is_multisite() ) {
+			return get_site_option( self::OPTION, false );
+		}
+		return get_option( self::OPTION, false );
+	}
+
+	/**
+	 * @param array $value
+	 * @return void
+	 */
+	public function update_option( array $value ) {
+		if ( is_multisite() ) {
+			update_site_option( self::OPTION, $value );
+		} else {
+			update_option( self::OPTION, $value, true );
+		}
+		$this->resolved = null; // re-resolve next read.
+	}
+}
