@@ -63,7 +63,7 @@ the Abilities for AI v1.9.5 source
 (`includes/suites/presto-player/settings-abilities.php:100`) — NOT introduced by
 the move. The ability ships byte-as-is; the schema gate is correct; it is recorded
 in `_meta.schema_allowlist` (`tests/tools/dump-suites.php`) with the ticket ref
-`abilities-for-ai#PENDING-TICKET` (the orchestrator files the source-repo ticket
+`abilities-for-ai#179` (the orchestrator files the source-repo ticket
 and updates the ref). The blocking allowlisted gate passes it as a NOTICE while
 FAILing on any new or non-allowlisted invalid schema.
 

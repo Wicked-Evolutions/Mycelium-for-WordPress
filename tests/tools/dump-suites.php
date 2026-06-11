@@ -278,7 +278,7 @@ usort(
 // AI v1.9.5 shipped-source schema defect (byte-identical to source, NOT
 // introduced by the move). Cast to an object so an EMPTY allowlist serializes as
 // {} (the gate requires an object map, not a JSON array []). The orchestrator
-// replaces the abilities-for-ai#PENDING-TICKET placeholder with the filed ticket
+// replaces the abilities-for-ai#179 placeholder with the filed ticket
 // number — never blanket-non-blocked, never adapted in the shipped ability.
 $myc_suites_schema_allowlist = (object) array(
 	// presto-player/update-setting.input_schema.properties.value.oneOf[4] is
@@ -288,11 +288,11 @@ $myc_suites_schema_allowlist = (object) array(
 	// settings-abilities.php:100) — INHERITED, NOT introduced by the move. The
 	// `value` field is intentionally heterogeneous (oneOf of string/number/
 	// boolean/object/array); the array alternative just omits `items`. The
-	// ability ships byte-as-is; the gate is correct. abilities-for-ai#PENDING-TICKET
+	// ability ships byte-as-is; the gate is correct. abilities-for-ai#179
 	// is the placeholder the orchestrator replaces with the filed source-repo
 	// ticket number — never blanket-non-blocked, never adapted in the shipped
 	// ability.
-	'presto-player/update-setting' => 'abilities-for-ai#PENDING-TICKET',
+	'presto-player/update-setting' => 'abilities-for-ai#179',
 );
 
 $doc = array(
@@ -302,12 +302,12 @@ $doc = array(
 		// schema defect found is recorded here WITH its source-repo ticket ref.
 		// Each entry is an INHERITED Abilities for AI v1.9.5 shipped-source schema
 		// defect (NOT introduced by the move), confirmed byte-identical to source;
-		// ticketed on Wicked-Evolutions/abilities-for-ai. The abilities-for-ai#PENDING-TICKET
+		// ticketed on Wicked-Evolutions/abilities-for-ai. The abilities-for-ai#179
 		// ref is a placeholder the orchestrator replaces with the filed source-repo
 		// ticket number — never blanket-non-blocked, never adapted in the shipped
 		// ability. Populated by the verification run from gate output.
 		'schema_allowlist' => $myc_suites_schema_allowlist,
-		'note'             => 'Third-party vendor suites (Astra, Spectra, Presto Player, SureCart) full-emission dump. Vendor detection symbols stubbed so the maximum ability set emits its real shipped schemas for meta-validation. Inherited shipped-source schema defects allowlisted (abilities-for-ai#PENDING-TICKET) per issue #9 F1.',
+		'note'             => 'Third-party vendor suites (Astra, Spectra, Presto Player, SureCart) full-emission dump. Vendor detection symbols stubbed so the maximum ability set emits its real shipped schemas for meta-validation. Inherited shipped-source schema defects allowlisted (abilities-for-ai#179) per issue #9 F1.',
 	),
 	'_runtime'  => array(
 		'mode'   => 'partial',

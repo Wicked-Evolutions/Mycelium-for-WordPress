@@ -16,7 +16,7 @@
     },
     "inherited_schema_defects": {
       "count": 1,
-      "note": "The blocking allowlisted schema gate over the full 185-ability emission (246 schemas) surfaced ONE inherited shipped-source schema defect, allowlisted in tests/tools/dump-suites.php _meta.schema_allowlist with abilities-for-ai#PENDING-TICKET (orchestrator files the source-repo ticket).",
+      "note": "The blocking allowlisted schema gate over the full 185-ability emission (246 schemas) surfaced ONE inherited shipped-source schema defect, allowlisted in tests/tools/dump-suites.php _meta.schema_allowlist with abilities-for-ai#179 (orchestrator files the source-repo ticket).",
       "defects": [
         {
           "slug": "presto-player/update-setting",
@@ -24,7 +24,7 @@
           "defect": "array( 'type' => 'array' ) with no 'items' (or 'prefixItems') — strict draft-2020-12 rejects an array-typed schema without items",
           "source": "abilities-for-ai/includes/suites/presto-player/settings-abilities.php:100",
           "inherited": true,
-          "ticket": "abilities-for-ai#PENDING-TICKET"
+          "ticket": "abilities-for-ai#179"
         }
       ]
     }
