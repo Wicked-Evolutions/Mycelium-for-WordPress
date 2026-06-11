@@ -1,0 +1,33 @@
+{
+  "_meta": {
+    "description": "Static-vs-emitted coverage delta for the four third-party vendor suites moved in Stage 2.3 (Astra, Spectra, Presto Player, SureCart). Extends the fluent-coverage-gaps.json pattern (issue #11 emission-gap rule). unvalidated_slugs: abilities in the static contract (afa-abilities.json, suite categories) that do NOT emit under tests/tools/dump-suites.php stubs — their schemas would be un-meta-validated by the schema gate. For this move the delta is ZERO: every one of the 185 suite slugs emits under the suite-detection-symbol stubs, so all 185 schemas ARE meta-validated by the blocking schema gate. This is SMALLER than the brief's expectation (it predicted LARGER than Fluent's 75) and smaller than Fluent's: the suites' vendor-runtime guards (class_exists/function_exists/defined on vendor symbols, post_type_exists) sit INSIDE the ability execute callbacks, NOT gating the $reg->read/write/delete registration lines; the only registration-gates are the four suite-detection symbols (ASTRA_THEME_VERSION, UAGB_Loader, PrestoPlayer\\Plugin, SURECART_PLUGIN_FILE), the Presto Pro class (PrestoPlayer\\Pro\\Plugin), Astra Pro version (ASTRA_EXT_VER), and one post_type_exists('astra_adv_header') check — all stubbed, so the maximum (= full) ability set emits. The empty result is reported WITH a positive control proving the instrument is live (it correctly flagged a deliberately-removed slug). Validated by execution: php dump-suites.php + python3 set-difference, re-runnable.",
+    "computed": "2026-06-11",
+    "method": "set difference of the suite-scoped subset of afa-abilities.json (static, 185, derive-suites-fixture.py) vs the dump-suites.php emission (185). Empty-result positive control: removing one emitted slug from the emission set causes the gap instrument to flag it (proven), so the zero gap is a true negative, not a blind instrument.",
+    "static_count": 185,
+    "emitted_count": 185,
+    "unvalidated_count": 0,
+    "positive_control": "PASS — removed an emitted slug from the emission set; the static-minus-emitted difference surfaced it. The instrument detects misses, so the zero unvalidated_count is a true negative.",
+    "per_suite": {
+      "astra": { "static": 36, "emitted": 36, "unvalidated": 0 },
+      "spectra": { "static": 25, "emitted": 25, "unvalidated": 0 },
+      "presto-player": { "static": 33, "emitted": 33, "unvalidated": 0 },
+      "surecart": { "static": 91, "emitted": 91, "unvalidated": 0 },
+      "surecart-ecommerce": { "static": 0, "emitted": 0, "unvalidated": 0 }
+    },
+    "inherited_schema_defects": {
+      "count": 1,
+      "note": "The blocking allowlisted schema gate over the full 185-ability emission (246 schemas) surfaced ONE inherited shipped-source schema defect, allowlisted in tests/tools/dump-suites.php _meta.schema_allowlist with abilities-for-ai#PENDING-TICKET (orchestrator files the source-repo ticket).",
+      "defects": [
+        {
+          "slug": "presto-player/update-setting",
+          "location": "input_schema.properties.value.oneOf[4]",
+          "defect": "array( 'type' => 'array' ) with no 'items' (or 'prefixItems') — strict draft-2020-12 rejects an array-typed schema without items",
+          "source": "abilities-for-ai/includes/suites/presto-player/settings-abilities.php:100",
+          "inherited": true,
+          "ticket": "abilities-for-ai#PENDING-TICKET"
+        }
+      ]
+    }
+  },
+  "unvalidated_slugs": []
+}
