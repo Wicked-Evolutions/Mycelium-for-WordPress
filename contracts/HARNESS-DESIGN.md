@@ -143,3 +143,98 @@ What the Stage 0 seed implements vs. what the design above describes in full
   these checks already consume, so no check needs rewriting to go live; CI
   gains a job that produces the snapshot and points `run-all.py --candidates`
   at it.
+
+## Snapshot mode model (issues #1 + #7 — harness hardening)
+
+The Stage 0 checks were static-inventory only: a candidate with zero schemas or
+a guarded category absent always PASSed, which is correct for a static slug
+extraction but a *false-PASS* for a runtime/registry dump whose surfaces were
+stripped by a regression. The mode model closes that gap WITHOUT changing
+static behavior.
+
+A candidate snapshot MAY declare a top-level `_runtime` block:
+
+```json
+{ "_runtime": {
+    "mode": "static" | "full-stack" | "partial",
+    "guards": { "surecart": true, "spectra": false, "astra": true,
+                "presto-player": true, "fluent": true },
+    "expected_inactive": ["surecart"]
+} }
+```
+
+- **mode absent / `static`** — today's behavior, unchanged. Schemas optional;
+  guarded categories absent => `guard_skipped`; mode-absent output is
+  byte-identical to the pre-mode harness (verified by diff against HEAD).
+- **`partial`** — a runtime snapshot of a partial environment. Schemas required
+  (floor 1, override `--min-schemas N`). A guard reported **true** whose
+  categories/abilities are absent => **FAIL** (it was supposed to be present).
+  A guard reported **false** => `guard_skipped` (legitimately not installed).
+- **`full-stack`** — a runtime snapshot of a complete test site. Everything in
+  `partial`, plus: any guarded category whose guard is **false / missing from
+  the guards map** => **FAIL** unless the module is listed in
+  `expected_inactive`. This is the case the external review flagged: a missing
+  SureCart/Spectra/Astra/Presto/Fluent surface must not pass silently when the
+  site claims to be full-stack.
+
+`_runtime` is metadata only — it never appears in the contract diff. A
+malformed `_runtime` (bad mode, non-bool guard, non-array `expected_inactive`)
+is a hard error, so a probe emitting garbage cannot silently degrade to static.
+
+### check_schemas — runtime schema floor (#1 Finding 1)
+
+`check_schemas.py` gains `--min-schemas N`. For a runtime snapshot
+(`mode` = full-stack/partial) the schema count must meet the floor (default 1,
+or `--min-schemas`); a 0-or-degraded-schema runtime dump FAILs. Static snapshots
+are unaffected (0 schemas still PASS) unless a caller explicitly passes a
+positive `--min-schemas`.
+
+### check_abilities / check_categories — guard expectations (#1 Finding 4)
+
+Both checks read `_runtime.guards`. A guard reported true that leaves its
+surfaces absent FAILs (was `guard_skipped`); in full-stack mode a guard
+reported false/missing FAILs unless `expected_inactive` lists the module. The
+guard name keys on the category slug (`surecart`, `spectra`, `astra`,
+`presto-player`).
+
+### check_abilities — duplicate-slug hard check (#1 Finding 5)
+
+Duplicate slugs are detected in `find_duplicate_slugs()` BEFORE the
+last-write-wins `index_by_slug()` collapses them. Each duplicate FAILs, named,
+unless the candidate carries an explicit `_meta.intentional_duplicates: [...]`
+allowlist (the future alias/deprecation policy hook — load-bearing for Slot 7
+vendor coexistence). Applies in all modes.
+
+### check_meta_shape — registration meta placement (#7 F1)
+
+New check + fixture `contracts/fixtures/meta-contracts.json`. The slug fixtures
+carry no `meta`, so `run-all.py` could not catch a regression that puts the
+consumed `compiled`/`replaces` keys back at the TOP of meta instead of under
+the namespaced `meta['wicked_evolutions']` bucket. The alpha stores them
+top-level (`src/Core/Registrar.php:157,161`) and reads them back
+(`includes/activity-logger.php:209,273`); Mycelium's forward-migrated location
+is namespaced (ActivityListener reads ONLY there). `check_meta_shape.py` FAILs
+when a governed key appears top-level in any meta-bearing ability; a static slug
+snapshot (no meta) SKIPS with an explicit notice (never a silent pass). The
+fixture also records the documented operator-facing error-code mapping
+(`ability_disabled` → `mycelium_ability_disabled`, #7 F2) as contract data for
+the future CHANGELOG gate.
+
+### CI de-duplication (#1 Finding 2)
+
+`.github/workflows/contracts.yml` previously ran the schema check twice (an
+explicit per-fixture loop AND `run-all.py`). The explicit loop is removed;
+`run-all.py` is the single path. CI also runs `contracts/tests/redgreen.py`.
+
+### Hygiene (#1 Finding 6)
+
+`run-all.py` header prints use `flush=True` so they no longer interleave after
+child output.
+
+### Red-green proofs
+
+`contracts/tests/redgreen.py` builds corrupted/legitimate snapshots in a temp
+dir and asserts each new FAIL/PASS path: zero-schema full-stack FAILs;
+guard-true-but-absent FAILs (abilities + categories); duplicate slug FAILs;
+allowlisted duplicate PASSes; top-level `compiled`/`replaces` FAILs; namespaced
+PASSes; mode-absent static PASSes. Stdlib only; run directly or via CI.
