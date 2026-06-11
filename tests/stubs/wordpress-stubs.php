@@ -411,3 +411,75 @@ if ( ! function_exists( 'wp_safe_redirect' ) ) {
 		throw new \WickedEvolutions\Mycelium\Tests\RedirectException( (string) $location );
 	}
 }
+
+// ── WP-Cron stubs (Stage 7c — the JobRunner schedule surface) ─────────────────
+// An in-memory scheduled-event store keyed by hook + serialized args, so a test
+// can assert what the runner scheduled and fire a hook synchronously.
+if ( ! function_exists( 'wp_next_scheduled' ) ) {
+	function wp_next_scheduled( $hook, $args = array() ) {
+		$key = $hook . ':' . md5( serialize( $args ) );
+		return isset( $GLOBALS['wp_test_cron'][ $key ] ) ? (int) $GLOBALS['wp_test_cron'][ $key ]['timestamp'] : false;
+	}
+}
+if ( ! function_exists( 'wp_schedule_event' ) ) {
+	function wp_schedule_event( $timestamp, $recurrence, $hook, $args = array() ) {
+		$GLOBALS['wp_test_cron']                                          = $GLOBALS['wp_test_cron'] ?? array();
+		$GLOBALS['wp_test_cron'][ $hook . ':' . md5( serialize( $args ) ) ] = array(
+			'timestamp'  => (int) $timestamp,
+			'recurrence' => (string) $recurrence,
+			'hook'       => (string) $hook,
+			'args'       => $args,
+		);
+		return true;
+	}
+}
+if ( ! function_exists( 'wp_unschedule_event' ) ) {
+	function wp_unschedule_event( $timestamp, $hook, $args = array() ) {
+		unset( $GLOBALS['wp_test_cron'][ $hook . ':' . md5( serialize( $args ) ) ] );
+		return true;
+	}
+}
+if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) {
+	function wp_clear_scheduled_hook( $hook, $args = array() ) {
+		unset( $GLOBALS['wp_test_cron'][ $hook . ':' . md5( serialize( $args ) ) ] );
+		return true;
+	}
+}
+
+// ── Mail + HTTP API stubs (Stage 7c — the delivery seam) ──────────────────────
+if ( ! function_exists( 'wp_mail' ) ) {
+	function wp_mail( $to, $subject, $message, $headers = '', $attachments = array() ) {
+		$GLOBALS['wp_test_mail']   = $GLOBALS['wp_test_mail'] ?? array();
+		$GLOBALS['wp_test_mail'][] = array( 'to' => $to, 'subject' => $subject, 'message' => $message );
+		return true;
+	}
+}
+if ( ! function_exists( 'is_email' ) ) {
+	function is_email( $email ) {
+		return (bool) filter_var( (string) $email, FILTER_VALIDATE_EMAIL );
+	}
+}
+if ( ! function_exists( 'wp_http_validate_url' ) ) {
+	function wp_http_validate_url( $url ) {
+		return filter_var( (string) $url, FILTER_VALIDATE_URL ) ? (string) $url : false;
+	}
+}
+if ( ! function_exists( 'wp_remote_post' ) ) {
+	function wp_remote_post( $url, $args = array() ) {
+		$GLOBALS['wp_test_http']   = $GLOBALS['wp_test_http'] ?? array();
+		$GLOBALS['wp_test_http'][] = array( 'url' => $url, 'args' => $args );
+		// A test can script a canned response/error via $GLOBALS['wp_test_http_response'].
+		if ( isset( $GLOBALS['wp_test_http_response'] ) ) {
+			return $GLOBALS['wp_test_http_response'];
+		}
+		return array( 'response' => array( 'code' => 200, 'message' => 'OK' ), 'body' => '' );
+	}
+}
+if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+	function wp_remote_retrieve_response_code( $response ) {
+		if ( is_array( $response ) && isset( $response['response']['code'] ) ) {
+			return (int) $response['response']['code'];
+		}
+		return 0;
+	}
+}

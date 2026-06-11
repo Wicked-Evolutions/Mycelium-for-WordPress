@@ -391,6 +391,29 @@ if ( function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 	mycelium_load_skills_agents_abilities( $mycelium_sibling_guard );
 }
 
+// ── 4b. Agent-job cron surface (Stage 7c — issue #23) ────────────────────────
+// The JobRunner is the WP-Cron surface of the TurnEngine: it registers the shared
+// `mycelium_run_agent_jobs` hook (fired per interval) and keeps a recurring event
+// scheduled for each interval an enabled job uses. Guard-gated identically to the
+// ability files — when a consolidated sibling owns the registry this request, the
+// runner is not wired (clean no-op). The schedule sync runs on `init` (after the
+// Knowledge Layer is available) so it reads the live job set, never at file scope.
+if (
+	$mycelium_sibling_guard->should_register()
+	&& class_exists( \WickedEvolutions\Mycelium\Loop\Jobs\JobRunner::class )
+) {
+	$mycelium_job_runner = new \WickedEvolutions\Mycelium\Loop\Jobs\JobRunner();
+	$mycelium_job_runner->register();
+	if ( function_exists( 'add_action' ) ) {
+		add_action(
+			'init',
+			static function () use ( $mycelium_job_runner ) {
+				$mycelium_job_runner->sync_schedule();
+			}
+		);
+	}
+}
+
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
 // Phase 1 of the two-phase discipline. Categories MUST register before the
 // abilities that reference them (WordPress silently drops abilities whose

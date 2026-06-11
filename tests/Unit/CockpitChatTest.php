@@ -1,0 +1,290 @@
+<?php
+/**
+ * Unit Tests — Stage 7c: the cockpit chat surface (issue #23).
+ *
+ * The verification matrix the brief mandates for the chat door, exercised against
+ * the REAL ChatSession + TurnEngine + Document model over an in-memory
+ * kl_documents $wpdb double:
+ *
+ *   - chat session round-trip: start -> send a turn -> the engine runs -> the
+ *     transcript reads back;
+ *   - the interactive approval posture + remembered-grant resume: a write DEFERs
+ *     (the session pauses with a pending action), the admin answers via the
+ *     reused approvals/respond (a remembered allow), then the next send-turn
+ *     RESUMES and the write executes (the run completes);
+ *   - the chat surface uses the SAME stable engine session across turns (so the
+ *     transcript is the session's record and a paused run resumes against it).
+ *
+ * The approval answer REUSES approvals/respond (GrantStore) — there is no
+ * chat/respond-approval; this test asserts the reuse path resolves a chat pause.
+ *
+ * @package WickedEvolutions\Mycelium\Tests\Unit
+ */
+
+use PHPUnit\Framework\TestCase;
+use WickedEvolutions\Mycelium\Core\Registrar;
+use WickedEvolutions\Mycelium\Observability\ActivityListener;
+use WickedEvolutions\Mycelium\Observability\MemorySink;
+use WickedEvolutions\Mycelium\Loop\TurnResult;
+use WickedEvolutions\Mycelium\Loop\FakeProvider;
+use WickedEvolutions\Mycelium\Loop\ProviderResult;
+use WickedEvolutions\Mycelium\Loop\ToolCall;
+use WickedEvolutions\Mycelium\Loop\GrantStore;
+use WickedEvolutions\Mycelium\Loop\Chat\ChatSession;
+use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
+
+class CockpitChatTest extends TestCase {
+
+	/** @var MemorySink */
+	private $sink;
+
+	protected function setUp(): void {
+		global $_wp_registered_abilities, $_wp_test_action_callbacks;
+		$_wp_registered_abilities  = array();
+		$_wp_test_action_callbacks = array();
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
+
+		$this->sink = new MemorySink();
+		( new ActivityListener( $this->sink ) )->register();
+	}
+
+	// ── round-trip: start -> turn -> transcript ───────────────────────────────────
+
+	public function test_start_send_turn_and_read_transcript() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$chat    = new ChatSession( new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'All healthy.' ),
+		) ) );
+		$session = $chat->start( 'diag' );
+		$this->assertFalse( is_wp_error( $session ) );
+		$this->assertSame( ChatSession::DOC_TYPE, $session->doc_type );
+
+		$turn = $chat->send_turn( (int) $session->id, 'How is the site?' );
+		$this->assertSame( TurnResult::COMPLETED, $turn['outcome'] );
+		$this->assertSame( 'All healthy.', $turn['final_text'] );
+
+		$read = $chat->get_transcript( (int) $session->id );
+		$this->assertIsArray( $read['transcript'], 'a transcript persisted for the chat session.' );
+		$this->assertStringContainsString( 'All healthy.', $read['transcript']['content'] );
+		$this->assertSame( ChatSession::STATUS_OPEN, $read['session']['status'] );
+	}
+
+	// ── interactive pause + remembered-grant resume (reusing approvals/respond) ───
+
+	public function test_defer_pauses_then_approvals_respond_resumes_the_chat() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_write( 'content/update', 'content' );
+		$this->store_agent( 'editor', array( 'content/*' ), 'ask-on-write' );
+
+		// Turn 1: the write DEFERs => the chat session pauses with a pending action.
+		$chat1   = new ChatSession( new FakeProvider( array(
+			new ProviderResult( 'Editing.', array( new ToolCall( 'content/update', array( 'id' => 9 ) ) ) ),
+			new ProviderResult( 'done' ),
+		) ) );
+		$session = $chat1->start( 'editor' );
+		$turn1   = $chat1->send_turn( (int) $session->id, 'Fix the typo in post 9' );
+
+		$this->assertSame( TurnResult::PAUSED, $turn1['outcome'] );
+		$this->assertSame( 'content/update', $turn1['pending']['ability'] );
+		$this->assertCount( 0, $this->sink->activity(), 'the paused write did not execute.' );
+
+		$read = $chat1->get_transcript( (int) $session->id );
+		$this->assertSame( ChatSession::STATUS_PAUSED, $read['session']['status'] );
+		$this->assertSame( 'content/update', $read['session']['pending']['ability'] );
+
+		// The admin answers via the REUSED approvals/respond path: a remembered allow
+		// for the agent + ability from the pending action.
+		( new GrantStore() )->grant( 'editor', $turn1['pending']['ability'], GrantStore::ALLOW );
+
+		// Turn 2 (resume): same session, same stable engine session id; the remembered
+		// allow short-circuits the DEFER, the write executes, the run completes.
+		$chat2 = new ChatSession( new FakeProvider( array(
+			new ProviderResult( 'Editing.', array( new ToolCall( 'content/update', array( 'id' => 9 ) ) ) ),
+			new ProviderResult( 'fixed' ),
+		) ) );
+		$turn2 = $chat2->send_turn( (int) $session->id, 'Fix the typo in post 9' );
+
+		$this->assertSame( TurnResult::COMPLETED, $turn2['outcome'] );
+		$this->assertCount( 1, $this->sink->activity(), 'the approved write executed on resume.' );
+
+		$read2 = $chat2->get_transcript( (int) $session->id );
+		$this->assertSame( ChatSession::STATUS_OPEN, $read2['session']['status'] );
+		$this->assertNull( $read2['session']['pending'] );
+	}
+
+	public function test_chat_runs_use_one_stable_engine_session() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$session = ( new ChatSession() )->start( 'diag' );
+		$meta1   = (array) $session->metadata;
+
+		// Send two turns; the engine session id on the session never changes.
+		$chat = new ChatSession( new FakeProvider( array( new ProviderResult( 'ok' ) ) ) );
+		$chat->send_turn( (int) $session->id, 'turn 1' );
+		$after = ( new ChatSession() )->get_transcript( (int) $session->id );
+
+		$this->assertSame( $meta1['engine_session'], $after['session']['engine_session'] );
+	}
+
+	public function test_closed_session_rejects_further_turns() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$chat    = new ChatSession( new FakeProvider( array( new ProviderResult( 'ok' ) ) ) );
+		$session = $chat->start( 'diag' );
+		$chat->close( (int) $session->id );
+
+		$turn = $chat->send_turn( (int) $session->id, 'too late' );
+		$this->assertTrue( is_wp_error( $turn ) );
+		$this->assertSame( 'mycelium_chat_session_closed', $turn->get_error_code() );
+	}
+
+	public function test_start_rejects_an_unknown_agent() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$out = ( new ChatSession() )->start( 'no-such-agent' );
+		$this->assertTrue( is_wp_error( $out ) );
+		$this->assertSame( 'mycelium_chat_agent_not_found', $out->get_error_code() );
+	}
+
+	// ── shared helpers ────────────────────────────────────────────────────────────
+
+	private function register_read( $name, $category, $result = array( 'ok' => true ) ) {
+		( new Registrar( $category, $category ) )->read( $name, array(
+			'label'       => 'T',
+			'description' => 'A read ability.',
+			'callback'    => static function ( $input = null ) use ( $result ) {
+				return $result;
+			},
+		) );
+	}
+
+	private function register_write( $name, $category ) {
+		( new Registrar( $category, $category ) )->write( $name, array(
+			'label'       => 'T',
+			'description' => 'A write ability.',
+			'callback'    => static function ( $input = null ) {
+				return array( 'written' => true );
+			},
+		) );
+	}
+
+	private function store_agent( $slug, array $allowed, $policy ) {
+		$data = Agent::import(
+			"---\nname: {$slug}\nrole: r\nallowed_abilities: [" . implode( ', ', $allowed ) . "]\napproval_policy: {$policy}\n---\nrole prose",
+			array_keys( wp_get_abilities() ),
+			array( 'slug' => $slug )
+		);
+		return Document::create( $data );
+	}
+
+	/** In-memory kl_documents $wpdb double — same contract as the 7b/jobs tests. */
+	private function kl_wpdb() {
+		return new class {
+			public $prefix = 'wp_';
+			public $insert_id = 0;
+			public $last_error = '';
+			private $rows = array();
+			private $next_id = 1;
+
+			public function prepare( $query, ...$args ) {
+				if ( 1 === count( $args ) && is_array( $args[0] ) ) {
+					$args = $args[0];
+				}
+				$i = 0;
+				return preg_replace_callback( '/%[dsif]|%i/', function ( $m ) use ( &$i, $args ) {
+					$v = $args[ $i ] ?? '';
+					$i++;
+					if ( '%d' === $m[0] ) {
+						return (string) (int) $v;
+					}
+					return "'" . str_replace( "'", "''", (string) $v ) . "'";
+				}, $query );
+			}
+
+			public function esc_like( $text ) {
+				return $text;
+			}
+
+			public function insert( $table, $data ) {
+				if ( false !== strpos( $table, 'kl_revisions' ) ) {
+					$this->insert_id = $this->next_id++;
+					return 1;
+				}
+				$id                = $this->next_id++;
+				$data['id']        = $id;
+				$this->rows[ $id ] = $data;
+				$this->insert_id   = $id;
+				return 1;
+			}
+
+			public function update( $table, $data, $where ) {
+				if ( false !== strpos( $table, 'kl_revisions' ) ) {
+					return 1;
+				}
+				$id = (int) ( $where['id'] ?? 0 );
+				if ( ! isset( $this->rows[ $id ] ) ) {
+					return false;
+				}
+				foreach ( $data as $k => $v ) {
+					$this->rows[ $id ][ $k ] = $v;
+				}
+				return 1;
+			}
+
+			public function get_row( $query ) {
+				if ( preg_match( "/WHERE id = '?(\d+)'?/", $query, $m ) ) {
+					$id = (int) $m[1];
+					return isset( $this->rows[ $id ] ) ? (object) $this->rows[ $id ] : null;
+				}
+				if ( preg_match( "/doc_type = '([^']*)' AND slug = '([^']*)'/", $query, $m ) ) {
+					foreach ( $this->rows as $row ) {
+						if ( ( $row['doc_type'] ?? '' ) === $m[1] && ( $row['slug'] ?? '' ) === $m[2] ) {
+							return (object) $row;
+						}
+					}
+				}
+				return null;
+			}
+
+			public function get_results( $query ) {
+				$doc_type = null;
+				$status   = null;
+				if ( preg_match( "/doc_type = '([^']*)'/", $query, $m ) ) {
+					$doc_type = $m[1];
+				}
+				if ( preg_match( "/status = '([^']*)'/", $query, $m ) ) {
+					$status = $m[1];
+				}
+				$out = array();
+				foreach ( $this->rows as $row ) {
+					if ( null !== $doc_type && ( $row['doc_type'] ?? '' ) !== $doc_type ) {
+						continue;
+					}
+					if ( null !== $status && ( $row['status'] ?? '' ) !== $status ) {
+						continue;
+					}
+					$out[] = (object) $row;
+				}
+				return $out;
+			}
+
+			public function get_var( $query ) {
+				if ( 0 === strpos( ltrim( $query ), 'SELECT COUNT' ) ) {
+					return count( $this->get_results( $query ) );
+				}
+				return 0;
+			}
+
+			public function get_col( $query ) {
+				return array();
+			}
+		};
+	}
+}

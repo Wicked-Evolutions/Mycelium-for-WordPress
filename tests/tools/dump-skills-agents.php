@@ -50,6 +50,12 @@ require_once MYCELIUM_PATH . 'includes/abilities/agents-abilities.php';
 // Stage 7b — the operator approvals surface (issue #21).
 require_once MYCELIUM_PATH . 'src/Loop/GrantStore.php';
 require_once MYCELIUM_PATH . 'includes/abilities/approvals-abilities.php';
+// Stage 7c — the TurnEngine surfaces: scheduled jobs + the cockpit chat door
+// (issue #23). The callbacks reference the Loop\Jobs + Loop\Chat services, but
+// only at execute time (closures); registration touches neither, so the ability
+// files register cleanly with just their own require here.
+require_once MYCELIUM_PATH . 'includes/abilities/jobs-abilities.php';
+require_once MYCELIUM_PATH . 'includes/abilities/chat-abilities.php';
 
 do_action( 'wp_abilities_api_init' );
 

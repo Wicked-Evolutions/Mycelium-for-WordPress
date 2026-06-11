@@ -29,12 +29,14 @@ class SkillsAgentsSchemaTest extends TestCase {
 		return 0 === $rc && ! empty( $out );
 	}
 
-	public function test_eighteen_native_abilities_emit() {
+	public function test_twenty_eight_native_abilities_emit() {
 		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
 		$data = json_decode( (string) $json, true );
 
 		$this->assertIsArray( $data );
-		$this->assertCount( 18, $data['abilities'] ?? array(), '8 skills/* + 6 agents/* + 4 approvals/* = 18.' );
+		// Stage 7c adds jobs/* (6) + chat/* (4): 8 skills/* + 6 agents/* +
+		// 4 approvals/* + 6 jobs/* + 4 chat/* = 28.
+		$this->assertCount( 28, $data['abilities'] ?? array(), '8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat = 28.' );
 
 		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
 		sort( $slugs );
@@ -43,6 +45,8 @@ class SkillsAgentsSchemaTest extends TestCase {
 				'agents/archive', 'agents/create', 'agents/get', 'agents/list',
 				'agents/resolve-scope', 'agents/update',
 				'approvals/grant', 'approvals/list', 'approvals/respond', 'approvals/revoke',
+				'chat/close-session', 'chat/get-transcript', 'chat/send-turn', 'chat/start-session',
+				'jobs/create', 'jobs/delete', 'jobs/get', 'jobs/list', 'jobs/run-now', 'jobs/update',
 				'skills/archive', 'skills/create', 'skills/export', 'skills/get',
 				'skills/import', 'skills/list', 'skills/resolve', 'skills/update',
 			),
@@ -102,8 +106,8 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
 		// ZERO allowlist entries — new code gets none.
 		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// All 18 carry schemas (8 skills/* + 6 agents/* + 4 approvals/*).
-		$this->assertStringContainsString( 'schemas found: 18', $joined );
+		// All 28 carry schemas (8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat).
+		$this->assertStringContainsString( 'schemas found: 28', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

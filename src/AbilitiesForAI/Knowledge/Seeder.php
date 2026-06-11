@@ -119,7 +119,11 @@ class Seeder {
 	 */
 	private static function seed_agents() {
 		$known = self::registry_ability_slugs();
-		$slugs = array( 'diagnostician', 'publisher', 'designer', 'maintainer', 'operator' );
+		// Stage 7c adds `concierge` — the frontend visitor-agent SHAPE (a tiny
+		// read-only scope, surfaces: [frontend], read-only policy). The shape +
+		// safety assertions ship; the anonymous public-widget/REST wiring is a
+		// separate security-review-requiring lane (NOT seeded behaviour here).
+		$slugs = array( 'diagnostician', 'publisher', 'designer', 'maintainer', 'operator', 'concierge' );
 
 		foreach ( $slugs as $slug ) {
 			$raw = self::load_seed_content( 'agents/' . $slug . '.md' );

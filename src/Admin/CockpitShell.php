@@ -160,8 +160,13 @@ final class CockpitShell {
 	/**
 	 * Render the Abilities & Permissions surface.
 	 *
-	 * IA placeholder: a heading + a mount point for the governance dashboard.
-	 * The dashboard UI is Arc 3 — this stage only establishes the shell slot.
+	 * IA placeholder: a heading + a mount point for the governance dashboard, plus
+	 * the Stage 7c cockpit-chat mount slot. The dashboard + chat UIs are J + Claude
+	 * Design later — this stage only establishes the shell slots. The chat slot
+	 * carries `data-surface="cockpit-chat"` so the later visual build mounts there;
+	 * it is driven server-side by the chat/* abilities (chat/start-session,
+	 * chat/send-turn, chat/get-transcript, chat/close-session), which run the
+	 * TurnEngine under the admin's identity + the interactive approval posture.
 	 */
 	public static function render_abilities_dashboard(): void {
 		if ( ! current_user_can( self::capability() ) ) {
@@ -171,6 +176,10 @@ final class CockpitShell {
 		echo '<h1>' . esc_html__( 'Abilities &amp; Permissions', 'mycelium' ) . '</h1>';
 		echo '<div id="mycelium-abilities-app" class="mycelium-mount" data-surface="abilities-permissions">';
 		echo '<p>' . esc_html__( 'The abilities and permissions dashboard mounts here.', 'mycelium' ) . '</p>';
+		echo '</div>';
+		// Stage 7c — the cockpit chat door (IA slot only; the visual UI is later).
+		echo '<div id="mycelium-chat-app" class="mycelium-mount" data-surface="cockpit-chat">';
+		echo '<p>' . esc_html__( 'The cockpit chat surface mounts here (driven by the chat/* abilities).', 'mycelium' ) . '</p>';
 		echo '</div>';
 		echo '</div>';
 	}

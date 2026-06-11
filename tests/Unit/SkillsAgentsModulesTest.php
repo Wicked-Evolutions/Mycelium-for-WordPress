@@ -62,6 +62,9 @@ class SkillsAgentsModulesTest extends TestCase {
 		$this->assertArrayHasKey( 'agents', $all );
 		// Stage 7b adds the approvals module to the same Mycelium-native manifest.
 		$this->assertArrayHasKey( 'approvals', $all );
+		// Stage 7c adds jobs + chat to the same manifest.
+		$this->assertArrayHasKey( 'jobs', $all );
+		$this->assertArrayHasKey( 'chat', $all );
 	}
 
 	public function test_module_count_grows_for_the_native_surfaces() {
@@ -69,11 +72,13 @@ class SkillsAgentsModulesTest extends TestCase {
 		$slugs    = array_keys( $registry->all() );
 
 		// 22 core + 13 fluent + 1 fluent-cross + 4 suites + 1 knowledge = 41 baseline,
-		// + skills + agents (Stage 6) + approvals (Stage 7b) = 44.
+		// + skills + agents (Stage 6) + approvals (Stage 7b) + jobs + chat (Stage 7c) = 46.
 		$this->assertContains( 'skills', $slugs );
 		$this->assertContains( 'agents', $slugs );
 		$this->assertContains( 'approvals', $slugs );
-		$this->assertSame( 44, count( $slugs ), 'Real module count is 41 + skills + agents + approvals = 44.' );
+		$this->assertContains( 'jobs', $slugs );
+		$this->assertContains( 'chat', $slugs );
+		$this->assertSame( 46, count( $slugs ), 'Real module count is 41 + skills + agents + approvals + jobs + chat = 46.' );
 	}
 
 	public function test_both_new_categories_register_in_phase_one() {
@@ -82,6 +87,8 @@ class SkillsAgentsModulesTest extends TestCase {
 		$this->assertContains( 'skills', $cats );
 		$this->assertContains( 'agents', $cats );
 		$this->assertContains( 'approvals', $cats );
+		$this->assertContains( 'jobs', $cats );
+		$this->assertContains( 'chat', $cats );
 	}
 
 	public function test_permission_store_derives_defaults_for_both_new_modules() {

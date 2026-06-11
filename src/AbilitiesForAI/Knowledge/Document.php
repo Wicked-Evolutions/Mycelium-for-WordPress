@@ -46,6 +46,17 @@ class Document {
 		//                     (exploration #119's buildable remainder).
 		'approval-grant',
 		'precondition-rule',
+		// Arc 3 / Stage 7c — the TurnEngine surfaces. Three content types over the
+		// SAME kl_documents model (no new tables):
+		//   agent-job   a scheduled autonomous run (agent + objective + schedule +
+		//               delivery target + budget + enabled), run by the JobRunner.
+		//   job-result  the always-available Knowledge Layer delivery of a job run's
+		//               result (the audit trail a scheduled run owes).
+		//   chat-session the cockpit chat door's per-session record (the admin's
+		//               objective + the engine session id + turn linkage).
+		'agent-job',
+		'job-result',
+		'chat-session',
 	);
 
 	/**

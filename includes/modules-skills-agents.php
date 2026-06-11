@@ -121,5 +121,54 @@ add_action(
 				)
 			)
 		);
+
+		// Jobs + Chat — the Stage 7c TurnEngine surfaces (issue #23). agent-job
+		// definitions (scheduled autonomous runs) and chat sessions (the admin
+		// operator door) are stored over kl_documents (no new tables); a JobRunner
+		// runs jobs on WP-Cron under a non-interactive approval posture. Same
+		// always-active core posture as skills + agents + approvals.
+		$registry->register(
+			new Module(
+				'jobs',
+				array(
+					'label'         => 'Jobs',
+					'vendor'        => 'Wicked Evolutions',
+					'ecosystem'     => 'wordpress-core',
+					'product_type'  => 'core',
+					'detection'     => null, // always-active Mycelium-native surface.
+					'capability'    => 'manage_options',
+					'tier'          => 'free',
+					'categories'    => array( 'jobs' ),
+					'category_args' => array(
+						'jobs' => array(
+							'label'       => 'Jobs',
+							'description' => 'Manage agent jobs — scheduled autonomous runs that bind an agent to an objective and a schedule. A job runs on WP-Cron under a non-interactive approval posture (a deferred write is denied-and-recorded, never an indefinite pause) and delivers its result to a configured destination.',
+						),
+					),
+				)
+			)
+		);
+
+		$registry->register(
+			new Module(
+				'chat',
+				array(
+					'label'         => 'Chat',
+					'vendor'        => 'Wicked Evolutions',
+					'ecosystem'     => 'wordpress-core',
+					'product_type'  => 'core',
+					'detection'     => null, // always-active Mycelium-native surface.
+					'capability'    => 'manage_options',
+					'tier'          => 'free',
+					'categories'    => array( 'chat' ),
+					'category_args' => array(
+						'chat' => array(
+							'label'       => 'Chat',
+							'description' => 'The cockpit chat surface — an admin runs an agent under their own identity and an interactive approval posture (a deferred write is a real pause the admin answers, persisted as a remembered grant). Sessions + turns are stored over kl_documents.',
+						),
+					),
+				)
+			)
+		);
 	}
 );

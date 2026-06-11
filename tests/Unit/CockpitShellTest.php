@@ -112,6 +112,9 @@ class CockpitShellTest extends TestCase {
 
 		$this->assertStringContainsString( 'id="mycelium-abilities-app"', $html );
 		$this->assertStringContainsString( 'data-surface="abilities-permissions"', $html );
+		// Stage 7c — the cockpit chat door's IA mount slot lives in this area.
+		$this->assertStringContainsString( 'id="mycelium-chat-app"', $html );
+		$this->assertStringContainsString( 'data-surface="cockpit-chat"', $html );
 	}
 
 	// ── Adapter re-parenting ──────────────────────────────────────────────

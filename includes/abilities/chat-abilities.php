@@ -1,0 +1,146 @@
+<?php
+/**
+ * Cockpit chat abilities (Stage 7c — issue #23).
+ *
+ * The server-side surface that drives the cockpit chat door (the admin operator
+ * door to the TurnEngine). Chat sessions are managed THROUGH registered abilities
+ * (Registry First — PRINCIPLES). Four slugs in the Mycelium-native `chat`
+ * namespace:
+ *
+ *   chat/start-session  write  — open a chat session bound to an agent
+ *   chat/send-turn      write  — run one turn for the session (interactive posture:
+ *                                a DEFER pauses for real; resume by sending again
+ *                                after approving)
+ *   chat/get-transcript read   — read the session + its accumulated transcript
+ *   chat/close-session  delete — close a session (no further turns)
+ *
+ * ── The approval answer REUSES approvals/respond (NOT a new chat/respond) ─────
+ * The brief offered "chat/respond-approval OR reuse approvals/respond — judge,
+ * don't duplicate." DECISION: REUSE approvals/respond. A chat/respond-approval
+ * would be a byte-identical duplicate of approvals/respond (both write a remembered
+ * allow/deny grant for an agent + ability, both operator-gated on manage_options),
+ * doubling the frozen ability surface (PRINCIPLES 10) for zero gain. The cockpit
+ * answers a paused chat turn by calling approvals/respond with the agent_slug +
+ * ability from the run's `pending` action, then calls chat/send-turn again — the
+ * remembered allow short-circuits the DEFER and the run resumes (the 7b
+ * resumable-pause mechanism, unchanged). chat/get-transcript surfaces the pending
+ * action the admin must answer.
+ *
+ * The engine runs under THE ADMIN'S identity (the ability permission_callbacks
+ * fire as the logged-in admin) and an INTERACTIVE approval posture — the opposite
+ * of the JobRunner's non-interactive posture, chosen by the surface, never by
+ * reaching around the gates. Provider-agnostic via the ProviderSeam (the AI Client
+ * connectors: Anthropic / OpenAI / Google / OpenRouter / Ollama).
+ *
+ * IA + the abilities only — NO rich visual UI (that is J + Claude Design later).
+ *
+ * Frozen the day they ship (PRINCIPLES 10). Class A discipline, ZERO schema-gate
+ * tolerance: every array property carries `items`. WordPress-native field names.
+ *
+ * @package WickedEvolutions\Mycelium
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+use WickedEvolutions\Mycelium\Core\Registrar;
+use WickedEvolutions\Mycelium\Loop\Chat\ChatSession;
+
+add_action(
+	'wp_abilities_api_init',
+	static function () {
+
+		$args = array( 'capability' => 'manage_options' );
+		if ( function_exists( 'mycelium_permission_gate' ) ) {
+			$args['permission_gate'] = mycelium_permission_gate();
+		}
+		$reg = new Registrar( 'chat', 'chat', $args );
+
+		// ── chat/start-session ───────────────────────────────────────────────
+		$reg->write(
+			'chat/start-session',
+			array(
+				'label'        => 'Start Chat Session',
+				'description'  => 'Open a cockpit chat session bound to an agent. Returns the session id and the stable engine session the turns run against.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'agent_slug' ),
+					'properties' => array(
+						'agent_slug' => array( 'type' => 'string', 'description' => 'Slug of the stored agent to chat with.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$input = is_array( $input ) ? $input : array();
+					$doc   = ( new ChatSession() )->start( (string) ( $input['agent_slug'] ?? '' ) );
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
+					return (array) $doc;
+				},
+			)
+		);
+
+		// ── chat/send-turn ───────────────────────────────────────────────────
+		$reg->write(
+			'chat/send-turn',
+			array(
+				'label'        => 'Send Chat Turn',
+				'description'  => "Run one engine turn for a chat session against an objective, under the interactive approval posture (a deferred write pauses for the admin to approve). When the run pauses, the `pending` action is returned; answer it with approvals/respond, then call this again to resume.",
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'session_id', 'objective' ),
+					'properties' => array(
+						'session_id' => array( 'type' => 'integer', 'description' => 'The chat-session document id.' ),
+						'objective'  => array( 'type' => 'string', 'description' => 'The objective/message for this turn.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$input = is_array( $input ) ? $input : array();
+					return ( new ChatSession() )->send_turn(
+						(int) ( $input['session_id'] ?? 0 ),
+						(string) ( $input['objective'] ?? '' )
+					);
+				},
+			)
+		);
+
+		// ── chat/get-transcript ──────────────────────────────────────────────
+		$reg->read(
+			'chat/get-transcript',
+			array(
+				'label'        => 'Get Chat Transcript',
+				'description'  => 'Read a chat session and its accumulated transcript (turn-by-turn record, plus any pending approval action the admin must answer).',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'session_id' ),
+					'properties' => array(
+						'session_id' => array( 'type' => 'integer', 'description' => 'The chat-session document id.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$input = is_array( $input ) ? $input : array();
+					return ( new ChatSession() )->get_transcript( (int) ( $input['session_id'] ?? 0 ) );
+				},
+			)
+		);
+
+		// ── chat/close-session ───────────────────────────────────────────────
+		$reg->delete(
+			'chat/close-session',
+			array(
+				'label'        => 'Close Chat Session',
+				'description'  => 'Close a chat session (status -> closed). No further turns can be sent.',
+				'input_schema' => array(
+					'type'       => 'object',
+					'required'   => array( 'session_id' ),
+					'properties' => array(
+						'session_id' => array( 'type' => 'integer', 'description' => 'The chat-session document id to close.' ),
+					),
+				),
+				'callback'     => static function ( $input ) {
+					$input = is_array( $input ) ? $input : array();
+					return ( new ChatSession() )->close( (int) ( $input['session_id'] ?? 0 ) );
+				},
+			)
+		);
+	}
+);

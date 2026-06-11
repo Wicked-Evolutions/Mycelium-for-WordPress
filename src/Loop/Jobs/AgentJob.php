@@ -1,0 +1,276 @@
+<?php
+/**
+ * Loop\Jobs — AgentJob: a scheduled autonomous run, stored as a document (Stage 7c).
+ *
+ * An agent job is a stored definition that binds an agent to an objective and a
+ * schedule, so the agent runs unattended on WP-Cron and delivers its result to a
+ * configured destination. Stored under doc_type `agent-job` over the existing
+ * kl_documents table — same family as skill / agent / transcript / approval-grant,
+ * NO new tables (PRINCIPLES elegant-minimal).
+ *
+ * ── The agent-job shape (frozen contract) ─────────────────────────────────────
+ *   agent_slug   the stored agent that runs (its scope + policy still apply)
+ *   objective    the objective the engine pursues each fire
+ *   schedule     { interval: string }  — a WP-Cron recurrence name (hourly,
+ *                twicedaily, daily, weekly). A cron EXPRESSION is normalized to a
+ *                registered interval by the runner; WP-Cron is interval-based, so
+ *                the stored schedule is an interval (the brief's "WP-Cron
+ *                expression / interval" — the interval is the WP-native unit).
+ *   delivery     { target: string, options: object } — where the result lands
+ *                (knowledge | email | crm-note | webhook); knowledge is the default
+ *                and always available.
+ *   budget       { max_turns?: int, max_cost?: int } — optional per-job override of
+ *                the agent's budget (clamped by CostBudgetMeter the same way).
+ *   enabled      bool — a disabled job is stored + scheduled-aware but does not run.
+ *
+ * Every field is a plain scalar/array that round-trips through the Document
+ * metadata JSON column. Persistence is gated exactly like the sibling stores:
+ * without the Document service / $wpdb, available() is false and the CRUD methods
+ * return null / WP_Error rather than fatalling.
+ *
+ * Copyright (C) 2026 Influencentricity | Wicked Evolutions
+ * License: GPL-2.0-or-later
+ *
+ * @package WickedEvolutions\Mycelium\Loop\Jobs
+ */
+
+namespace WickedEvolutions\Mycelium\Loop\Jobs;
+
+use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+
+defined( 'ABSPATH' ) || exit;
+
+final class AgentJob {
+
+	const DOC_TYPE = 'agent-job';
+
+	/** Recurrence names WP-Cron registers by default + the ones core adds. */
+	const INTERVALS = array( 'hourly', 'twicedaily', 'daily', 'weekly' );
+
+	/** Valid delivery targets (knowledge always available; the rest are seams). */
+	const TARGETS = array( 'knowledge', 'email', 'crm-note', 'webhook' );
+
+	/**
+	 * Whether agent-job documents can be read/written on this host.
+	 *
+	 * @return bool
+	 */
+	public static function available() {
+		return class_exists( Document::class )
+			&& isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] );
+	}
+
+	/**
+	 * Normalize raw input into the stored agent-job metadata shape (conservative
+	 * defaults: knowledge delivery, daily interval, enabled true).
+	 *
+	 * @param array $input
+	 * @return array The metadata array.
+	 */
+	public static function normalize( array $input ) {
+		$interval = (string) ( $input['schedule']['interval'] ?? $input['interval'] ?? 'daily' );
+		if ( ! in_array( $interval, self::INTERVALS, true ) ) {
+			$interval = 'daily';
+		}
+
+		$target = (string) ( $input['delivery']['target'] ?? $input['target'] ?? 'knowledge' );
+		if ( ! in_array( $target, self::TARGETS, true ) ) {
+			$target = 'knowledge';
+		}
+		$options = is_array( $input['delivery']['options'] ?? null ) ? $input['delivery']['options'] : array();
+
+		$budget = array();
+		$src    = is_array( $input['budget'] ?? null ) ? $input['budget'] : $input;
+		if ( isset( $src['max_turns'] ) && '' !== (string) $src['max_turns'] && null !== $src['max_turns'] ) {
+			$budget['max_turns'] = (int) $src['max_turns'];
+		}
+		if ( isset( $src['max_cost'] ) && '' !== (string) $src['max_cost'] && null !== $src['max_cost'] ) {
+			$budget['max_cost'] = (int) round( (float) $src['max_cost'] );
+		}
+
+		return array(
+			'agent_slug' => (string) ( $input['agent_slug'] ?? '' ),
+			'objective'  => (string) ( $input['objective'] ?? '' ),
+			'schedule'   => array( 'interval' => $interval ),
+			'delivery'   => array( 'target' => $target, 'options' => $options ),
+			'budget'     => $budget,
+			'enabled'    => isset( $input['enabled'] ) ? (bool) $input['enabled'] : true,
+		);
+	}
+
+	/**
+	 * Create a stored agent-job document.
+	 *
+	 * @param array $input Raw create input (agent_slug, objective, schedule, delivery, budget, enabled).
+	 * @return object|\WP_Error The created document, or a typed error.
+	 */
+	public static function create( array $input ) {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site (the Knowledge Layer is not migrated).' );
+		}
+		$meta = self::normalize( $input );
+		if ( '' === $meta['agent_slug'] || '' === $meta['objective'] ) {
+			return new \WP_Error( 'mycelium_job_invalid', 'An agent job needs both an agent_slug and an objective.' );
+		}
+
+		$slug = self::slug_for( $meta['agent_slug'], (string) ( $input['slug'] ?? '' ) );
+		$data = array(
+			'doc_type' => self::DOC_TYPE,
+			'slug'     => $slug,
+			'title'    => self::title_for( $meta ),
+			'excerpt'  => self::excerpt_for( $meta ),
+			'content'  => self::render_body( $meta ),
+			'status'   => 'active',
+			'source'   => 'operator',
+			'metadata' => $meta,
+		);
+		$doc = Document::create( $data );
+		return is_object( $doc ) ? $doc : ( $doc instanceof \WP_Error ? $doc : new \WP_Error( 'mycelium_job_create_failed', 'The agent job could not be created.' ) );
+	}
+
+	/**
+	 * Update a stored agent-job document (merges the contract fields).
+	 *
+	 * @param int   $id
+	 * @param array $input
+	 * @return object|\WP_Error
+	 */
+	public static function update( $id, array $input ) {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site.' );
+		}
+		$doc = Document::find( (int) $id );
+		if ( ! $doc || self::DOC_TYPE !== ( $doc->doc_type ?? '' ) ) {
+			return new \WP_Error( 'mycelium_job_not_found', 'Agent job not found.' );
+		}
+		$current = is_array( $doc->metadata ?? null ) ? $doc->metadata : array();
+		// Re-normalize the merge of current + incoming so partial updates keep shape.
+		$merged  = self::normalize( array_merge( $current, $input ) );
+
+		$update = array(
+			'metadata'       => $merged,
+			'title'          => self::title_for( $merged ),
+			'excerpt'        => self::excerpt_for( $merged ),
+			'content'        => self::render_body( $merged ),
+			'change_summary' => 'Updated agent job definition.',
+		);
+		$res = Document::update( (int) $id, $update );
+		return is_object( $res ) ? $res : ( $res instanceof \WP_Error ? $res : new \WP_Error( 'mycelium_job_update_failed', 'The agent job could not be updated.' ) );
+	}
+
+	/**
+	 * Soft-delete an agent-job document (status -> archived).
+	 *
+	 * @param int $id
+	 * @return bool|\WP_Error
+	 */
+	public static function delete( $id ) {
+		if ( ! self::available() ) {
+			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site.' );
+		}
+		$res = Document::archive( (int) $id );
+		return true === $res ? true : ( $res instanceof \WP_Error ? $res : false );
+	}
+
+	/**
+	 * Find one job by id (doc_type enforced).
+	 *
+	 * @param int $id
+	 * @return object|null
+	 */
+	public static function find( $id ) {
+		if ( ! self::available() ) {
+			return null;
+		}
+		$doc = Document::find( (int) $id );
+		return ( $doc && self::DOC_TYPE === ( $doc->doc_type ?? '' ) ) ? $doc : null;
+	}
+
+	/**
+	 * List active agent-job documents (decoded metadata included).
+	 *
+	 * @return array[] [{ id, slug, agent_slug, objective, schedule, delivery, enabled }]
+	 */
+	public static function all() {
+		if ( ! self::available() ) {
+			return array();
+		}
+		$page  = Document::list_documents( array(
+			'doc_type' => self::DOC_TYPE,
+			'status'   => 'active',
+			'per_page' => 100,
+		) );
+		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+
+		$out = array();
+		foreach ( $items as $row ) {
+			$doc = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
+			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
+				continue;
+			}
+			$meta       = $doc->metadata;
+			$meta['id'] = (int) $doc->id;
+			$meta['slug'] = (string) ( $doc->slug ?? '' );
+			$out[]      = $meta;
+		}
+		return $out;
+	}
+
+	/**
+	 * @param string $agent_slug
+	 * @param string $explicit_slug
+	 * @return string
+	 */
+	private static function slug_for( $agent_slug, $explicit_slug = '' ) {
+		$stem = '' !== $explicit_slug
+			? 'job-' . $explicit_slug
+			// uniqid(more_entropy) + a counter guarantees a distinct slug even for
+			// two creates in the same microsecond (microtime alone collided).
+			: 'job-' . $agent_slug . '-' . substr( hash( 'xxh128', $agent_slug . uniqid( '', true ) . ( ++self::$seq ) ), 0, 10 );
+		return function_exists( 'sanitize_title' ) ? sanitize_title( $stem ) : strtolower( $stem );
+	}
+
+	/** @var int Monotonic counter to disambiguate same-tick slug generation. */
+	private static $seq = 0;
+
+	/**
+	 * @param array $meta
+	 * @return string
+	 */
+	private static function title_for( array $meta ) {
+		$obj = trim( (string) $meta['objective'] );
+		if ( strlen( $obj ) > 70 ) {
+			$obj = rtrim( substr( $obj, 0, 67 ) ) . '…';
+		}
+		return trim( (string) $meta['agent_slug'] . ' job — ' . $obj );
+	}
+
+	/**
+	 * @param array $meta
+	 * @return string
+	 */
+	private static function excerpt_for( array $meta ) {
+		return sprintf(
+			'%s, %s -> %s',
+			(string) $meta['schedule']['interval'],
+			$meta['enabled'] ? 'enabled' : 'disabled',
+			(string) $meta['delivery']['target']
+		);
+	}
+
+	/**
+	 * @param array $meta
+	 * @return string
+	 */
+	private static function render_body( array $meta ) {
+		$lines   = array();
+		$lines[] = '# Agent job';
+		$lines[] = '';
+		$lines[] = '- Agent: ' . (string) $meta['agent_slug'];
+		$lines[] = '- Objective: ' . (string) $meta['objective'];
+		$lines[] = '- Schedule: ' . (string) $meta['schedule']['interval'];
+		$lines[] = '- Delivery: ' . (string) $meta['delivery']['target'];
+		$lines[] = '- Enabled: ' . ( $meta['enabled'] ? 'yes' : 'no' );
+		return implode( "\n", $lines ) . "\n";
+	}
+}

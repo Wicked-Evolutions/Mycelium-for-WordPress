@@ -10,6 +10,72 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 7c (Arc 3 closes): the TurnEngine's surfaces — agent jobs, cockpit chat, visitor-agent shape (issue #23)
+
+The LAST build stage gives the TurnEngine its surfaces. Each COMPOSES the engine —
+none reaches around its gates; the scope -> approval -> execute ordering is
+untouched. The posture (interactive vs non-interactive) is chosen by the surface.
+
+**Pre-step (issue #22).** F2 — the cost meter now records AFTER the `is_error()`
+check in `TurnEngine.php`, so a provider-error turn no longer accrues a phantom
+proxy estimate (the proxy ticks only a real turn). F1 — `approvals/respond` stays
+UNIFIED (a bidirectional verb answering a pending pause in either direction, tiered
+to its most-destructive outcome); splitting it would double a frozen contract for no
+gain. F3 — the turn-granular cost cap is intended design; no code (the visitor
+surface's per-IP budget builds on the same model, no mid-turn enforcement added).
+
+**Agent jobs (scheduled autonomous runs).** A stored `agent-job` doc_type over
+kl_documents (agent + objective + schedule interval + delivery target + budget +
+enabled) — NO new tables. `Loop\Jobs\JobRunner` is the WP-Cron surface: one shared
+hook (`mycelium_run_agent_jobs`) fires per interval and runs every enabled job at
+that cadence. **The Hermes non-interactive posture is binding:** a job runs through
+the new `Loop\NonInteractiveApprovalGate`, which WRAPS the real `PolicyApprovalGate`
+and converts any DEFER into a DENY (deny-and-record) — a job has no human to pause
+for, so it never pauses indefinitely. Remembered grants + precondition rules still
+apply; a job performs a write ONLY when an operator pre-approved it out of band
+(a remembered allow). Result delivery is a SEAM (`Loop\Jobs\JobDelivery`): the
+always-available `KnowledgeDelivery` (result as a `job-result` document) ships, plus
+`SeamDelivery` for email (wp_mail / FluentSMTP-transparent) / FluentCRM contact note
+/ webhook (wp_remote_post) — each guarded by class/function existence, reporting a
+typed gap when its dependency is absent, never a fatal. New operator abilities:
+`jobs/list, get, create, update, delete, run-now` (native `jobs` category).
+
+**Cockpit chat surface (the admin operator door).** `Loop\Chat\ChatSession` runs the
+engine under the admin's identity + the INTERACTIVE posture (the opposite of a job):
+a DEFER is a REAL persisted pause the admin answers via the reused
+`approvals/respond` grant, and the next `chat/send-turn` resumes (the 7b
+remembered-allow short-circuit). A `chat-session` doc_type holds the stable engine
+session + status + pending action; the per-turn record is the engine's existing
+`transcript`. New abilities: `chat/start-session, send-turn, get-transcript,
+close-session` (native `chat` category). The approval answer REUSES
+`approvals/respond` — no `chat/respond-approval` duplicate. The Stage-4 cockpit
+shell's Abilities & Permissions area gains a `data-surface="cockpit-chat"` IA mount
+slot; the rich visual UI is J + Claude Design later. Provider-agnostic via the
+ProviderSeam.
+
+**Visitor-agent shape (frontend door — SHAPE only).** A bundled `concierge` agent
+(`surfaces: [frontend]`, `approval_policy: read-only`, a tiny literal read-only
+allow-list). The safety stack is the point: a frontend agent's resolved scope
+contains ZERO destructive abilities BY CONSTRUCTION — asserted by test with a
+positive control (destructive neighbours present in the registry, none survive into
+scope). `Loop\VisitorScope` is the checkable guard (`has_destructive`, `is_read_only`,
+`harden` — a defence-in-depth read-only filter). Per-IP/session budget via the 7b
+session key; a read-only write attempt is a HARD deny recorded as the
+escalation-to-human signal (never a pause). **FLAGGED, NOT BUILT (security-review
+territory):** the anonymous public-widget / public-REST / nonce wiring for anonymous
+traffic is a separate lane gated on the WordPress 7.0 runtime pass — 7c ships the
+shape + the safety assertions + tests only.
+
+**Storage.** Three new doc_types over kl_documents (no new tables): `agent-job`,
+`job-result`, `chat-session`. New modules/categories: `jobs`, `chat` (always-active
+core, detection null) — module count 44 -> 46.
+
+Verification: PHPUnit unit 314 (was 290; +1 issue #22 F2 test, +10 jobs, +5 chat,
++4 visitor end-to-end, +4 visitor-shape/scope), Adapter 1056 unchanged. Native
+contract harness: 28 Mycelium-native slugs (was 18; +6 jobs +4 chat), check_abilities
+/ check_schemas / check_meta_shape all PASS with ZERO allowlist entries. redgreen
+33/33. run-all PASS.
+
 ### Added — Stage 7b: approvals-with-memory + budgets — the real ApprovalGate and BudgetMeter (issue #21)
 
 Stage 7b fills the two seams Stage 7a stubbed. The engine is unchanged in shape —

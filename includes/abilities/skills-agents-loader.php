@@ -50,5 +50,8 @@ if ( ! function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 		require_once $dir . 'agents-abilities.php';
 		// Stage 7b — the operator surface for the approvals-with-memory gate.
 		require_once $dir . 'approvals-abilities.php';
+		// Stage 7c — the TurnEngine surfaces: scheduled jobs + the cockpit chat door.
+		require_once $dir . 'jobs-abilities.php';
+		require_once $dir . 'chat-abilities.php';
 	}
 }
