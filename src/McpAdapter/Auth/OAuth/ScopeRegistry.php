@@ -5,6 +5,17 @@
  * Naming: abilities:<category>:<op>  (three-segment, abilities: root namespace).
  * Source: Appendix A of DESIGN — OAuth 2.1 in the Adapter 2026-04-27.
  *
+ * ── DECLARED ADAPTER-SUBSYSTEM DIVERGENCE (Slot 6, issue #14) ──────────────
+ * This file is intentionally NOT byte-identical to the alpha adapter. It is the
+ * single pre-ratified exception to the adapter's byte-preservation invariant:
+ * `all_scopes()` is now DERIVED at runtime (classification overlay ∪ live ability
+ * registry) instead of the hand-maintained module arrays the alpha shipped. The
+ * derived catalog is provably equivalent to the alpha's catalog for the no-live-
+ * registry floor (124 scopes, identical set) and only adds live vendor categories
+ * on top — the #115 drift class (the #101 `site` / #102 `surecart-ecommerce`
+ * misses) cannot recur. Reviewed, reasoned, reviewer-bound. The divergence is
+ * isolated to this file; scope ENFORCEMENT call sites are untouched.
+ *
  * Copyright (C) 2026 Wicked Evolutions
  * License: GPL-2.0-or-later
  *
@@ -103,6 +114,73 @@ final class ScopeRegistry {
 		],
 	];
 
+	/**
+	 * ── Slot 6 (issue #14): the classification OVERLAY ───────────────────────
+	 *
+	 * The scope CATALOG is no longer a hand-maintained list of module arrays. It
+	 * is DERIVED at runtime from the union of (a) the categories below — the OAuth
+	 * governance policy floor, which IS a deliberate security decision and stays
+	 * declared here — and (b) the categories the live ability registry actually
+	 * surfaces (see {@see self::scope_catalog()}). A category present in the live
+	 * registry but absent from this overlay is NOT dropped: it gets a defensive
+	 * explicit-grant scope group (read/write/delete, outside the umbrellas), the
+	 * vendor-positive default — a vendor we have not met yet is grantable, just not
+	 * auto-implied. The CI coverage-drift test ({@see ScopeCoverageDriftTest})
+	 * guarantees every registered public category is grantable, intentionally
+	 * mapped, or explicitly non-OAuth, so a new category cannot ship unmapped.
+	 *
+	 * This replaces the #115 class (hand-maintained all_scopes drifting from the
+	 * live registry — the #101 `site` and #102 `surecart-ecommerce` misses).
+	 */
+
+	/**
+	 * Non-sensitive categories — read/write/delete scopes, covered by the global
+	 * umbrellas (abilities:read / :write / :delete). The everyday WordPress
+	 * content surfaces.
+	 */
+	public const NON_SENSITIVE_CATEGORIES = [
+		'content', 'taxonomies', 'media', 'menus', 'blocks', 'patterns',
+		'meta', 'comments', 'revisions', 'cache', 'knowledge',
+	];
+
+	/**
+	 * Read-only categories — only `:read` exists (no write/delete abilities are
+	 * registered). Covered by the abilities:read umbrella.
+	 */
+	public const READ_ONLY_CATEGORIES = [ 'rest', 'site-health', 'diagnostic', 'editorial', 'site' ];
+
+	/**
+	 * Sensitive categories — read/write/delete scopes that are NEVER implied by an
+	 * umbrella (admin-territory WP caps + redaction buckets). Explicit grant only.
+	 * Kept in sync with {@see self::SENSITIVE_SCOPES}.
+	 */
+	public const SENSITIVE_CATEGORIES = [
+		'settings', 'users', 'filesystem', 'plugins', 'cron', 'multisite', 'themes', 'rewrite',
+	];
+
+	/**
+	 * Suite categories — third-party / Fluent product surfaces. read/write/delete
+	 * scopes, explicit per-suite grant (NOT covered by the global umbrellas). This
+	 * is also the DEFAULT classification for any unknown live-registry category
+	 * (vendor-positive): a category we do not classify gets suite-style scopes.
+	 */
+	public const SUITE_CATEGORIES = [
+		// Third-party vendor suites.
+		'spectra', 'presto-player', 'surecart', 'surecart-ecommerce', 'astra',
+		// Fluent per-module categories (#74) + the cross-module category.
+		'fluent-crm', 'fluent-community', 'fluent-forms', 'fluent-support',
+		'fluent-boards', 'fluent-booking', 'fluent-smtp', 'fluent-auth',
+		'fluent-snippets', 'fluent-messaging', 'fluent-cart', 'fluent-affiliate',
+		'fluent-player', 'fluent',
+	];
+
+	/**
+	 * The adapter's own control-plane category — read + write scopes only (no
+	 * delete control-plane scope), in the umbrellas. Always present (the registry
+	 * always carries the adapter meta-abilities).
+	 */
+	public const ADAPTER_CATEGORY = 'mcp-adapter';
+
 	/** All valid scope strings (dynamic — built from catalog). */
 	private static ?array $all_scopes = null;
 
@@ -143,96 +221,99 @@ final class ScopeRegistry {
 	}
 
 	/**
-	 * All valid scope strings.
+	 * All valid scope strings — DERIVED at runtime (Slot 6, issue #14).
+	 *
+	 * Built from {@see self::scope_catalog()} over the union of the classification
+	 * overlay and the live ability registry. Cached because it is hot on every
+	 * OAuth request; the cache resolves the live registry ONCE per request.
 	 */
 	public static function all_scopes(): array {
 		if ( self::$all_scopes !== null ) {
 			return self::$all_scopes;
 		}
+		self::$all_scopes = self::scope_catalog( self::derived_categories() );
+		return self::$all_scopes;
+	}
 
-		$non_sensitive_modules = [
-			'content', 'taxonomies', 'media', 'menus', 'blocks', 'patterns',
-			'meta', 'comments', 'revisions', 'cache', 'knowledge',
-		];
-		// Read-only modules — only `:read` exists; no write/delete operations
-		// are registered for these categories. `site` (#101) sits here next
-		// to `rest`, `site-health`, `diagnostic`, `editorial`: today's
-		// `core/get-site-info` and `core/get-environment-info` are pure
-		// reads; if write/delete site abilities ever land, promote `site`
-		// out of this list and add the missing scopes — the
-		// `ScopeCoverageDriftTest` will fail until they're declared.
-		$read_only_modules     = [ 'rest', 'site-health', 'diagnostic', 'editorial', 'site' ];
-		$sensitive_modules     = [
-			'settings', 'users', 'filesystem', 'plugins', 'cron', 'multisite', 'themes', 'rewrite',
-		];
-		// Suite modules — third-party product surfaces that require explicit
-		// per-suite OAuth grant. NOT covered by `abilities:read` /
-		// `abilities:write` umbrellas (matches the existing pattern for
-		// spectra/presto-player/astra). `surecart-ecommerce` (#102) sits
-		// alongside the existing `surecart` suite scope; the registry
-		// currently surfaces both because abilities-for-fluent-plugins
-		// registers ecommerce abilities under the `surecart-ecommerce`
-		// category while other surecart abilities use `surecart`.
-		// Reconciling the two into a single canonical category is
-		// post-alpha contract-polish work.
-		$suite_modules         = [ 'spectra', 'presto-player', 'surecart', 'surecart-ecommerce', 'astra' ];
-		// Fluent suite — per-module scopes for principled operator granularity (#74).
-		// Each slug matches an abilities-for-fluent-plugins category; the OAuth
-		// scope enforcer derives `abilities:<category>:<op>` from
-		// WP_Ability::get_category(), so adding the scopes here is sufficient —
-		// no abilities-side wiring change is needed.
-		$fluent_modules        = [
-			'fluent-crm',
-			'fluent-community',
-			'fluent-forms',
-			'fluent-support',
-			'fluent-boards',
-			'fluent-booking',
-			'fluent-smtp',
-			'fluent-auth',
-			'fluent-snippets',
-			'fluent-messaging',
-			'fluent-cart',
-			'fluent-affiliate',
-			'fluent-player',
-		];
+	/**
+	 * The category set the catalog is built over: the classification overlay's
+	 * declared categories UNION the categories the live ability registry surfaces.
+	 *
+	 * The overlay is the policy floor (the scopes that exist by design — keeps the
+	 * catalog stable under an empty unit-test registry and guarantees the
+	 * governance categories are always grantable). The live registry adds any
+	 * vendor category not yet classified (vendor-positive defensive grant).
+	 *
+	 * @return string[] Sorted, unique category slugs.
+	 */
+	private static function derived_categories(): array {
+		$overlay = array_merge(
+			self::NON_SENSITIVE_CATEGORIES,
+			self::READ_ONLY_CATEGORIES,
+			self::SENSITIVE_CATEGORIES,
+			self::SUITE_CATEGORIES,
+			[ self::ADAPTER_CATEGORY ]
+		);
 
+		// The live registry — categories the running site actually surfaces. Empty
+		// under the unit-test bootstrap (no abilities registered), which is why the
+		// overlay is unioned in: the catalog stays stable off a live site.
+		$live = self::categories_from_registry();
+
+		$categories = array();
+		foreach ( array_merge( $overlay, $live ) as $slug ) {
+			$slug = strtolower( trim( (string) $slug ) );
+			if ( '' === $slug ) {
+				continue; // empty category -> mcp-adapter fallback at enforce time.
+			}
+			$categories[ $slug ] = true;
+		}
+
+		$out = array_keys( $categories );
+		sort( $out );
+		return $out;
+	}
+
+	/**
+	 * Build the scope catalog for a given category set, applying the classification
+	 * overlay per category.
+	 *
+	 * Operation set per classification:
+	 *   - read-only category   -> :read only.
+	 *   - adapter category      -> :read + :write (control-plane; no delete scope).
+	 *   - everything else       -> :read + :write + :delete (non-sensitive,
+	 *                              sensitive, suite, AND unknown vendor categories —
+	 *                              the vendor-positive default).
+	 *
+	 * The non-sensitive/sensitive/suite distinction does NOT change which OP scopes
+	 * exist — it governs UMBRELLA implication + the sensitive-grant rule (see
+	 * {@see self::UMBRELLA_IMPLICATIONS} and {@see self::is_sensitive()}), not the
+	 * catalog shape. An unknown category is treated as suite-style: full r/w/d, no
+	 * umbrella implication (it is not in UMBRELLA_IMPLICATIONS), explicit grant.
+	 *
+	 * @param string[] $categories Category slugs to build scopes for.
+	 * @return string[] Unique scope strings, including the three global umbrellas.
+	 */
+	private static function scope_catalog( array $categories ): array {
 		$scopes = [ 'abilities:read', 'abilities:write', 'abilities:delete' ];
 
-		foreach ( $non_sensitive_modules as $m ) {
-			$scopes[] = "abilities:{$m}:read";
-			$scopes[] = "abilities:{$m}:write";
-			$scopes[] = "abilities:{$m}:delete";
-		}
-		foreach ( $read_only_modules as $m ) {
-			$scopes[] = "abilities:{$m}:read";
-		}
-		foreach ( $sensitive_modules as $m ) {
-			$scopes[] = "abilities:{$m}:read";
-			$scopes[] = "abilities:{$m}:write";
-			$scopes[] = "abilities:{$m}:delete";
-		}
-		foreach ( $suite_modules as $m ) {
-			$scopes[] = "abilities:{$m}:read";
-			$scopes[] = "abilities:{$m}:write";
-			$scopes[] = "abilities:{$m}:delete";
-		}
-		foreach ( $fluent_modules as $m ) {
-			$scopes[] = "abilities:{$m}:read";
-			$scopes[] = "abilities:{$m}:write";
-			$scopes[] = "abilities:{$m}:delete";
-		}
-		// Cross-module Fluent — unified user view, suite dashboard, engagement
-		// scoring, multi-product onboarding. Distinct from the per-module
-		// scopes above; not an umbrella over them.
-		$scopes[] = 'abilities:fluent:read';
-		$scopes[] = 'abilities:fluent:write';
-		$scopes[] = 'abilities:fluent:delete';
-		$scopes[] = 'abilities:mcp-adapter:read';
-		$scopes[] = 'abilities:mcp-adapter:write';
+		$read_only = array_flip( self::READ_ONLY_CATEGORIES );
 
-		self::$all_scopes = array_values( array_unique( $scopes ) );
-		return self::$all_scopes;
+		foreach ( $categories as $cat ) {
+			if ( self::ADAPTER_CATEGORY === $cat ) {
+				$scopes[] = "abilities:{$cat}:read";
+				$scopes[] = "abilities:{$cat}:write";
+				continue;
+			}
+			$scopes[] = "abilities:{$cat}:read";
+			if ( isset( $read_only[ $cat ] ) ) {
+				continue; // read-only category: no write/delete scope.
+			}
+			$scopes[] = "abilities:{$cat}:write";
+			$scopes[] = "abilities:{$cat}:delete";
+		}
+
+		return array_values( array_unique( $scopes ) );
 	}
 
 	/**
