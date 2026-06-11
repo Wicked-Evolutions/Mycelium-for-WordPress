@@ -9,6 +9,18 @@
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  *
  * @package Abilities_For_AI
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * FLAGGED DIVERGENCE (issue #15 F1 — reconcile reporting reads to the one store)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Byte-faithful to Abilities for AI v1.9.5 except the abilities-section
+ * `enabled_modules` enumeration in abilities_for_ai_diagnostic_abilities(), which
+ * in the alpha read the legacy `abilities_for_ai_permissions` option directly. In
+ * Mycelium that option is a stale parallel store; the enforced state lives in the
+ * one Core\PermissionStore. The read now enumerates from the store's resolved
+ * permissions when it is wired, so the diagnostic reports the ENFORCED enabled
+ * modules. REASON + fallback shape identical to support/helpers.php's F1 header.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -2289,7 +2301,14 @@ function abilities_for_ai_diagnostic_abilities() {
 		$total = is_array( $all ) ? count( $all ) : 0;
 	}
 
-	$perms   = get_option( 'abilities_for_ai_permissions', array() );
+	// FLAGGED DIVERGENCE (#15 F1): enumerate enabled modules from the one
+	// Core\PermissionStore (the enforced state) when it is wired; the store's
+	// resolved() returns the same { slug => { read, write, delete } } shape the
+	// legacy option held (plus an `_overrides` key, skipped below as before).
+	// Falls back to the legacy option in the unit-stub context.
+	$perms = function_exists( 'mycelium_permission_store' )
+		? mycelium_permission_store()->resolved()
+		: get_option( 'abilities_for_ai_permissions', array() );
 	$enabled = array();
 	foreach ( $perms as $module => $ops ) {
 		if ( $module === '_overrides' ) {

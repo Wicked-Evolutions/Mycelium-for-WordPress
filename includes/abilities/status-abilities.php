@@ -9,6 +9,19 @@
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  *
  * @package Abilities_For_AI
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * FLAGGED DIVERGENCE (issue #15 F1 — reconcile reporting reads to the one store)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Byte-faithful to Abilities for AI v1.9.5. No code in THIS file changed, but its
+ * permission reporting is now ENFORCED-state-accurate via the upstream F1 change:
+ * abilities_for_ai_get_permissions_summary() (lines ~98-114) iterates the module
+ * labels and calls abilities_for_ai_get_permissions() per module — which now
+ * delegates to the one Core\PermissionStore when wired (see
+ * support/helpers.php's F1 header). So suite/get-status `core.permissions` reports
+ * the enforced state, not the stale legacy `abilities_for_ai_permissions` option.
+ * Recorded here for the byte-faithful trail; the reconciliation lives in helpers.php.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 defined( 'ABSPATH' ) || exit;

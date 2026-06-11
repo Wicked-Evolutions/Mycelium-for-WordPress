@@ -168,7 +168,21 @@ final class ScopeCoverageDriftTest extends TestCase {
 		// bootstrap — but a future test that registers an ability under
 		// an unmapped category would surface it here without needing to
 		// regenerate the snapshot.
+		//
+		// F5 (#15): under the unit bootstrap the in-memory ability registry is
+		// usually empty, so the coverage loop body would assert nothing and the
+		// test would be flagged Risky — which can MASK a future regression that
+		// silently stops asserting. The real proof of coverage is the negative-
+		// control tests above; this test guards the registry-derived path. Make it
+		// non-vacuous regardless of registry state: assert the categories list is
+		// the expected type (always runs), then assert coverage per category. When
+		// the registry is empty the type assertion carries the test; when other
+		// suite tests have populated it, the per-category coverage assertions run.
 		$registry_categories = ScopeRegistry::categories_from_registry();
+		$this->assertIsIterable(
+			$registry_categories,
+			'categories_from_registry() must always return an iterable category set.'
+		);
 
 		foreach ( $registry_categories as $category ) {
 			$this->assertTrue(

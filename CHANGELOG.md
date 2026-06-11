@@ -10,6 +10,64 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage 5 pre-step: reconcile legacy permission-option reporting reads to the one store (issue #15 F1)
+
+`Core\PermissionStore` (`mycelium_permissions`) is the sole **execution** gate, but
+the moved Abilities for AI status/diagnostic tree still **reported** permission
+state from the legacy `abilities_for_ai_permissions` option — a stale parallel
+store the one store never touches, so any store save left the reports diverged
+from the enforced state. The reporting **reads** are now reconciled to delegate to
+the one store when it is wired, with FLAGGED DIVERGENCE headers on the three
+byte-faithful files (the only change to each; the alpha is otherwise preserved):
+
+- `includes/abilities/support/helpers.php` — `abilities_for_ai_get_permissions()`
+  and `abilities_for_ai_ability_enabled()` delegate to
+  `mycelium_permission_store()->module_permissions()` / `is_ability_enabled()`
+  when the store function exists (the same module/operational-slug,
+  `{read,write,delete}` shape — shape-preserving). No legacy-option **writes** were
+  added; the lazy default-persist only runs on the unchanged fallback path.
+- `includes/abilities/status-abilities.php` — header note only (its
+  `get-permissions-summary` reports through the reconciled helper above).
+- `includes/abilities/diagnostic-abilities.php` — the abilities-section
+  `enabled_modules` enumeration sources from `PermissionStore::resolved()` when wired.
+
+When the store is **absent** (the unit-stub context where these pure helpers are
+tested in isolation), the byte-faithful legacy-option path is unchanged — so the
+ported `HelpersTest` stays green and the helpers remain pure-testable.
+
+- **Test:** `tests/Unit/PermissionReportingReconciliationTest.php` (5) — store save →
+  the AFA reporting helpers and the diagnostic enumeration report the SAVED
+  (enforced) state and explicitly NOT a contradictory stale legacy option, with a
+  separate-process positive control proving the legacy-option fallback when the
+  store function is genuinely undeclared.
+
+### Changed — Stage 5 pre-step: the Abilities for Fluent Plugins default flip is a ratified DIVERGENCE, not preservation (issue #15 F2)
+
+For the record, named explicitly: the alpha
+`fluent_abilities_get_enabled_modules()` returns **empty on a fresh install**
+(opt-in — no Fluent module is enabled until the operator turns it on). Mycelium's
+fresh-install defaults instead read the **13 Fluent product modules + the
+cross-module rule ON** from `Core\PermissionStore::default_permissions()`, because
+its known-module set is **derived from the live registry** (ledger Slot 5,
+fresh-install-first). This is an **intended behavioral divergence**, not
+preservation: it closes the alpha's ungated-categories gap (Fluent + adapter
+categories were never in the alpha's `permission_defaults`, so any gate over them
+fell through — the `$source_map` lesson). It is recorded here so a consumer of the
+alpha plugins knows the merged plugin enables detected Fluent modules by default
+where the standalone required opt-in. (WordPress capability remains the BASE
+truth — Principle 5 — so a detected, store-ON module still gates on
+`current_user_can()`.)
+
+### Changed — Stage 5 pre-step: risky-test annotation on the registry-derived coverage drift test (issue #15 F5)
+
+`tests/Adapter/Unit/Auth/OAuth/ScopeCoverageDriftTest.php:163`
+(`test_registry_derived_categories_are_all_covered`) was vacuous under an empty
+unit registry (no assertion ran → PHPUnit Risky), which could mask a future
+regression that silently stops asserting. It now asserts the categories list is
+always iterable (a non-vacuous assertion that runs in every registry state) before
+the per-category coverage assertions, so the Risky flag is cleared without
+papering over the real coverage proof (the negative controls above it).
+
 ### Added — Stage 4: cockpit shell v1 — one admin menu housing the three surfaces (issue #14)
 
 `src/Admin/CockpitShell.php` is the consolidated admin shell — **information

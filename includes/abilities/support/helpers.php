@@ -9,6 +9,31 @@
  * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  *
  * @package Abilities_For_AI
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * FLAGGED DIVERGENCE (issue #15 F1 — reconcile reporting reads to the one store)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * This file is moved BYTE-FAITHFULLY from Abilities for AI v1.9.5 except for the
+ * two permission-READ functions below (abilities_for_ai_get_permissions() and
+ * abilities_for_ai_ability_enabled()). In the alpha these read — and lazily
+ * persist defaults to — the legacy `abilities_for_ai_permissions` option. In
+ * Mycelium that option is a STALE parallel store: the sole EXECUTION gate is the
+ * one Core\PermissionStore (`mycelium_permissions`), and after any store save the
+ * legacy option diverges from enforced state. The moved status/diagnostic
+ * abilities (status-abilities.php:74,103, diagnostic-abilities.php) REPORT through
+ * these reads, so they would surface stale permission state to the Arc 3 operator
+ * dashboard.
+ *
+ * REASON for the divergence: report the ENFORCED state, not a stale parallel one.
+ * SHAPE: when the one store is wired (mycelium_permission_store() exists — the
+ * live plugin), these reads delegate module-permission resolution to it (the
+ * store keys on the same module/operational slug with the same {read,write,delete}
+ * shape, so the delegation is shape-preserving). When the store is ABSENT (the
+ * unit-stub context, where these pure helpers are tested in isolation), the
+ * byte-faithful legacy-option path is unchanged — so the ported HelpersTest stays
+ * green and the functions remain pure-testable. No legacy-option WRITES are added;
+ * the lazy default-persist only runs on the fallback path it always did.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 defined( 'ABSPATH' ) || exit;
@@ -310,6 +335,14 @@ function abilities_for_ai_module_labels() {
  * @return array Associative array with 'read', 'write', 'delete' keys (booleans).
  */
 function abilities_for_ai_get_permissions( $module ) {
+	// FLAGGED DIVERGENCE (#15 F1): when the one Core\PermissionStore is wired,
+	// report from it (the enforced state). Its module_permissions() returns the
+	// same { read [, write, delete] } shape this function returns, keyed on the
+	// same module/operational slug — so the reporting reads match enforcement.
+	if ( function_exists( 'mycelium_permission_store' ) ) {
+		return mycelium_permission_store()->module_permissions( $module );
+	}
+
 	static $perms = null;
 	if ( $perms === null ) {
 		$perms = get_option( 'abilities_for_ai_permissions', false );
@@ -338,6 +371,14 @@ function abilities_for_ai_get_permissions( $module ) {
  * @return bool Whether the ability is permitted.
  */
 function abilities_for_ai_ability_enabled( $ability_name, $module, $op ) {
+	// FLAGGED DIVERGENCE (#15 F1): when the one Core\PermissionStore is wired,
+	// answer from it (the enforced state — same override-then-module resolution
+	// order this function implements). Keeps any in-callback enabled-check that
+	// reaches this helper consistent with the kernel execution gate.
+	if ( function_exists( 'mycelium_permission_store' ) ) {
+		return mycelium_permission_store()->is_ability_enabled( $ability_name, $module, $op );
+	}
+
 	static $perms = null;
 	if ( $perms === null ) {
 		$perms = get_option( 'abilities_for_ai_permissions', false );
