@@ -9,6 +9,23 @@
  * License: GPL-2.0-or-later
  *
  * @package WickedEvolutions\AbilitiesForAI\Knowledge
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * FLAGGED DIVERGENCE (Stage 5 — Knowledge Layer subsystem move)
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Moved byte-faithful from Abilities for AI v1.9.5 EXCEPT the two plugin-root
+ * path references below (load_seed_content() + migrate_v001()), which read
+ * \MYCELIUM_PATH instead of ABILITIES_FOR_AI_PATH — the consolidated plugin root.
+ * Same divergence class as includes/abilities/knowledge-abilities.php's .md
+ * fallback: ABILITIES_FOR_AI_PATH is NOT defined in Mycelium (the
+ * ABILITIES_FOR_AI_* constants are the SiblingGuard's standalone-detection
+ * signals; defining one would self-deadlock). REASON it is load-bearing here:
+ * referencing an undefined constant is a FATAL Error in PHP 8, so Seeder::seed()
+ * (run on the activation seam + wp_initialize_site) would crash without this fix.
+ * The seed-content/ (skills) + knowledge/ (.md) source dirs moved with the
+ * subsystem, so the reconciled paths resolve. Surfaced by the Stage 5 same-root
+ * scan for ABILITIES_FOR_AI_PATH in the moved files; pulled into this lane's fix.
+ * ─────────────────────────────────────────────────────────────────────────────
  */
 
 namespace WickedEvolutions\AbilitiesForAI\Knowledge;
@@ -270,7 +287,9 @@ class Seeder {
 	 * @return string File contents, or empty string if not found.
 	 */
 	private static function load_seed_content( $relative_path ) {
-		$file = ABILITIES_FOR_AI_PATH . 'seed-content/' . $relative_path;
+		// FLAGGED DIVERGENCE (#16): \MYCELIUM_PATH (see the file header) — the
+		// seed-content/ dir moved with the subsystem.
+		$file = \MYCELIUM_PATH . 'seed-content/' . $relative_path;
 		if ( ! file_exists( $file ) ) {
 			return '';
 		}
@@ -459,7 +478,9 @@ class Seeder {
 	 * them as knowledge documents if they don't already exist.
 	 */
 	private static function migrate_v001() {
-		$knowledge_dir = ABILITIES_FOR_AI_PATH . 'knowledge/';
+		// FLAGGED DIVERGENCE (#16): \MYCELIUM_PATH (see the file header) — the
+		// knowledge/ .md seed dir moved with the subsystem.
+		$knowledge_dir = \MYCELIUM_PATH . 'knowledge/';
 		if ( ! is_dir( $knowledge_dir ) ) {
 			return;
 		}

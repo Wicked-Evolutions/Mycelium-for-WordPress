@@ -10,6 +10,93 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 5 (Arc 2 opens): Knowledge Layer subsystem move + the MemoryClasses read-only lens (issue #16)
+
+Arc 2 opens. The Knowledge Layer — Mycelium's operational-memory substrate — moves
+from Abilities for AI v1.9.5 into the kernel with contracts byte-preserved, and the
+four memory classes the anatomy study mapped onto the existing kl_* tables get a
+thin read-only lens the Agentic Operations Layer (Arc 3) will consume. **Evolution,
+not replacement; read-only-first.**
+
+**Part A — the subsystem move (contracts byte-preserved).** Mirrors the Stage 3
+adapter-move discipline: byte-identical moved files (md5-verified), one diverged
+glue file, every divergence flagged inline with its reason.
+
+- **`src/AbilitiesForAI/Knowledge/**` (19 files)** — moved byte-identical. The
+  namespace `WickedEvolutions\AbilitiesForAI\Knowledge` is preserved exactly (like
+  the adapter preserved its namespace); only the PSR-4 base dir differs
+  (`src/` → `src/AbilitiesForAI/`). Includes `Schema.php` (`VERSION 0.7.0`, option
+  `kl_schema_version`, the **9 `kl_*` tables**, the **exact version-gated migration
+  chain** — no destructive change, existing-site data reads back unchanged), the
+  **7 REST controllers** (`abilities-kl/v1`, 21 routes byte-preserved), the
+  models/services, `BoundaryEventLogger`, `Seeder`. Third PSR-4 prefix added to
+  both the `mycelium.php` autoloader and `composer.json`.
+- **The moved ability files** — `includes/abilities/knowledge-layer-abilities.php`
+  (the CRUD/session/observation/revision abilities), `knowledge-tag-abilities.php`
+  (the tag abilities), `knowledge-rest.php`, `activity-logger.php`,
+  `boundary-logger.php` — all byte-identical. `knowledge-abilities.php` (the `.md`
+  filesystem fallback) carries **two flagged divergences**: the direct
+  `wp_register_ability_category('knowledge')` is removed (the manifest owns the
+  category in Phase 1, like the core library), and the fallback path reads
+  `MYCELIUM_PATH` not `ABILITIES_FOR_AI_PATH` (the latter is a SiblingGuard
+  detection signal). The **27 `knowledge/*` ability slugs** register through the
+  namespaced `WickedEvolutions\AbilitiesForAI\Core\Registrar` **compat shim**
+  (`includes/compat-knowledge.php`, a separate file — `compat.php` is a braceless
+  global-namespace file), mirroring the global `Abilities_For_AI_Registrar`. The
+  `knowledge/boot` orientation/session-continuity contract is preserved verbatim.
+- **`includes/modules-knowledge.php`** — the `knowledge` Module manifest:
+  always-active core surface (detection null), capability `manage_options`, owning
+  the declared `knowledge` category with the byte-faithful alpha label/description.
+  Permission posture preserved exactly: knowledge is **not** read-only (it has
+  create/update/delete abilities), so `PermissionStore` defaults it to
+  `{ read, write, delete:false }` — byte-identical to the alpha
+  `permission_defaults` knowledge entry.
+- **`includes/knowledge.php`** — the diverged subsystem glue (the
+  `includes/mcp-adapter.php` analogue): the **existing-data-safe** Schema migration
+  (`plugins_loaded:5` + the activation seam + `wp_initialize_site:200`), REST
+  registration, the SPA asset enqueue on the cockpit Knowledge page, and the table
+  sink wiring. SiblingGuard short-circuit first (no double migration / REST / sink
+  when a standalone Abilities for AI is active).
+- **The observability seam closes (issue #6).** `src/Observability/TableSink.php`
+  is the real `kl_activity` / `kl_boundary` sink, swapped in for the Stage 1
+  `NullSink` via the `mycelium_observability_sink` filter. The Stage 1
+  `ActivityListener` stays the **one** listener — the alpha standalone loggers are
+  moved into the repo but **not** re-subscribed, so there is no double-capture.
+  `kl_boundary` rows are delegated verbatim to the moved `BoundaryEventLogger`
+  (the byte-faithful severity/IP-truncation/allowlisted-detail mapping);
+  `kl_activity` rows carry the kernel listener's basic signal + the `compiled` /
+  `replaces` namespaced-meta fields mapped onto `is_compiled` / `replaced_surface`,
+  with safe defaults for the v0.6.0 extended columns (capturing those is a runtime
+  follow-on).
+- **The SPA** (`admin/kl/{js,css}`) moved byte-identical and now mounts at the
+  **cockpit Knowledge submenu** (Stage 4 IA unchanged): the cockpit wrapper carries
+  the alpha's `#abilities-kl-app` mount id inside its `#mycelium-knowledge-app`
+  surface, so the byte-identical bundle mounts with **no rebuild**. Assets only.
+
+**Part B — the MemoryClasses read-only lens.** `src/Memory/MemoryClasses.php` is
+the thin kernel surface Arc 3 consumes to **read** the four classes the anatomy
+study mapped onto the existing tables: **episodic** (recent sessions + the
+ability-execution log), **semantic** (documents + tags), **observations** (open/all
+runtime findings), **site_state** (the site-state / site-identity documents).
+Read-only-first: **no new tables, no schema changes, no FTS, no transcripts** —
+those are Stage 5 follow-ons gated on runtime validation. Every read delegates to
+the moved model classes' existing read methods; `available()` gates every class to
+an empty result when the Knowledge tables are absent. Thin on purpose — Arc 3
+defines its consumption APIs on top.
+
+**Verification (executed, not assumed).** Knowledge scoped diff **PASS**
+(`checked=27 missing=0 changed=0 added=0`, zero drift) with a positive control
+(dropping `knowledge/boot` → FAIL); the registered total reaches **1,486**
+(1,459 + 27). Schema gate over the knowledge emission **PASS** (27 schemas, 0
+non-allowlisted failures — allowlist empty, no inherited defects in the knowledge
+category). Meta-shape **PASS** (27, `compiled`/`replaces` namespaced under
+`wicked_evolutions`). `check_kl_tables` **PASS** (9 tables + `abilities-kl/v1` + 21
+routes, exact-set match) with a positive control (dropping `kl_boundary` → FAIL).
+Both suites + harness + redgreen green at every commit: **Unit 209 / 1364**
+(+12 KnowledgeLayerMove, +8 MemoryClasses), **Adapter 1056 / 2699**, harness PASS,
+redgreen 28/0. SPA assets load path verified statically (runtime render is the
+standing live-runtime gate, ledger Slot 14).
+
 ### Fixed — Stage 5 pre-step: reconcile legacy permission-option reporting reads to the one store (issue #15 F1)
 
 `Core\PermissionStore` (`mycelium_permissions`) is the sole **execution** gate, but
