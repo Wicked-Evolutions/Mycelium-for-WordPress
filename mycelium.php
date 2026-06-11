@@ -92,12 +92,32 @@ if ( file_exists( $mycelium_modules ) ) {
 	require_once $mycelium_modules;
 }
 
+// Abilities for Fluent Plugins suite module manifests (Stage 2.2). Declares one
+// Module per Fluent category (13 product modules + the cross-module `fluent`
+// category) on mycelium_register_modules, each detected by its Fluent product
+// version constant (the cross-module category by the "any product active" rule).
+$mycelium_fluent_modules = MYCELIUM_PATH . 'includes/modules-fluent.php';
+if ( file_exists( $mycelium_fluent_modules ) ) {
+	require_once $mycelium_fluent_modules;
+}
+
 // The ability-library loader function (the moved Abilities for AI core library:
 // support helpers + the 24 byte-faithful ability files). Invoked after the
 // sibling guard boots (step 4b) so its should_register() gating is authoritative.
 $mycelium_abilities_loader = MYCELIUM_PATH . 'includes/abilities-loader.php';
 if ( file_exists( $mycelium_abilities_loader ) ) {
 	require_once $mycelium_abilities_loader;
+}
+
+// The Abilities for Fluent Plugins suite loader (Stage 2.2): the ported support
+// infrastructure (the 55 fluent_abilities_*() compat globals) + the byte-faithful
+// Fluent module ability files, with the special-case routing table moved
+// verbatim. Invoked after the sibling guard boots (step 4c) so its
+// should_register() gating is authoritative; each module entry file is guarded
+// by its Fluent product detection constant.
+$mycelium_fluent_loader = MYCELIUM_PATH . 'includes/abilities/fluent/loader.php';
+if ( file_exists( $mycelium_fluent_loader ) ) {
+	require_once $mycelium_fluent_loader;
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
@@ -184,6 +204,18 @@ $mycelium_sibling_guard->boot();
 // discipline, with categories declared as manifest data (includes/modules.php).
 if ( function_exists( 'mycelium_load_core_ability_library' ) ) {
 	mycelium_load_core_ability_library( $mycelium_sibling_guard );
+}
+
+// ── 4d. Fluent suite load (Stage 2.2) ────────────────────────────────────────
+// Loads the moved Abilities for Fluent Plugins suite: the support helpers
+// (compat globals) always, the byte-faithful module ability files only when the
+// sibling guard permits AND the module's Fluent product constant is defined.
+// Each module entry file adds its own wp_abilities_api_init action (or its
+// sub-files register inside the parent's callback), so abilities register in
+// Phase 2 after the Fluent module categories register in Phase 1
+// (includes/modules-fluent.php).
+if ( function_exists( 'mycelium_load_fluent_suite' ) ) {
+	mycelium_load_fluent_suite( $mycelium_sibling_guard );
 }
 
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────

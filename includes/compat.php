@@ -102,3 +102,132 @@ if ( ! class_exists( 'Abilities_For_AI_Registrar' ) ) {
 		}
 	}
 }
+
+/*
+ * ─────────────────────────────────────────────────────────────────────────────
+ * Stage 2.2 — Abilities for Fluent Plugins suite move.
+ *
+ * The moved Fluent ability files construct `new Fluent_Abilities_Registrar(
+ * $module )` (ONE argument — the module slug) and call ->read/->write/->delete
+ * with the alpha's compact config shape. This is a DIFFERENT constructor
+ * signature from the Abilities for AI adapter above (which takes ( $module,
+ * $capability )): the Fluent alpha Registrar took only the module and derived
+ * EVERYTHING else — category, capability, tier — internally.
+ *
+ * So, exactly as Stage 2.1 did for Abilities for AI, this is an ADAPTER, not a
+ * class_alias. A bare alias to the kernel Core\Registrar (whose signature is
+ * ( $module, $category, $args )) would map the Fluent alpha's single module
+ * argument onto the kernel's module slot and leave category undefined — every
+ * Fluent ability would land in the wrong (or a missing) category and be
+ * silently dropped by WordPress.
+ *
+ * Category defaulting — preserved VERBATIM from the alpha Registrar
+ * (`includes/class-registrar.php:110`):
+ *   category = $config['category'] ?? ( strpos( $module, 'fluent' ) === 0
+ *                                       ? $module : 'fluent-' . $module )
+ * i.e. module 'crm' -> category 'fluent-crm', module 'cart' -> 'fluent-cart',
+ * and the cross-module module 'fluent' -> category 'fluent' (already prefixed).
+ * A per-ability `category` in the config still overrides, flowing through the
+ * kernel Registrar unchanged (the boards/crm-extended/support/player files set
+ * explicit `category` on most abilities — those pass straight through).
+ *
+ * Tier — the Fluent alpha hardcoded meta tier 'pro' for EVERY ability (the
+ * all-pro policy). The kernel injects tier from the manifest; the Fluent
+ * manifests declare tier 'pro' and the adapter forces tier 'pro' on every
+ * config so the byte-faithful files (which carry no tier key) emit pro, exactly
+ * as the alpha did. This is the manifest-injected tier, not ported tier-gate
+ * code (the alpha's fluent_abilities_pro_gate is not on the kernel path).
+ *
+ * Capability / permission — the alpha used per-module
+ * fluent_abilities_user_can( $module, $level ) checks (or a raw `capability`).
+ * Mycelium's permission gate is the INJECTED kernel callable (default
+ * passthrough until the Slot 5 permission store lands), and the WP capability
+ * layer uses the module default. The adapter passes the module's default
+ * capability through; a per-ability `capability` override in the config still
+ * flows through the kernel Registrar.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
+if ( ! class_exists( 'Fluent_Abilities_Registrar' ) ) {
+	/**
+	 * Compat adapter: the alpha Abilities for Fluent Plugins Registrar surface,
+	 * backed by the Mycelium kernel Core\Registrar.
+	 *
+	 * Preserves the alpha 1-argument constructor ( $module ) and the
+	 * read/write/delete config shape so the moved ability files register
+	 * byte-faithfully. Category defaults per the alpha rule (fluent-{module},
+	 * or {module} when already fluent-prefixed); tier is forced to 'pro' (the
+	 * alpha all-pro policy); a per-ability `category`/`capability` override
+	 * still flows through the kernel Registrar.
+	 */
+	class Fluent_Abilities_Registrar {
+
+		/** @var \WickedEvolutions\Mycelium\Core\Registrar */
+		private $registrar;
+
+		/**
+		 * @param string $module Module slug (e.g. 'crm', 'cart', 'fluent').
+		 */
+		public function __construct( $module ) {
+			// Alpha default category rule (class-registrar.php:110), preserved.
+			$category = ( strpos( $module, 'fluent' ) === 0 ) ? $module : 'fluent-' . $module;
+
+			$this->registrar = new \WickedEvolutions\Mycelium\Core\Registrar(
+				$module,
+				$category,
+				array(
+					// The Fluent alpha permission_callback defaulted to
+					// fluent_abilities_user_can( module, level ); Mycelium's WP
+					// capability layer uses manage_options as the module default
+					// (the kernel Registrar default). Per-ability `capability`
+					// overrides in the config still flow through.
+					'capability' => 'manage_options',
+				)
+			);
+		}
+
+		/**
+		 * Register a read-only ability.
+		 *
+		 * @param string $name   Ability name.
+		 * @param array  $config Compact config array (alpha shape).
+		 */
+		public function read( $name, $config ) {
+			$this->registrar->read( $name, $this->force_pro( $config ) );
+		}
+
+		/**
+		 * Register a write ability.
+		 *
+		 * @param string $name   Ability name.
+		 * @param array  $config Compact config array (alpha shape).
+		 */
+		public function write( $name, $config ) {
+			$this->registrar->write( $name, $this->force_pro( $config ) );
+		}
+
+		/**
+		 * Register a delete ability.
+		 *
+		 * @param string $name   Ability name.
+		 * @param array  $config Compact config array (alpha shape).
+		 */
+		public function delete( $name, $config ) {
+			$this->registrar->delete( $name, $this->force_pro( $config ) );
+		}
+
+		/**
+		 * Force tier 'pro' on every Fluent ability (the alpha all-pro policy:
+		 * the alpha Registrar hardcoded meta tier 'pro' for read/write/delete
+		 * alike). The byte-faithful files carry no `tier` key, so without this
+		 * a read ability would default to the kernel's 'free' — drift from the
+		 * shipped contract. An explicit `tier` in the config (none exist in the
+		 * moved files) would still win.
+		 *
+		 * @param array $config
+		 * @return array
+		 */
+		private function force_pro( $config ) {
+			return array_merge( array( 'tier' => 'pro' ), $config );
+		}
+	}
+}
