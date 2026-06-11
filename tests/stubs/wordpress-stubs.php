@@ -278,3 +278,90 @@ if ( ! function_exists( 'apply_filters' ) ) {
 		return $value;
 	}
 }
+
+// ── Admin-menu + redirect stubs (cockpit shell — Stage 4, issue #14) ─────────
+// Menu pages are recorded into $GLOBALS['wp_test_menu_pages'] /
+// ['wp_test_submenu_pages']; remove_menu_page drops a top-level entry by slug.
+if ( ! function_exists( 'add_menu_page' ) ) {
+	function add_menu_page( $page_title, $menu_title, $capability, $menu_slug, $callback = '', $icon = '', $position = null ) {
+		$GLOBALS['wp_test_menu_pages'][] = compact( 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'icon', 'position' );
+		return $menu_slug;
+	}
+}
+if ( ! function_exists( 'add_submenu_page' ) ) {
+	function add_submenu_page( $parent_slug, $page_title, $menu_title, $capability, $menu_slug, $callback = '', $position = null ) {
+		$GLOBALS['wp_test_submenu_pages'][] = compact( 'parent_slug', 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'position' );
+		return $menu_slug;
+	}
+}
+if ( ! function_exists( 'remove_menu_page' ) ) {
+	function remove_menu_page( $menu_slug ) {
+		if ( empty( $GLOBALS['wp_test_menu_pages'] ) || ! is_array( $GLOBALS['wp_test_menu_pages'] ) ) {
+			return false;
+		}
+		$removed = false;
+		foreach ( $GLOBALS['wp_test_menu_pages'] as $i => $entry ) {
+			if ( isset( $entry['menu_slug'] ) && $entry['menu_slug'] === $menu_slug ) {
+				unset( $GLOBALS['wp_test_menu_pages'][ $i ] );
+				$removed = $entry;
+			}
+		}
+		$GLOBALS['wp_test_menu_pages'] = array_values( $GLOBALS['wp_test_menu_pages'] );
+		return $removed;
+	}
+}
+if ( ! function_exists( 'is_network_admin' ) ) {
+	function is_network_admin() {
+		return ! empty( $GLOBALS['wp_test_is_network_admin'] );
+	}
+}
+if ( ! function_exists( 'admin_url' ) ) {
+	function admin_url( $path = '' ) {
+		$base = $GLOBALS['wp_test_admin_url'] ?? 'https://example.com/wp-admin/';
+		return $base . ltrim( (string) $path, '/' );
+	}
+}
+if ( ! function_exists( 'network_admin_url' ) ) {
+	function network_admin_url( $path = '' ) {
+		$base = $GLOBALS['wp_test_network_admin_url'] ?? 'https://example.com/wp-admin/network/';
+		return $base . ltrim( (string) $path, '/' );
+	}
+}
+if ( ! function_exists( 'add_query_arg' ) ) {
+	function add_query_arg( $args, $url = '' ) {
+		$sep = ( false === strpos( (string) $url, '?' ) ) ? '?' : '&';
+		return $url . $sep . http_build_query( (array) $args );
+	}
+}
+if ( ! function_exists( 'sanitize_key' ) ) {
+	function sanitize_key( $key ) {
+		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
+	}
+}
+if ( ! function_exists( 'esc_html__' ) ) {
+	function esc_html__( $text, $domain = 'default' ) {
+		return htmlspecialchars( (string) $text, ENT_QUOTES );
+	}
+}
+
+// Redirect stub — records the target and throws so callers' `exit` does not
+// halt the test run. Mirrors the adapter suite's RedirectException contract.
+if ( ! class_exists( 'WickedEvolutions\\Mycelium\\Tests\\RedirectException' ) ) {
+	// Sentinel — production code calls `exit;` after wp_safe_redirect(); throwing
+	// here captures the redirect target and unwinds before `exit;` runs. Declared
+	// global then aliased into the namespace (this file is in the global scope).
+	class WickedEvolutions_Mycelium_Tests_RedirectException extends \RuntimeException {}
+	class_alias(
+		'WickedEvolutions_Mycelium_Tests_RedirectException',
+		'WickedEvolutions\\Mycelium\\Tests\\RedirectException'
+	);
+}
+if ( ! function_exists( 'wp_safe_redirect' ) ) {
+	function wp_safe_redirect( $location, $status = 302 ) {
+		$GLOBALS['wp_test_redirect'] = array(
+			'location' => (string) $location,
+			'status'   => (int) $status,
+		);
+		throw new \WickedEvolutions\Mycelium\Tests\RedirectException( (string) $location );
+	}
+}

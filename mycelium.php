@@ -399,10 +399,18 @@ if ( function_exists( 'mycelium_boot_mcp_adapter_subsystem' ) ) {
 
 // Admin shell seam — the consolidated admin dashboard mounts here under is_admin().
 if ( is_admin() ) {
+	// Cockpit shell v1 (Stage 4, issue #14) — one "Mycelium" admin menu housing
+	// the three moved surfaces (Abilities & Permissions, Knowledge Layer SPA
+	// mount point, MCP Adapter) + legacy slug redirects. IA only; the adapter
+	// page is re-parented as a submenu (its `mcp-adapter` slug preserved), so
+	// this is purely additive and touches no adapter code.
+	\WickedEvolutions\Mycelium\Admin\CockpitShell::register();
+	\WickedEvolutions\Mycelium\Admin\LegacyMenuRedirector::register();
+
 	/**
 	 * Fires when Mycelium boots its admin shell.
 	 *
-	 * Seam: the consolidated admin dashboard mounts here in a later stage.
+	 * Seam: downstream surfaces hook here to mount under the cockpit.
 	 */
 	do_action( 'mycelium_boot_admin' );
 }
