@@ -9,10 +9,11 @@
  * once into TurnEngine::run(); the engine reads it, never mutates it.
  *
  * Sensible conservative defaults are filled in when a collaborator is omitted:
- * NullSink, DefaultApprovalGate (deny-writes-default), TurnCapMeter (default cap).
- * The known-slug set defaults to the live registry (array_keys(wp_get_abilities()))
- * when WordPress is present, or empty in a pure-unit context where the caller
- * supplies it explicitly.
+ * NullSink, PolicyApprovalGate (the 7b approvals-with-memory gate, policy-driven
+ * from the agent's approval_policy, consulting remembered grants + precondition
+ * rules), CostBudgetMeter (turns + token cost). The known-slug set defaults to the
+ * live registry (array_keys(wp_get_abilities())) when WordPress is present, or
+ * empty in a pure-unit context where the caller supplies it explicitly.
  *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
@@ -35,10 +36,10 @@ final class TurnContext {
 	/** @var Sink Observability sink for the trace. */
 	public $sink;
 
-	/** @var ApprovalGate The approval posture (7a: DefaultApprovalGate). */
+	/** @var ApprovalGate The approval posture (7b default: PolicyApprovalGate). */
 	public $approval_gate;
 
-	/** @var BudgetMeter The budget (7a: TurnCapMeter). */
+	/** @var BudgetMeter The budget (7b default: CostBudgetMeter — turns + cost). */
 	public $budget;
 
 	/** @var string[] The known ability slugs the agent scope resolves against. */
@@ -63,17 +64,26 @@ final class TurnContext {
 	 * @param ProviderSeam        $provider       Required — the model call.
 	 * @param array               $opts           Optional collaborators/limits:
 	 *   sink, approval_gate, budget, known_slugs, session_id, transcripts,
-	 *   memory_context, max_turns.
+	 *   memory_context, max_turns, max_cost, session_key.
 	 */
 	public function __construct( ProviderSeam $provider, array $opts = array() ) {
 		$this->provider       = $provider;
 		$this->sink           = ( $opts['sink'] ?? null ) instanceof Sink ? $opts['sink'] : new NullSink();
+		// The 7b default gate: policy-driven, consulting remembered grants +
+		// precondition rules. A caller may inject any ApprovalGate (e.g. the 7a
+		// DefaultApprovalGate, or a test double).
 		$this->approval_gate  = ( $opts['approval_gate'] ?? null ) instanceof ApprovalGate
 			? $opts['approval_gate']
-			: new DefaultApprovalGate();
+			: new PolicyApprovalGate();
+		// The 7b default budget: turns + token cost, with the 7c session key. A
+		// caller may inject any BudgetMeter (e.g. the turns-only TurnCapMeter).
 		$this->budget         = ( $opts['budget'] ?? null ) instanceof BudgetMeter
 			? $opts['budget']
-			: new TurnCapMeter( $opts['max_turns'] ?? null );
+			: new CostBudgetMeter( array(
+				'max_turns'   => $opts['max_turns'] ?? null,
+				'max_cost'    => $opts['max_cost'] ?? null,
+				'session_key' => $opts['session_key'] ?? '',
+			) );
 		$this->known_slugs    = isset( $opts['known_slugs'] ) && is_array( $opts['known_slugs'] )
 			? array_values( array_map( 'strval', $opts['known_slugs'] ) )
 			: $this->default_known_slugs();

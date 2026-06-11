@@ -363,7 +363,7 @@ jobs:
             --fixture contracts/fixtures/oauth-contracts.json
 
   skills-agents:
-    name: Skills + Agents new surface (Stage 6) verification
+    name: Skills + Agents + Approvals native surface (Stage 6 + 7b) verification
     runs-on: ubuntu-latest
     needs: [unit-tests]
     steps:
@@ -383,35 +383,36 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --prefer-dist --no-progress
 
-      # Register the 14 Mycelium-native management abilities (8 skills/* + 6
-      # agents/*) through the kernel Core\Registrar and dump the emitted registry
-      # as a candidate snapshot. This is genuinely-new product surface — OUR first
-      # authored contracts (issue #17), separate from the frozen alpha fixtures.
-      - name: Dump the 14 emitted skills/* + agents/* abilities
+      # Register the 18 Mycelium-native management abilities (8 skills/* + 6
+      # agents/* + 4 approvals/*) through the kernel Core\Registrar and dump the
+      # emitted registry as a candidate snapshot. This is genuinely-new product
+      # surface — OUR authored contracts (issues #17 + #21), separate from the
+      # frozen alpha fixtures.
+      - name: Dump the 18 emitted skills/* + agents/* + approvals/* abilities
         run: php tests/tools/dump-skills-agents.php > /tmp/skills-agents-emit.json
 
-      # Zero-drift scoped diff vs mycelium-abilities.json (the 14-slug native
-      # contract; skills + agents are always-active categories, so all 14 are
-      # unconditionally required).
-      - name: Scoped ability diff (zero drift across the 14)
+      # Zero-drift scoped diff vs mycelium-abilities.json (the 18-slug native
+      # contract; skills + agents + approvals are always-active categories, so all
+      # 18 are unconditionally required).
+      - name: Scoped ability diff (zero drift across the 18)
         run: |
           python3 contracts/bin/check_abilities.py /tmp/skills-agents-emit.json \
             --fixture contracts/fixtures/mycelium-abilities.json
 
-      # Strict draft-2020-12 schema gate over the 14 emitted schemas, BLOCKING.
+      # Strict draft-2020-12 schema gate over the 18 emitted schemas, BLOCKING.
       # ZERO allowlist entries are tolerated — this is new code authoring new
       # contracts; every input/output schema must pass clean (every array property
       # carries `items`; no-arg abilities would omit `properties`).
-      - name: Schema gate over the 14 emitted abilities (ZERO allowlist, BLOCKING)
+      - name: Schema gate over the 18 emitted abilities (ZERO allowlist, BLOCKING)
         run: |
           python3 contracts/bin/check_schemas.py /tmp/skills-agents-emit.json \
             --fixture contracts/fixtures/mycelium-abilities.json
 
-      # Meta-shape over the 14: any compiled/replaces live only under the
-      # namespaced bucket, never top-level (issue #7 F1). None of the Stage 6
+      # Meta-shape over the 18: any compiled/replaces live only under the
+      # namespaced bucket, never top-level (issue #7 F1). None of the Stage 6/7b
       # abilities carry those keys, so this skips cleanly — the check still runs to
       # prove no top-level governed key leaked in.
-      - name: Meta-shape over the 14 emitted abilities
+      - name: Meta-shape over the 18 emitted abilities
         run: |
           python3 contracts/bin/check_meta_shape.py /tmp/skills-agents-emit.json \
             --fixture contracts/fixtures/meta-contracts.json

@@ -90,6 +90,7 @@ final class TurnEngine {
 		$final_text  = '';
 		$outcome     = TurnResult::MAX_TURNS;
 		$run_error   = null;
+		$pending     = null;
 
 		$turns_taken = 0;
 		while ( $ctx->budget->can_continue( $turns_taken ) ) {
@@ -98,6 +99,13 @@ final class TurnEngine {
 
 			$spec   = new PromptSpec( $system, $messages, $resolved_scope );
 			$result = $ctx->provider->generate( $spec );
+
+			// Cost metering (7b): hand the turn's usage to the budget BEFORE acting
+			// on the result. A meter that surfaces usage from the provider result
+			// (real tokens, when the SDK exposes them) or a turns proxy accumulates
+			// here; can_continue() then sees it on the next iteration, and an
+			// over-cost turn is caught right after recording the turn (below).
+			$this->meter_cost( $ctx->budget, $result, $turns_taken );
 
 			// A typed provider error ends the run (recorded), never fatals.
 			if ( $result->is_error() ) {
@@ -122,12 +130,17 @@ final class TurnEngine {
 
 			foreach ( $result->tool_calls as $call ) {
 				$turn_requested[] = $call->ability;
-				$dispatch         = $this->dispatch( $call, $scope_index, $ctx, $agent );
+				$session          = array(
+					'session_id' => $ctx->session_id,
+					'agent_slug' => $agent_slug,
+					'executed'   => $executed, // executed-so-far, for precondition rules.
+				);
+				$dispatch = $this->dispatch( $call, $scope_index, $ctx, $agent, $session );
 
 				if ( ! $dispatch['executed'] ) {
 					$denial_record = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'] );
-					// An execution error carries the thrown message so the trace and
-					// transcript record WHY the tool failed, and the model is told.
+					// An execution error / gate detail carries WHY into the trace and
+					// transcript record, and the model is told.
 					if ( isset( $dispatch['detail'] ) && '' !== (string) $dispatch['detail'] ) {
 						$denial_record['detail'] = (string) $dispatch['detail'];
 					}
@@ -142,6 +155,23 @@ final class TurnEngine {
 						'role'    => 'tool',
 						'content' => $this->tool_message( $call, $feedback ),
 					);
+
+					// A DEFER is a RESUMABLE PAUSE: record the pending action and
+					// suspend the run. The conversation up to here is preserved in the
+					// transcript; once an operator records an allow grant, re-running
+					// the engine for this session lets the remembered allow short-
+					// circuit the DEFER (the resume path). A DENY (remembered or
+					// policy/precondition) is NOT a pause — the loop continues past it.
+					if ( ! empty( $dispatch['deferred'] ) ) {
+						$pending = array(
+							'ability' => $call->ability,
+							'args'    => $call->args,
+							'call_id' => $call->call_id,
+							'turn'    => $turns_taken,
+							'reason'  => $dispatch['reason'],
+						);
+						$outcome = TurnResult::PAUSED;
+					}
 					continue;
 				}
 
@@ -163,12 +193,30 @@ final class TurnEngine {
 				'text'        => $result->text,
 			) );
 
+			// A pause suspends the run after the turn is recorded (resumable).
+			if ( TurnResult::PAUSED === $outcome ) {
+				break;
+			}
+
 			// A final result (text, no tool calls) completes the run.
 			if ( $result->is_final() ) {
 				$final_text = $result->text;
 				$outcome    = TurnResult::COMPLETED;
 				break;
 			}
+
+			// Budget exhausted by cost AFTER this turn (turns are checked by the
+			// while-condition; cost is checked here so the just-recorded turn counts).
+			if ( ! $ctx->budget->can_continue( $turns_taken ) ) {
+				$outcome = $this->budget_outcome( $ctx->budget );
+				break;
+			}
+		}
+
+		// If the while-condition stopped the loop (turns/cost), record the meter's
+		// reason — max_turns stays the template; a cost meter reports max_cost.
+		if ( TurnResult::MAX_TURNS === $outcome ) {
+			$outcome = $this->budget_outcome( $ctx->budget );
 		}
 
 		$activity_ids = $this->activity_ids_since( $activity_lo );
@@ -183,7 +231,8 @@ final class TurnEngine {
 			$executed,
 			$denials,
 			$run_error,
-			$activity_ids
+			$activity_ids,
+			$pending
 		);
 	}
 
@@ -196,9 +245,11 @@ final class TurnEngine {
 	 * @param array       $scope_index slug => true (the resolved scope).
 	 * @param TurnContext $ctx
 	 * @param array       $agent
-	 * @return array { executed: bool, reason: string, result: mixed }
+	 * @param array       $session     Session context for the memory + ordering
+	 *                                 gates: { session_id, agent_slug, executed }.
+	 * @return array { executed: bool, reason: string, result: mixed, deferred?: bool, detail?: string }
 	 */
-	private function dispatch( ToolCall $call, array $scope_index, TurnContext $ctx, array $agent ) {
+	private function dispatch( ToolCall $call, array $scope_index, TurnContext $ctx, array $agent, array $session = array() ) {
 		// 1. Scope. Out-of-scope is a typed denial — never executed.
 		if ( ! isset( $scope_index[ $call->ability ] ) ) {
 			return array( 'executed' => false, 'reason' => 'out_of_scope', 'result' => null );
@@ -210,14 +261,26 @@ final class TurnEngine {
 			return array( 'executed' => false, 'reason' => 'unknown_ability', 'result' => null );
 		}
 
-		// 3. Approval gate (7a: reads flow; writes/destructive/unknown defer).
+		// 3. Approval gate. The gate composes (7b): remembered grants, precondition
+		// rules, then the agent's approval_policy vs the ability's annotations. The
+		// ENGINE'S ORDERING is unchanged (scope -> approval -> execute) — the gate
+		// fills only the decision. A DEFER is a resumable PAUSE (the caller suspends
+		// the run with the pending action recorded); a DENY is a recorded denial the
+		// loop continues past.
 		$annotations = $this->annotations_of( $ability );
-		$decision    = $ctx->approval_gate->decide( $call, $annotations, $agent );
+		$decision    = $ctx->approval_gate->decide( $call, $annotations, $agent, $session );
 		if ( ApprovalGate::ALLOW !== $decision ) {
-			// DEFER and DENY both mean "do not execute now"; 7a has no approver, so a
-			// DEFER is a denial-for-now (conservative: when in doubt, deny + record).
-			$reason = ( ApprovalGate::DEFER === $decision ) ? 'approval_deferred' : 'approval_denied';
-			return array( 'executed' => false, 'reason' => $reason, 'result' => null );
+			// A gate that reports a specific reason (PolicyApprovalGate::last_reason)
+			// gives a precise typed denial; the base interface only returns the enum,
+			// so fall back to the generic reason for any other ApprovalGate.
+			$specific = $this->gate_reason( $ctx->approval_gate, $decision );
+			return array(
+				'executed' => false,
+				'reason'   => $specific['reason'],
+				'detail'   => $specific['detail'],
+				'deferred' => ( ApprovalGate::DEFER === $decision ),
+				'result'   => null,
+			);
 		}
 
 		// 4. Execute THROUGH the registry — the only execution path. The kernel
@@ -334,9 +397,10 @@ final class TurnEngine {
 	 * @param array[]     $denials
 	 * @param \WP_Error|null $error
 	 * @param int[]       $activity_ids
+	 * @param array|null  $pending      The action awaiting approval (paused runs).
 	 * @return TurnResult
 	 */
-	private function finish( TurnContext $ctx, TurnTrace $trace, $agent_slug, $objective, $outcome, $final_text, array $executed, array $denials, $error = null, array $activity_ids = array() ) {
+	private function finish( TurnContext $ctx, TurnTrace $trace, $agent_slug, $objective, $outcome, $final_text, array $executed, array $denials, $error = null, array $activity_ids = array(), $pending = null ) {
 		$turns = $trace->turns();
 
 		$transcript_id = null;
@@ -348,6 +412,7 @@ final class TurnEngine {
 			'turns'        => $turns,
 			'final_text'   => $final_text,
 			'activity_ids' => $activity_ids,
+			'pending'      => $pending,
 		) );
 		if ( is_object( $doc ) && isset( $doc->id ) ) {
 			$transcript_id = (int) $doc->id;
@@ -362,6 +427,7 @@ final class TurnEngine {
 			'transcript_id' => $transcript_id,
 			'error'         => $error,
 			'session_id'    => $ctx->session_id,
+			'pending'       => $pending,
 		) );
 	}
 
@@ -411,6 +477,71 @@ final class TurnEngine {
 	 */
 	private function has_db() {
 		return isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] );
+	}
+
+	/**
+	 * Hand a turn's cost signal to the budget meter (7b).
+	 *
+	 * A meter that meters cost (BudgetMeter::record_usage) is given the provider
+	 * result so it can read real token usage from it (when the SDK surfaces it) or
+	 * fall back to its own turns/tool-call proxy. A meter that does not meter cost
+	 * (TurnCapMeter — turns only) has no such method and is left untouched. The
+	 * engine never depends on a cost meter existing; it only feeds one when present.
+	 *
+	 * @param BudgetMeter    $budget
+	 * @param ProviderResult $result
+	 * @param int            $turn
+	 * @return void
+	 */
+	private function meter_cost( $budget, ProviderResult $result, $turn ) {
+		if ( method_exists( $budget, 'record_usage' ) ) {
+			$budget->record_usage( $result, (int) $turn );
+		}
+	}
+
+	/**
+	 * Map a spent budget to its TurnResult outcome.
+	 *
+	 * The meter names WHY it is spent (max_turns | max_cost). max_turns stays the
+	 * existing template; a cost meter reporting `max_cost` maps to that outcome.
+	 *
+	 * @param BudgetMeter $budget
+	 * @return string
+	 */
+	private function budget_outcome( $budget ) {
+		$reason = (string) $budget->exhausted_reason();
+		if ( TurnResult::MAX_COST === $reason ) {
+			return TurnResult::MAX_COST;
+		}
+		return TurnResult::MAX_TURNS;
+	}
+
+	/**
+	 * The typed reason + detail for a non-ALLOW gate decision.
+	 *
+	 * A gate exposing last_reason() (PolicyApprovalGate) gives a precise reason
+	 * (remembered_deny, precondition_unmet, policy_denied, policy_deferred). Any
+	 * other ApprovalGate only returns the enum, so map it to the generic reason
+	 * the 7a engine used (approval_deferred / approval_denied).
+	 *
+	 * @param ApprovalGate $gate
+	 * @param string       $decision DEFER | DENY.
+	 * @return array { reason: string, detail: string }
+	 */
+	private function gate_reason( $gate, $decision ) {
+		if ( method_exists( $gate, 'last_reason' ) ) {
+			$last = $gate->last_reason();
+			if ( is_array( $last ) && ! empty( $last['reason'] ) ) {
+				return array(
+					'reason' => (string) $last['reason'],
+					'detail' => (string) ( $last['detail'] ?? '' ),
+				);
+			}
+		}
+		return array(
+			'reason' => ( ApprovalGate::DEFER === $decision ) ? 'approval_deferred' : 'approval_denied',
+			'detail' => '',
+		);
 	}
 
 	/**

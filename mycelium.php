@@ -209,10 +209,11 @@ if ( file_exists( $mycelium_knowledge ) ) {
 	require_once $mycelium_knowledge;
 }
 
-// The Skills + Agents management ability-file loader (Stage 6 — issue #17).
-// Defines mycelium_load_skills_agents_abilities(): the two Mycelium-native
-// ability files (skills-abilities.php + agents-abilities.php) register their
-// abilities in Phase 2 through the kernel Core\Registrar. Invoked after the
+// The Skills + Agents + Approvals management ability-file loader (Stage 6 —
+// issue #17; extended Stage 7b — issue #21). Defines
+// mycelium_load_skills_agents_abilities(): the Mycelium-native ability files
+// (skills-abilities.php + agents-abilities.php + approvals-abilities.php) register
+// their abilities in Phase 2 through the kernel Core\Registrar. Invoked after the
 // sibling guard boots (step 4f below) so its should_register() gating is
 // authoritative. Categories are owned by includes/modules-skills-agents.php
 // (Phase 1).

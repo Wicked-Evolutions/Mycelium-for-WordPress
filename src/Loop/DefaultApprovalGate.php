@@ -31,9 +31,10 @@ final class DefaultApprovalGate implements ApprovalGate {
 	 * @param ToolCall $call
 	 * @param array    $annotations
 	 * @param array    $agent
+	 * @param array    $session
 	 * @return string
 	 */
-	public function decide( ToolCall $call, array $annotations, array $agent ) {
+	public function decide( ToolCall $call, array $annotations, array $agent, array $session = array() ) {
 		// Reads flow. A read is annotated readonly=true by the Registrar.
 		if ( ! empty( $annotations['readonly'] ) ) {
 			return self::ALLOW;

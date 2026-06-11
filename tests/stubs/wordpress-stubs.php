@@ -169,6 +169,14 @@ if ( ! function_exists( 'get_current_user_id' ) ) {
 	}
 }
 
+// current_time() — minimal MySQL-datetime stand-in for the Document model's
+// created_at/updated_at stamps (the Knowledge Layer CRUD path).
+if ( ! function_exists( 'current_time' ) ) {
+	function current_time( $type = 'mysql', $gmt = 0 ) {
+		return 'mysql' === $type ? gmdate( 'Y-m-d H:i:s' ) : time();
+	}
+}
+
 // wp_unslash() / sanitize_text_field() — minimal stubs for session id capture.
 if ( ! function_exists( 'wp_unslash' ) ) {
 	function wp_unslash( $value ) {

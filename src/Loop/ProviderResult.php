@@ -38,11 +38,25 @@ final class ProviderResult {
 	public $error;
 
 	/**
+	 * @var array|null Token usage for this turn, when the provider surfaces it
+	 * (the WordPress AI Client DOES — GenerativeAiResult::getTokenUsage() ->
+	 * TokenUsage with prompt/completion/total tokens; verified static against the
+	 * cloned SDK). Shape: { prompt_tokens, completion_tokens, total_tokens }. Null
+	 * when the provider does not surface usage (e.g. the FakeProvider unless
+	 * scripted, or a provider returning TokenUsage(0,0,0)) — in which case a cost
+	 * meter falls back to its turns/tool-call PROXY and FLAGS that real cost awaits
+	 * a usage-bearing provider.
+	 */
+	public $usage;
+
+	/**
 	 * @param string         $text       Assistant text.
 	 * @param ToolCall[]      $tool_calls Requested tool calls.
 	 * @param \WP_Error|null  $error      Typed error, or null on success.
+	 * @param array|null      $usage      { prompt_tokens, completion_tokens,
+	 *                                     total_tokens } when surfaced, else null.
 	 */
-	public function __construct( $text = '', array $tool_calls = array(), $error = null ) {
+	public function __construct( $text = '', array $tool_calls = array(), $error = null, $usage = null ) {
 		$this->text       = (string) $text;
 		$this->tool_calls = array_values( array_filter(
 			$tool_calls,
@@ -51,6 +65,33 @@ final class ProviderResult {
 			}
 		) );
 		$this->error = ( $error instanceof \WP_Error ) ? $error : null;
+		$this->usage = $this->normalize_usage( $usage );
+	}
+
+	/**
+	 * Normalize a usage array to the engine's { prompt_tokens, completion_tokens,
+	 * total_tokens } shape, or null. A usage with a zero total is treated as
+	 * absent (a provider that returns TokenUsage(0,0,0) surfaced no real signal —
+	 * the proxy applies).
+	 *
+	 * @param mixed $usage
+	 * @return array|null
+	 */
+	private function normalize_usage( $usage ) {
+		if ( ! is_array( $usage ) ) {
+			return null;
+		}
+		$prompt     = (int) ( $usage['prompt_tokens'] ?? 0 );
+		$completion = (int) ( $usage['completion_tokens'] ?? 0 );
+		$total      = (int) ( $usage['total_tokens'] ?? ( $prompt + $completion ) );
+		if ( $total <= 0 ) {
+			return null; // no real usage signal — the proxy applies.
+		}
+		return array(
+			'prompt_tokens'     => $prompt,
+			'completion_tokens' => $completion,
+			'total_tokens'      => $total,
+		);
 	}
 
 	/**

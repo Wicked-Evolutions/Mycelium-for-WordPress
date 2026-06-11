@@ -95,5 +95,31 @@ add_action(
 				)
 			)
 		);
+
+		// Approvals — the operator surface for the approvals-with-memory gate
+		// (Stage 7b — issue #21). Remembered allow/deny decisions stored as
+		// approval-grant documents over kl_documents (no new tables). Same
+		// always-active core posture as skills + agents.
+		$registry->register(
+			new Module(
+				'approvals',
+				array(
+					'label'         => 'Approvals',
+					'vendor'        => 'Wicked Evolutions',
+					'ecosystem'     => 'wordpress-core',
+					'product_type'  => 'core',
+					'detection'     => null, // always-active Mycelium-native surface.
+					'capability'    => 'manage_options',
+					'tier'          => 'free',
+					'categories'    => array( 'approvals' ),
+					'category_args' => array(
+						'approvals' => array(
+							'label'       => 'Approvals',
+							'description' => 'Manage remembered approval decisions (allow/deny) for agents — the operator surface for the approvals-with-memory gate. Decisions compose atop scope + capabilities; they never widen scope or bypass an ability\'s permission check.',
+						),
+					),
+				)
+			)
+		);
 	}
 );

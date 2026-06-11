@@ -11,6 +11,9 @@
  * Outcomes:
  *   completed             the model produced a final answer.
  *   max_turns             the turn cap was reached before a final answer.
+ *   max_cost              the cost/token budget was spent before a final answer (7b).
+ *   paused                the approval gate DEFERred a call: the run suspended with
+ *                         a pending action recorded, resumable once approved (7b).
  *   provider_unavailable  the provider could not run (typed error in $error).
  *   error                 the provider returned a typed error mid-run.
  *
@@ -28,6 +31,8 @@ final class TurnResult {
 
 	const COMPLETED            = 'completed';
 	const MAX_TURNS            = 'max_turns';
+	const MAX_COST             = 'max_cost';
+	const PAUSED               = 'paused';
 	const PROVIDER_UNAVAILABLE = 'provider_unavailable';
 	const ERROR                = 'error';
 
@@ -56,8 +61,17 @@ final class TurnResult {
 	public $session_id;
 
 	/**
+	 * @var array|null When outcome === paused, the action awaiting approval:
+	 *                 { ability, args, call_id, turn, reason }. Null otherwise.
+	 *                 The resume path: an operator records an allow grant for the
+	 *                 ability, then re-runs the engine for the same session — the
+	 *                 remembered allow short-circuits the DEFER.
+	 */
+	public $pending;
+
+	/**
 	 * @param array $data Field map (outcome, final_text, turns, executed, denials,
-	 *                    transcript_id, error, session_id).
+	 *                    transcript_id, error, session_id, pending).
 	 */
 	public function __construct( array $data ) {
 		$this->outcome       = (string) ( $data['outcome'] ?? self::COMPLETED );
@@ -68,6 +82,7 @@ final class TurnResult {
 		$this->transcript_id = isset( $data['transcript_id'] ) ? (int) $data['transcript_id'] : null;
 		$this->error         = ( $data['error'] ?? null ) instanceof \WP_Error ? $data['error'] : null;
 		$this->session_id    = (string) ( $data['session_id'] ?? '' );
+		$this->pending       = isset( $data['pending'] ) && is_array( $data['pending'] ) ? $data['pending'] : null;
 	}
 
 	/** @return bool Whether the run ended on a typed error. */

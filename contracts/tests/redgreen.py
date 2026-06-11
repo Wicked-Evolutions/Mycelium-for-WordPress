@@ -369,7 +369,7 @@ def main():
 
         # GREEN: identity candidate (the fixture itself) PASSes.
         rc, out = run("check_abilities.py", myc_doc, fixture=myc, tmp=tmp)
-        expect("mycelium/identity (14 native slugs present)", rc, "PASS", out)
+        expect("mycelium/identity (18 native slugs present)", rc, "PASS", out)
 
         # RED: drop one native slug — a missing contract slug FAILs.
         dropped = json.loads(json.dumps(myc_doc))
@@ -377,6 +377,15 @@ def main():
         rc, out = run("check_abilities.py", dropped, fixture=myc, tmp=tmp)
         missed = "agents/resolve-scope" in out
         expect("mycelium/removed-slug-fails" + ("" if missed else " [SLUG NOT FLAGGED]"),
+               rc, "FAIL", out)
+
+        # RED (Stage 7b positive control): drop a NEW approvals/* slug — the 7b
+        # contract surface is caught by the drift gate, not just the Stage 6 slugs.
+        dropped_approval = json.loads(json.dumps(myc_doc))
+        dropped_approval["abilities"] = [a for a in dropped_approval["abilities"] if a["slug"] != "approvals/grant"]
+        rc, out = run("check_abilities.py", dropped_approval, fixture=myc, tmp=tmp)
+        caught = "approvals/grant" in out
+        expect("mycelium/removed-approvals-slug-fails" + ("" if caught else " [SLUG NOT FLAGGED]"),
                rc, "FAIL", out)
 
         # RED: flip a tier (skills/create write should be 'pro') — a changed tier FAILs.

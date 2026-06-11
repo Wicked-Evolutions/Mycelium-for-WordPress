@@ -50,7 +50,13 @@ interface ApprovalGate {
 	 * @param array    $agent       The agent metadata (approval_policy etc.) —
 	 *                              7b reads policy from here; 7a's default uses
 	 *                              annotations only.
+	 * @param array    $session     OPTIONAL session context for memory + ordering
+	 *                              gates (7b): { session_id, agent_slug, executed }.
+	 *                              `executed` is the ability slugs already run THIS
+	 *                              session, which the precondition gate evaluates
+	 *                              against. Backward-compatible: the 7a default
+	 *                              ignores it (annotations-only).
 	 * @return string One of ALLOW | DENY | DEFER.
 	 */
-	public function decide( ToolCall $call, array $annotations, array $agent );
+	public function decide( ToolCall $call, array $annotations, array $agent, array $session = array() );
 }

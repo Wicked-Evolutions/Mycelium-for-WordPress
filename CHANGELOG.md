@@ -10,6 +10,90 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 7b: approvals-with-memory + budgets — the real ApprovalGate and BudgetMeter (issue #21)
+
+Stage 7b fills the two seams Stage 7a stubbed. The engine is unchanged in shape —
+the gate ordering (scope -> approval -> execute) stays; this lane fills the
+approval DECISION and the budget, behind the existing `ApprovalGate` and
+`BudgetMeter` interfaces. Everything COMPOSES atop scope + WordPress capabilities
+(PRINCIPLES 5) — approvals never widen scope and never bypass an ability's own
+permission check (that still fires inside `execute()`).
+
+**ApprovalGate — real, with memory (`PolicyApprovalGate`, the new wired-in default).**
+Decision order (first match wins): (1) a remembered DENY (enforced, deny wins);
+(2) an unsatisfied precondition rule (DENY); (3) a remembered ALLOW (short-circuits
+the policy pause); (4) the agent's `approval_policy` against the ability's
+annotations —
+- `auto` — every in-scope op proceeds.
+- `read-only` — reads ALLOW; write/destructive/unannotated DENY (a hard deny, never
+  a pause — read-only has no approver path).
+- `ask-on-write` — reads ALLOW; write/destructive/unannotated DEFER.
+- `ask-on-destructive` — reads + writes ALLOW; destructive/unannotated DEFER.
+An unannotated ability (empty annotation bucket — unknown shape) is treated
+conservatively (never as a known write): DEFER under the ask-* policies, DENY under
+read-only.
+
+**DEFER is a resumable pause.** A DEFER suspends the run with the pending action
+recorded (`TurnResult::PAUSED`, `TurnResult->pending = { ability, args, call_id,
+turn, reason }`), persisted in the transcript. Resume: an operator records an allow
+grant, then re-runs the engine for the session — the remembered allow short-
+circuits the DEFER and the call proceeds.
+
+**Remembered approvals (`GrantStore`) — the Wayland learned-permissions pattern.**
+An operator decision (allow/deny an ability or `category/*` for a named agent)
+persists and is consulted on future turns. **Storage: a dedicated `approval-grant`
+doc_type over the existing `kl_documents` table — NO new tables.** (Judgement call:
+NOT agent metadata — a grant is an independent operator-lifecycle entity, and
+bundled agents are LOCKED so `Document::update()` would reject a grant written into
+agent metadata; a separate doc_type sidesteps that and maps cleanly onto Document
+CRUD.) Matching mirrors the scope resolver (literal slug or `category/*`); DENY WINS.
+
+**Precondition gates (`PreconditionStore`) — exploration #119's buildable remainder.**
+Rules expressible as "ability X requires ability Y earlier in this session,"
+evaluated against the run's executed-so-far slugs. **Conservative default: no rules
+= no gating** — the mechanism never invents a constraint. Stored as a
+`precondition-rule` doc_type (same family as the grant store). ONE flagged example
+rule installer ships (`install_example_delete_after_read_rule( $category )` — "look
+before you delete"); NO rule library is invented.
+
+**BudgetMeter — real (`CostBudgetMeter`, the new wired-in default).** Enforces both
+Agent-contract budget fields: `max_turns` (clamped [1,50], default 8 — same as
+`TurnCapMeter`) AND `max_cost`. Exhaustion is a clean typed termination
+(`TurnResult::MAX_TURNS` / `MAX_COST`). Carries an optional **session key** (per-
+session / per-IP) — the safety primitive the 7c visitor surface will aggregate on.
+
+**Cost-signal finding (flagged).** The WordPress AI Client DOES surface token usage:
+`GenerativeAiResult::getTokenUsage()` returns a `TokenUsage` with prompt/completion/
+total tokens (VERIFIED-STATIC against the cloned `php-ai-client` —
+`src/Results/DTO/GenerativeAiResult.php:138`, `TokenUsage.php:80/92/104`).
+`WpAiClientProvider` now reads it into `ProviderResult->usage`, so `max_cost` meters
+REAL tokens when a usage-bearing provider runs. The SDK exposes **no currency cost**
+field (grep across both clones, positive control passed) — so `max_cost` is metered
+in TOKENS, not dollars; a currency interpretation would need a Mycelium-maintained
+price table (a later layer). When no usage is surfaced (WordPress 6.9 where the AI
+Client is absent, the FakeProvider unless scripted, or a provider returning
+`TokenUsage(0,0,0)`), the meter falls back to a turns proxy and **flags it**
+(`CostBudgetMeter::using_proxy()` is true) so a proxy-derived cost reads as an
+estimate, not a measurement.
+
+**New abilities — the `approvals` operator surface (frozen contracts, PRINCIPLES 10).**
+Four slugs in a new always-active `approvals` category (manifest in
+`includes/modules-skills-agents.php`; abilities in
+`includes/abilities/approvals-abilities.php`): `approvals/list` (read),
+`approvals/grant` (write), `approvals/respond` + `approvals/revoke` (delete).
+WordPress-native field names (`agent_slug`, `ability`, `decision`). Added to
+`contracts/fixtures/mycelium-abilities.json` (14 -> 18 native slugs); the scoped
+drift gate + the strict draft-2020-12 schema gate (ZERO allowlist) pass over all 18.
+No precondition-rule CRUD ability is added (that would invite the excluded rule
+library — operators install rules via the documented installer).
+
+Verification: PHPUnit unit 290 (was 276; +1 issue #20 F2 test, +13 Stage 7b tests),
+Adapter 1056, contracts harness PASS, red-green 33/33 (added an approvals-slug drift
+positive control). The 7b test suite (`ApprovalBudget7bTest`) covers the policy x op
+matrix, remembered allow/deny (over the real Document model round-trip), precondition
+satisfied/unsatisfied/none, budget exhaustion (turns + cost real-usage + flagged
+proxy), the session key, and the resumable-pause -> remembered-allow -> resume path.
+
 ### Fixed — Stage 7b pre-step: TurnEngine exception-safety + doc nits (issue #20 F2 + F3)
 
 **F2 — exception-safety around the execute path.** `TurnEngine::dispatch()` now

@@ -182,7 +182,36 @@ final class WpAiClientProvider implements ProviderSeam {
 			}
 		}
 
-		return new ProviderResult( $text, $tool_calls );
+		return new ProviderResult( $text, $tool_calls, null, $this->usage_of( $result ) );
+	}
+
+	/**
+	 * Read token usage off the result, when the SDK surfaces it.
+	 *
+	 * VERIFIED-STATIC: GenerativeAiResult::getTokenUsage() (php-ai-client
+	 * src/Results/DTO/GenerativeAiResult.php:138) returns a TokenUsage with
+	 * getPromptTokens()/getCompletionTokens()/getTotalTokens() (TokenUsage.php:80/92/104).
+	 * The engine's ProviderResult mirrors that to { prompt_tokens,
+	 * completion_tokens, total_tokens }, so a cost meter can read REAL tokens. A
+	 * result without usage (or a TokenUsage of 0,0,0 from a provider that omitted
+	 * it) yields null — the meter then applies its turns/tool-call proxy.
+	 *
+	 * @param mixed $result A GenerativeAiResult.
+	 * @return array|null
+	 */
+	private function usage_of( $result ) {
+		if ( ! is_object( $result ) || ! method_exists( $result, 'getTokenUsage' ) ) {
+			return null;
+		}
+		$usage = $result->getTokenUsage();
+		if ( ! is_object( $usage ) || ! method_exists( $usage, 'getTotalTokens' ) ) {
+			return null;
+		}
+		return array(
+			'prompt_tokens'     => method_exists( $usage, 'getPromptTokens' ) ? (int) $usage->getPromptTokens() : 0,
+			'completion_tokens' => method_exists( $usage, 'getCompletionTokens' ) ? (int) $usage->getCompletionTokens() : 0,
+			'total_tokens'      => (int) $usage->getTotalTokens(),
+		);
 	}
 
 	/**

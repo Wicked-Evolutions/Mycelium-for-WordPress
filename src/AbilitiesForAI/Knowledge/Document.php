@@ -38,6 +38,14 @@ class Document {
 		// model as skill/agent (no new tables): session id, agent slug, objective,
 		// turn summaries, and linkage ids into kl_activity, all in metadata.
 		'transcript',
+		// Arc 3 / Stage 7b — approvals-with-memory + budgets. Two operator-curated
+		// content types over the SAME kl_documents model (no new tables):
+		//   approval-grant    a remembered allow/deny for an agent + ability pattern
+		//                     (the Wayland learned-permissions pattern).
+		//   precondition-rule "ability X requires ability Y earlier in this session"
+		//                     (exploration #119's buildable remainder).
+		'approval-grant',
+		'precondition-rule',
 	);
 
 	/**

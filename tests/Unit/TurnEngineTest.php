@@ -151,9 +151,9 @@ class TurnEngineTest extends TestCase {
 		$this->assertCount( 0, $this->sink->activity() );
 	}
 
-	// ── denial: 7a approval posture (writes defer) ──────────────────────────────────
+	// ── denial: 7b approval posture (writes defer => resumable pause) ────────────────
 
-	public function test_in_scope_write_defers_under_default_approval_gate() {
+	public function test_in_scope_write_defers_and_pauses_under_ask_on_write_policy() {
 		$this->register_write( 'content/update', 'content' );
 
 		$agent    = $this->agent( array( 'allowed_abilities' => array( 'content/*' ) ) );
@@ -164,10 +164,18 @@ class TurnEngineTest extends TestCase {
 
 		$result = ( new TurnEngine() )->run( $agent, 'Edit a post', $this->ctx( $provider ) );
 
-		$this->assertSame( array(), $result->executed, 'A write must not execute under deny-writes-default.' );
+		// A write under ask-on-write DEFERs => the run is a RESUMABLE PAUSE.
+		$this->assertSame( TurnResult::PAUSED, $result->outcome );
+		$this->assertSame( array(), $result->executed, 'A deferred write must not execute.' );
 		$this->assertCount( 1, $result->denials );
-		$this->assertSame( 'approval_deferred', $result->denials[0]['reason'] );
+		$this->assertSame( 'policy_deferred', $result->denials[0]['reason'] );
 		$this->assertCount( 0, $this->sink->activity(), 'Deferred write never reaches the registry.' );
+
+		// The pending action is recorded for resume.
+		$this->assertIsArray( $result->pending );
+		$this->assertSame( 'content/update', $result->pending['ability'] );
+		$this->assertSame( array( 'id' => 5 ), $result->pending['args'] );
+		$this->assertSame( 'policy_deferred', $result->pending['reason'] );
 	}
 
 	public function test_in_scope_read_passes_the_approval_gate() {
