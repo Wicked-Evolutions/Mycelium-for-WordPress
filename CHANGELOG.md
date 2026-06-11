@@ -59,8 +59,9 @@ fluent-boards 14, fluent-cart 10, fluent-community 5, fluent-player 4, fluent-sm
 is byte-identical to the Abilities for Fluent Plugins v1.2.0 source (NOT
 introduced by the move). The abilities ship byte-as-is; the schema gate is
 correct; each is recorded in the `_meta.schema_allowlist`
-(`tests/tools/dump-fluent-suite.php`) with a `PENDING-TICKET` ref pending the
-source-repo tickets. The blocking allowlisted gate passes them as NOTICEs while
+(`tests/tools/dump-fluent-suite.php`) with the ticket ref
+`abilities-for-fluent-plugins#146` — a single same-root fix campaign on the
+source repo. The blocking allowlisted gate passes them as NOTICEs while
 FAILing on any new or non-allowlisted invalid schema.
 
 #### Stubbed seams (flagged)
