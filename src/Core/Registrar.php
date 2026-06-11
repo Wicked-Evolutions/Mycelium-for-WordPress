@@ -110,7 +110,7 @@ class Registrar {
 	 * @param array  $config Compact config array.
 	 */
 	public function read( $name, $config ) {
-		$this->register( $name, $config, 'read' );
+		return $this->register( $name, $config, 'read' );
 	}
 
 	/**
@@ -123,7 +123,7 @@ class Registrar {
 	 */
 	public function write( $name, $config ) {
 		$config = array_merge( array( 'tier' => 'pro' ), $config );
-		$this->register( $name, $config, 'write' );
+		return $this->register( $name, $config, 'write' );
 	}
 
 	/**
@@ -136,7 +136,7 @@ class Registrar {
 	 */
 	public function delete( $name, $config ) {
 		$config = array_merge( array( 'tier' => 'pro' ), $config );
-		$this->register( $name, $config, 'delete' );
+		return $this->register( $name, $config, 'delete' );
 	}
 
 	/**
@@ -164,7 +164,32 @@ class Registrar {
 		$tier       = $config['tier'] ?? ( 'read' === $op_type ? 'free' : 'pro' );
 		$capability = $config['capability'] ?? $this->capability;
 		$category   = $config['category'] ?? $this->category;
-		$callback   = $config['callback'];
+
+		// ── Callback guard (issue #9 F2) ─────────────────────────────────────
+		// Reading $config['callback'] unconditionally would emit a Warning and
+		// yield a null callable for a registration that omits it — no current
+		// ability triggers this, but a future metadata-only / deferred-callback
+		// module would, and a null execute_callback is a silent runtime fault
+		// (WordPress would fatal at execute time, not register time). Guard with
+		// ?? null and reject a non-callable callback explicitly with a typed
+		// error so the fault surfaces at registration, named, instead of later.
+		$callback = $config['callback'] ?? null;
+		if ( ! is_callable( $callback ) ) {
+			return new \WP_Error(
+				'mycelium_missing_callback',
+				sprintf(
+					/* translators: 1: ability name, 2: module slug. */
+					'Ability "%1$s" in the %2$s module was registered without a callable callback.',
+					$name,
+					$this->module
+				),
+				array(
+					'status'  => 500,
+					'ability' => $name,
+					'module'  => $this->module,
+				)
+			);
+		}
 
 		// ── Annotations (auto-derived from operation type) ───────────────────
 		$annotations = array(

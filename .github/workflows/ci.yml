@@ -135,17 +135,17 @@ jobs:
             --fixture contracts/fixtures/meta-contracts.json
 
       # Strict draft-2020-12 schema gate over the FULL emitted registrations
-      # (issue #8 acceptance / #7 F3). This currently surfaces ONE flagged
-      # shipped-source defect: patterns/list-categories carries stray config keys
-      # (compiled/replaces) pasted inside its output-schema item-properties,
-      # emitting an invalid sub-schema. Per the lane's quality rule the gate is
-      # right and the ability ships byte-as-is — the conflict is FLAGGED, not
-      # papered over: neither the ability nor the gate is adapted. continue-on-
-      # error keeps the finding VISIBLE in CI without blocking the pipeline,
-      # pending disposition (fix-forward in the Abilities for AI source, then
-      # re-extract). See CHANGELOG "Known issue — patterns/list-categories".
-      - name: Schema gate over full registrations (flagged finding, non-blocking)
-        continue-on-error: true
+      # (issue #8 acceptance / #7 F3), now BLOCKING with the pinned known-
+      # failures allowlist (issue #9 F1). The dump emits
+      # _meta.schema_allowlist = { "patterns/list-categories": "abilities-for-ai#178" }
+      # — the ONE inherited shipped-source defect (stray config keys pasted
+      # inside its output-schema item-properties). That named, ticketed
+      # exception passes as a NOTICE; ANY other invalid schema (a new or
+      # inherited defect introduced by a later module port) FAILs the build.
+      # This replaces the previous blanket continue-on-error, which would also
+      # have hidden a genuinely new defect (issue #9 F1). See CHANGELOG
+      # "Known issue — patterns/list-categories".
+      - name: Schema gate over full registrations (allowlisted, BLOCKING)
         run: |
           python3 contracts/bin/check_schemas.py /tmp/mycelium-core-library.json \
             --fixture contracts/fixtures/afa-abilities.json

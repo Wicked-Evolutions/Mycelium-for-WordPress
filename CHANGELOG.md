@@ -10,6 +10,28 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — pinned known-failures schema allowlist + Registrar callback guard (issue #9)
+
+Two pre-conditions for the Fluent suite move landed:
+
+- **Pinned known-failures schema allowlist (F1).** The strict draft-2020-12
+  schema gate over the full emitted registrations is now BLOCKING with a named,
+  ticketed exception channel, replacing the previous blanket
+  `continue-on-error`. The candidate's `_meta.schema_allowlist` maps an ability
+  slug to a ticket reference; an invalid schema whose slug is allowlisted passes
+  as a NOTICE, while any other invalid schema FAILs the build. The allowlist is
+  self-auditing — an entry that no longer matches an invalid schema surfaces as a
+  stale-entry notice (the C3 pattern). The single seeded entry is the inherited
+  `patterns/list-categories` defect (`abilities-for-ai#178`). The process rule
+  for every move lane: a NEW inherited defect is flagged, ticketed on the source
+  repo, and added to the allowlist WITH its ticket ref — never blanket-non-
+  blocked, never adapted in the shipped ability.
+- **Registrar callback guard (F2).** `Core\Registrar` no longer reads
+  `$config['callback']` unconditionally. A registration that omits a callable
+  callback now returns a typed `mycelium_missing_callback` error at registration
+  time (and registers nothing) instead of emitting a PHP warning and a null
+  callable that would fatal later at execute time.
+
 ### Migration — registration meta relocation (issue #7 F1)
 
 The governed registration-meta keys `compiled` and `replaces` have moved from the

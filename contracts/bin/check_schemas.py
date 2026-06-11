@@ -33,6 +33,30 @@ inventory. The check earns its keep against runtime/registry snapshots.
   PASS: every schema found is a valid draft-2020-12 schema (or none found).
   FAIL: any schema rejected; the ability slug + verbatim validator error is
         reported.
+
+Pinned known-failures allowlist (issue #9 F1)
+---------------------------------------------
+A merged build inherits shipped-source schema defects from the alpha plugins
+(e.g. `patterns/list-categories` carries stray config keys pasted inside its
+output-schema — abilities-for-ai#178). These ship byte-as-is: the gate is
+right, the ability is preserved, and a ticket disposes it forward. So the gate
+needs a NAMED, TICKETED exception channel — not a blanket `continue-on-error`
+that would also hide a NEW defect introduced next week.
+
+The candidate's `_meta.schema_allowlist` maps a slug -> a ticket reference:
+
+  "_meta": { "schema_allowlist": { "patterns/list-categories": "abilities-for-ai#178" } }
+
+Semantics (BLOCKING by default; PASSES only named, ticketed exceptions):
+  - An invalid schema whose ability slug IS in the allowlist -> NOTICE (names
+    the slug + ticket), never a FAIL. The build stays green for the known,
+    ticketed defect.
+  - An invalid schema whose slug is NOT allowlisted -> FAIL (blocking). A NEW
+    inherited or introduced defect cannot pass.
+  - Self-auditing (the C3 pattern): an allowlist slug whose schemas are ALL
+    valid (the defect was fixed-forward, or the slug isn't present) surfaces as
+    a stale-entry NOTICE — never a FAIL, just untidy — so the allowlist does
+    not silently accumulate dead exceptions.
 """
 import os
 import sys
@@ -56,6 +80,27 @@ SCHEMA_KEYWORD_COVERAGE = (
 
 class SchemaError(Exception):
     pass
+
+
+def schema_allowlist(doc):
+    """Read the pinned known-failures allowlist from the candidate's
+    `_meta.schema_allowlist` (a map of ability-slug -> ticket reference string).
+
+    A slug listed here is allowed to carry an invalid schema WITHOUT failing the
+    gate — but only as a named, ticketed exception. Absent => empty allowlist
+    (strict: every invalid schema FAILs). A malformed allowlist is a hard error
+    — a typo that silently disarms the gate is the failure mode this replaces."""
+    meta = doc.get("_meta", {})
+    allow = meta.get("schema_allowlist", {}) if isinstance(meta, dict) else {}
+    if not isinstance(allow, dict):
+        c.fail_hard("_meta.schema_allowlist must be an object mapping "
+                    "ability-slug -> ticket reference string")
+    for slug, ref in allow.items():
+        if not isinstance(ref, str) or not ref.strip():
+            c.fail_hard(f"_meta.schema_allowlist['{slug}'] must be a non-empty "
+                        f"ticket reference string, got {ref!r} — an allowlist "
+                        f"entry without a ticket is not a permitted exception")
+    return allow
 
 
 def _is_schema_object(node):
@@ -194,12 +239,14 @@ def main():
 
     candidate = c.load_json(args.candidate)
     abilities = candidate.get("abilities", [])
+    allowlist = schema_allowlist(candidate)
 
     missing = []  # we route schema rejections through `missing` so report() FAILs
     failed = []   # runtime-mode schema-floor violations
     notices = []
     schemas_found = 0
     abilities_with_schema = 0
+    allowlisted_hit = set()  # allowlist slugs that actually had >=1 invalid schema
     for a in abilities:
         slug = a.get("slug", "<no-slug>")
         had = False
@@ -212,12 +259,32 @@ def main():
             try:
                 validate_schema(schema, path=f"{slug}.{kind}")
             except SchemaError as e:
-                missing.append(f"INVALID SCHEMA {slug}.{kind}: {e}")
+                # Pinned known-failures allowlist (issue #9 F1): an invalid
+                # schema whose slug is named + ticketed is a NOTICE, never a
+                # FAIL. Any other invalid schema FAILs (blocking).
+                if slug in allowlist:
+                    allowlisted_hit.add(slug)
+                    notices.append(
+                        f"ALLOWLISTED INVALID SCHEMA {slug}.{kind}: {e} "
+                        f"[known failure, ticket: {allowlist[slug]}]")
+                else:
+                    missing.append(f"INVALID SCHEMA {slug}.{kind}: {e}")
         if had:
             abilities_with_schema += 1
 
+    # --- C3: stale-allowlist notice ------------------------------------------
+    # An allowlist entry whose schemas are ALL valid (the defect was fixed
+    # forward, or the slug is absent from this candidate) is a stale exception.
+    # Surface it as a NOTICE so the allowlist self-audits — never a FAIL.
+    for slug in sorted(set(allowlist) - allowlisted_hit):
+        notices.append(
+            f"allowlist entry '{slug}' (ticket: {allowlist[slug]}) matched no "
+            f"invalid schema in the candidate — stale entry, consider removing "
+            f"it (issue #9 F1 / C3 pattern)")
+
     print(f"(schemas found: {schemas_found} across {abilities_with_schema} abilities; "
-          f"{len(abilities)} abilities scanned)")
+          f"{len(abilities)} abilities scanned; "
+          f"allowlist: {len(allowlist)} entr{'y' if len(allowlist) == 1 else 'ies'})")
 
     # --- Runtime-mode schema floor (issue #1 Finding 1) ----------------------
     # A static inventory legitimately carries 0 schemas. But a runtime/registry

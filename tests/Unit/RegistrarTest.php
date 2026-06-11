@@ -507,4 +507,55 @@ class RegistrarTest extends TestCase {
 		$pc = wp_get_abilities()['content/list-posts']['permission_callback'];
 		$this->assertTrue( $pc() );
 	}
+
+	// ── callback guard (issue #9 F2) ─────────────────────────────────────────────
+
+	public function test_missing_callback_returns_typed_error_and_registers_nothing() {
+		// A registration omitting 'callback' must not silently register a null
+		// callable (a runtime fatal waiting to happen). The guard returns a typed
+		// WP_Error at registration time and registers nothing.
+		$reg    = $this->reg( 'cron' );
+		$result = $reg->read( 'cron/no-callback', array(
+			'label'       => 'T',
+			'description' => 'T',
+			// no 'callback' key.
+		) );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'mycelium_missing_callback', $result->get_error_code() );
+		$this->assertSame( 500, $result->get_error_data()['status'] );
+		$this->assertSame( 'cron/no-callback', $result->get_error_data()['ability'] );
+		$this->assertArrayNotHasKey( 'cron/no-callback', wp_get_abilities() );
+	}
+
+	public function test_non_callable_callback_returns_typed_error() {
+		// A non-callable 'callback' (e.g. a string that is not a function name)
+		// is rejected the same way — never passed through to wp_register_ability.
+		$reg    = $this->reg( 'cron' );
+		$result = $reg->write( 'cron/bad-callback', array(
+			'label'       => 'T',
+			'description' => 'T',
+			'callback'    => 'this_is_not_a_callable_function_name',
+		) );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'mycelium_missing_callback', $result->get_error_code() );
+		$this->assertArrayNotHasKey( 'cron/bad-callback', wp_get_abilities() );
+	}
+
+	public function test_present_callback_registers_normally() {
+		// Green path: a callable callback registers as before (guard is invisible
+		// to every current ability — none omit the callback).
+		$reg    = $this->reg( 'cron' );
+		$result = $reg->read( 'cron/list-events', array(
+			'label'       => 'T',
+			'description' => 'T',
+			'callback'    => function () {
+				return array();
+			},
+		) );
+
+		$this->assertNull( $result, 'A successful registration returns no error.' );
+		$this->assertArrayHasKey( 'cron/list-events', wp_get_abilities() );
+	}
 }

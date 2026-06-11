@@ -138,6 +138,19 @@ usort(
 );
 
 $doc = array(
+	'_meta'     => array(
+		// Pinned known-failures schema allowlist (issue #9 F1). The strict
+		// draft-2020-12 schema gate runs BLOCKING over this full emission; the
+		// only named, ticketed exception is the inherited Abilities for AI
+		// defect patterns/list-categories (stray config keys pasted inside its
+		// output-schema item-properties). The ability ships byte-as-is, the gate
+		// is correct, and the ticket disposes it forward — never blanket-non-
+		// blocked, never adapted. A NEW defect introduced in any other ability
+		// is NOT allowlisted and FAILs the gate.
+		'schema_allowlist' => array(
+			'patterns/list-categories' => 'abilities-for-ai#178',
+		),
+	),
 	'_runtime'  => array(
 		'mode'   => 'partial',
 		'guards' => new stdClass(),

@@ -259,6 +259,64 @@ def main():
                       fixture=afa, extra=["--min-schemas", "-1"], tmp=tmp)
         expect("schemas/min-schemas-negative-rejected", rc, "FAIL", out)
 
+        # ---- #9 F1: pinned known-failures schema allowlist ----
+        # An ability carrying an INVALID schema (array type without items — the
+        # known silent-failure class) is the probe. The slug is realistic.
+        bad_schema_ab = dict(plain_ab)
+        bad_schema_ab["slug"] = "patterns/list-categories"
+        bad_schema_ab["output_schema"] = {
+            "type": "object",
+            "properties": {"items": {"type": "array"}},  # array without items -> invalid
+        }
+
+        # RED: invalid schema, NOT allowlisted -> FAIL (blocking). This is the
+        # core of F1: a new/inherited defect cannot pass without a ticket.
+        rc, out = run("check_schemas.py",
+                      {"_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [bad_schema_ab]},
+                      fixture=afa, tmp=tmp)
+        expect("schemas/invalid-not-allowlisted-fails", rc, "FAIL", out)
+
+        # GREEN: same invalid schema, slug allowlisted WITH a ticket ref ->
+        # NOTICE, gate green. Named, ticketed exception only.
+        rc, out = run("check_schemas.py",
+                      {"_meta": {"schema_allowlist":
+                                 {"patterns/list-categories": "abilities-for-ai#178"}},
+                       "_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [bad_schema_ab]},
+                      fixture=afa, tmp=tmp)
+        named = "abilities-for-ai#178" in out and "ALLOWLISTED" in out
+        expect("schemas/invalid-allowlisted-passes" + ("" if named else " [MISSING TICKET/NOTICE]"),
+               rc, "PASS", out)
+
+        # RED: allowlist entry WITHOUT a ticket ref (empty string) is rejected
+        # outright — an exception without a ticket is not permitted.
+        rc, out = run("check_schemas.py",
+                      {"_meta": {"schema_allowlist":
+                                 {"patterns/list-categories": ""}},
+                       "_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [bad_schema_ab]},
+                      fixture=afa, tmp=tmp)
+        expect("schemas/allowlist-without-ticket-rejected", rc, "FAIL", out)
+
+        # GREEN: stale allowlist entry (allowlisted slug whose schemas are all
+        # valid / absent) -> NOTICE, never a FAIL (C3 self-auditing pattern).
+        good_schema_ab = dict(plain_ab)
+        good_schema_ab["slug"] = "patterns/list-categories"
+        good_schema_ab["output_schema"] = {
+            "type": "object",
+            "properties": {"items": {"type": "array", "items": {"type": "object"}}},
+        }
+        rc, out = run("check_schemas.py",
+                      {"_meta": {"schema_allowlist":
+                                 {"patterns/list-categories": "abilities-for-ai#178"}},
+                       "_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [good_schema_ab]},
+                      fixture=afa, tmp=tmp)
+        stale = "stale entry" in out
+        expect("schemas/stale-allowlist-notice" + ("" if stale else " [MISSING STALE NOTICE]"),
+               rc, "PASS", out)
+
         # ---- C3: stale allowlist entry emits a notice but does not FAIL ----
         # An intentional-duplicates entry matching no actual duplicate is a
         # harmless-but-untidy stale entry: NOTICE, never a FAIL. Full slug set so
