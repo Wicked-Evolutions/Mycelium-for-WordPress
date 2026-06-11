@@ -10,6 +10,77 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — third-party vendor suites: Astra, Spectra, Presto Player, SureCart (Stage 2.3)
+
+The four Abilities for AI **third-party vendor suites** (v1.9.5) moved into
+Mycelium through the kernel: **185 abilities across 4 categories** — `surecart`
+(91), `astra` (36), `presto-player` (33), `spectra` (25). Slugs, categories,
+operations, and tiers are byte-preserved against the `afa-abilities.json` contract
+— the suite-scoped fixture diff is zero-drift across all 185
+(`checked=185 missing=0 changed=0 added=0`).
+
+- **Files moved byte-identical** into `includes/abilities/suites/<suite>/`
+  (40 files: astra 10, spectra 9, surecart 13, presto-player 8), preserving each
+  suite's `__DIR__`-relative require chain. The suite-local helpers
+  (`astra/helpers.php`, `spectra/helpers.php`, `surecart/helpers.php`) travel with
+  their suite; Presto Player ships none. The one cross-suite global the moved
+  files call — `abilities_for_ai_safe_value()` (3 SureCart call-sites) — was
+  already ported in the Stage 2.1 core support library, so no new helper port was
+  needed.
+- **Per-suite detection, preserving the class-vs-constant shape each alpha loader
+  actually uses**, declared as manifest DATA in `includes/modules-suites.php`:
+  `astra` by the CONSTANT `ASTRA_THEME_VERSION` (product_type `theme`),
+  `surecart` by the CONSTANT `SURECART_PLUGIN_FILE`, `spectra` by the CLASS
+  `UAGB_Loader`, `presto-player` by the CLASS `PrestoPlayer\Plugin`. When a
+  suite's symbol is absent, its category is guard_skipped (not registered) and its
+  ability files never load — abilities referencing the category are never silently
+  dropped. The category labels/descriptions are byte-faithful to the alpha
+  `ability-categories.php`.
+- **Registration model preserved per suite** in
+  `includes/abilities/suites/loader.php`: Astra / Spectra / SureCart ability files
+  each add their OWN `wp_abilities_api_init` action, so the loader requires them
+  behind the suite-detection guard; Presto Player ability files register DIRECTLY
+  at include time, so the loader requires them from inside a `wp_abilities_api_init`
+  callback (byte-faithful to the alpha), with the two Pro files (analytics, bunny)
+  loaded only when `PrestoPlayer\Pro\Plugin` exists.
+- **The `surecart-ecommerce` category** is named in the categories contract but
+  registers zero abilities in the shipped source; it is carried in the scoped diff
+  as an explicit expected-empty so the five named categories are all covered.
+- Abilities register through the **`Abilities_For_AI_Registrar` compat adapter**
+  (the Stage 2.1 adapter, unchanged): category defaults to the suite slug, and the
+  Abilities for AI per-operation tier rule (read => free, write/delete => pro) is
+  applied to the byte-faithful files (which carry no `tier` key).
+
+#### Known issue — 1 inherited suite schema defect (flagged, shipped as-is)
+
+The strict draft-2020-12 schema gate over the full suite emission (185 abilities,
+246 schemas) surfaced **one inherited shipped-source schema defect**:
+`presto-player/update-setting` — its `input_schema.properties.value.oneOf[4]` is
+`array( 'type' => 'array' )` with no `items`, which the gate correctly rejects (the
+`value` field is intentionally heterogeneous, a `oneOf` of string/number/boolean/
+object/array; the array alternative just omits `items`). It is byte-identical to
+the Abilities for AI v1.9.5 source
+(`includes/suites/presto-player/settings-abilities.php:100`) — NOT introduced by
+the move. The ability ships byte-as-is; the schema gate is correct; it is recorded
+in `_meta.schema_allowlist` (`tests/tools/dump-suites.php`) with the ticket ref
+`abilities-for-ai#PENDING-TICKET` (the orchestrator files the source-repo ticket
+and updates the ref). The blocking allowlisted gate passes it as a NOTICE while
+FAILing on any new or non-allowlisted invalid schema.
+
+#### Emission gap — zero (validated, with positive control)
+
+`contracts/fixtures/suites-coverage-gaps.json` records the static-vs-emitted delta:
+**all 185 suite slugs emit under the dump stubs**, so every schema is meta-validated
+by the blocking gate (unvalidated count = 0). This is smaller than Fluent's 75 (and
+smaller than the brief's expectation of "larger than Fluent's"): the suites'
+vendor-runtime guards sit INSIDE the ability execute callbacks, not gating the
+`$reg->read/write/delete` registration lines — so stubbing only the four
+suite-detection symbols (plus the Presto Pro class, `ASTRA_EXT_VER`, and one
+`post_type_exists('astra_adv_header')` check) emits the full set. The empty result
+is reported WITH a positive control: removing an emitted slug from the emission set
+makes the gap instrument flag it, so the zero gap is a true negative, not a blind
+instrument.
+
 ### Added — Abilities for Fluent Plugins suite (Stage 2.2)
 
 The complete **Abilities for Fluent Plugins** suite (v1.2.0) moved into Mycelium
