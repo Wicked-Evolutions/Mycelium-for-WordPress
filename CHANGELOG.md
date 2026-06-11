@@ -10,6 +10,27 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage 7b pre-step: TurnEngine exception-safety + doc nits (issue #20 F2 + F3)
+
+**F2 — exception-safety around the execute path.** `TurnEngine::dispatch()` now
+wraps `$ability->execute()` in a `try/catch ( \Throwable )`. Before, a throwing
+tool (RuntimeException, TypeError, fatal) propagated out of `run()`: the loop
+aborted with the `TurnTrace` unflushed and the transcript unpersisted — one
+throwing tool discarded the whole turn's observability with no recorded outcome.
+A throw is now recorded as a typed `execution_error` denial in the trace AND the
+transcript (with the thrown message as `detail`), the failure is fed back to the
+model as a tool message so it can adapt, and the loop CONTINUES (it still ends
+naturally on a final answer or the budget). Conservative posture: a thrown tool is
+recorded data, identical to how a `WP_Error` RESULT is already fed back — not a
+silent run-killer. Test: `test_throwing_tool_is_recorded_and_the_run_persists_trace_and_transcript`.
+
+**F3 — citation/doc nits.** `WpAiClientProvider` docblock: the two resolver-path
+citations now carry the `includes/` prefix (`includes/Builders/Prompt_Builder.php:149`,
+`includes/Builders/Helpers/Ability_Function_Resolver.php:139`) matching the
+ground-truth doc. `TranscriptStore::persist()` docblock no longer lists a `denied`
+outcome (which `TurnResult` does not define); it lists the real outcomes plus the
+7b `max_cost` budget reason.
+
 ### Added — Stage 7a (Arc 3 opens): the TurnEngine — the agent loop on the WordPress AI Client (issue #19)
 
 Arc 3 opens. The TurnEngine is the loop that makes Mycelium an operator rather

@@ -52,8 +52,8 @@ final class TranscriptStore implements TranscriptSink {
 	 *     @type string   session_id   The run's session id (also the slug stem).
 	 *     @type string   agent_slug   The agent that ran.
 	 *     @type string   objective    The run objective.
-	 *     @type string   outcome      completed | denied | provider_unavailable |
-	 *                                 max_turns | error.
+	 *     @type string   outcome      completed | max_turns | provider_unavailable |
+	 *                                 error (plus the 7b budget reasons: max_cost).
 	 *     @type array[]  turns        Per-turn summaries (from TurnTrace::turns()).
 	 *     @type string   final_text   The final assistant text.
 	 *     @type int[]    activity_ids kl_activity row ids linked to this run.

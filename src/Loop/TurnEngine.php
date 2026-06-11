@@ -125,12 +125,22 @@ final class TurnEngine {
 				$dispatch         = $this->dispatch( $call, $scope_index, $ctx, $agent );
 
 				if ( ! $dispatch['executed'] ) {
-					$turn_denials[] = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'] );
-					$denials[]      = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'], 'turn' => $turns_taken );
+					$denial_record = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'] );
+					// An execution error carries the thrown message so the trace and
+					// transcript record WHY the tool failed, and the model is told.
+					if ( isset( $dispatch['detail'] ) && '' !== (string) $dispatch['detail'] ) {
+						$denial_record['detail'] = (string) $dispatch['detail'];
+					}
+					$turn_denials[] = $denial_record;
+					$denials[]      = array_merge( $denial_record, array( 'turn' => $turns_taken ) );
 					// Feed the denial back so the model can adapt (it is told why).
+					$feedback = array( 'denied' => true, 'reason' => $dispatch['reason'] );
+					if ( isset( $denial_record['detail'] ) ) {
+						$feedback['detail'] = $denial_record['detail'];
+					}
 					$messages[] = array(
 						'role'    => 'tool',
-						'content' => $this->tool_message( $call, array( 'denied' => true, 'reason' => $dispatch['reason'] ) ),
+						'content' => $this->tool_message( $call, $feedback ),
 					);
 					continue;
 				}
@@ -212,7 +222,25 @@ final class TurnEngine {
 
 		// 4. Execute THROUGH the registry — the only execution path. The kernel
 		// ActivityListener fires inside execute(), capturing the inside door.
-		$result = $ability->execute( $call->args );
+		//
+		// A throwing tool (RuntimeException, TypeError, any \Throwable) is caught
+		// here so it never unwinds out of run() — which would abort the loop with
+		// the trace unflushed and the transcript unpersisted (issue #20 F2). A throw
+		// is recorded as a typed `execution_error` denial: the failure is data the
+		// model reads next turn (the conservative posture matches how a WP_Error
+		// RESULT is already fed back — a tool fault is recorded, not a silent
+		// run-killer). The loop continues; it still ends naturally on a final answer
+		// or the budget. The error message is carried back so the model can adapt.
+		try {
+			$result = $ability->execute( $call->args );
+		} catch ( \Throwable $e ) {
+			return array(
+				'executed' => false,
+				'reason'   => 'execution_error',
+				'result'   => null,
+				'detail'   => $e->getMessage(),
+			);
+		}
 		return array( 'executed' => true, 'reason' => 'executed', 'result' => $result );
 	}
 

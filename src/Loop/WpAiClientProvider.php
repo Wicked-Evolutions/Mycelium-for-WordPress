@@ -13,7 +13,7 @@
  *   wp_ai_client_prompt( $prompt = null )                         functions.php:34
  *       -> Prompt_Builder (Builders/Prompt_Builder.php)
  *   ->using_system_instruction( string )                          (magic __call)
- *   ->using_abilities( WP_Ability|string ... )    Prompt_Builder.php:149
+ *   ->using_abilities( WP_Ability|string ... )    includes/Builders/Prompt_Builder.php:149
  *       converts each ability to a FunctionDeclaration (wpab__ prefix) — this is
  *       how the resolved scope is OFFERED to the model.
  *   ->with_history( Message ... ) / with_text( string )           (magic __call)
@@ -33,7 +33,7 @@
  *
  * ── Resolver verification (the brief's open item) — VERIFIED STATIC ────────────
  * Ability_Function_Resolver::execute_ability() DOES execute through
- * $ability->execute( $args ) at Builders/Helpers/Ability_Function_Resolver.php:139,
+ * $ability->execute( $args ) at includes/Builders/Helpers/Ability_Function_Resolver.php:139,
  * after wp_get_ability( $ability_name ) at :125 and an allowed-list check at :114.
  * So had we used the SDK resolver, the inside-door observability would fire for
  * free. We dispatch ourselves for the same reason AND to own the scope gate; the

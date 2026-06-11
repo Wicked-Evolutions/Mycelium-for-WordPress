@@ -78,6 +78,16 @@ class TurnEngineTest extends TestCase {
 		) );
 	}
 
+	private function register_throwing_read( $name, $category, $message = 'tool exploded' ) {
+		( new Registrar( $category, $category ) )->read( $name, array(
+			'label'       => 'T',
+			'description' => 'A read ability that throws.',
+			'callback'    => static function ( $input = null ) use ( $message ) {
+				throw new \RuntimeException( $message );
+			},
+		) );
+	}
+
 	private function agent( array $overrides = array() ) {
 		return array_merge( array(
 			'name'              => 'maintainer',
@@ -238,6 +248,40 @@ class TurnEngineTest extends TestCase {
 		$this->assertSame( TurnResult::MAX_TURNS, $result->outcome );
 		$this->assertCount( 3, $result->turns, 'Exactly the cap number of turns ran.' );
 		$this->assertCount( 3, $result->executed, 'The read executed once per capped turn.' );
+	}
+
+	// ── throwing tool (issue #20 F2): recorded, not a silent run-killer ─────────────
+
+	public function test_throwing_tool_is_recorded_and_the_run_persists_trace_and_transcript() {
+		$store = $this->fake_transcript_store();
+		$this->register_throwing_read( 'diagnostic/site-overview', 'diagnostic', 'boom inside the tool' );
+
+		// The model calls the throwing read, then (told why) gives a final answer.
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'I could not run the check.' ),
+		) );
+		$ctx    = $this->ctx( $provider, array( 'transcripts' => $store ) );
+		$result = ( new TurnEngine() )->run( $this->agent(), 'Check site health', $ctx );
+
+		// The loop ended cleanly — a thrown tool is NOT a fatal that aborts run().
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertSame( 'I could not run the check.', $result->final_text );
+		$this->assertSame( array(), $result->executed, 'A thrown tool did not execute.' );
+
+		// The failure is recorded as a typed execution_error denial, with the message.
+		$this->assertCount( 1, $result->denials );
+		$this->assertSame( 'diagnostic/site-overview', $result->denials[0]['ability'] );
+		$this->assertSame( 'execution_error', $result->denials[0]['reason'] );
+		$this->assertSame( 'boom inside the tool', $result->denials[0]['detail'] );
+
+		// The trace was flushed (turns recorded) and the transcript persisted with
+		// the failure — observability survives a throwing tool.
+		$this->assertCount( 2, $result->turns );
+		$this->assertCount( 1, $store->persisted );
+		$persisted_turn = $store->persisted[0]['turns'][0];
+		$this->assertSame( 'execution_error', $persisted_turn['denials'][0]['reason'] );
+		$this->assertSame( 'boom inside the tool', $persisted_turn['denials'][0]['detail'] );
 	}
 
 	// ── provider unavailable ───────────────────────────────────────────────────────
