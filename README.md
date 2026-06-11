@@ -2,6 +2,20 @@
 
 Mycelium by Wicked Evolutions is the AI Operation Layer for WordPress: the second-generation consolidation of three shipped plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter — into one product. It exposes WordPress operations to AI clients through the WordPress Abilities API and the Model Context Protocol.
 
+## Switching from the standalone plugins
+
+Mycelium replaces three standalone plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter. It is its own release; you uninstall the old plugins rather than upgrade them in place.
+
+If any of the three standalone plugins is still active when Mycelium runs, Mycelium pauses its own ability and category registration — running both would register the same ability names twice (a runtime registry collision). This pause is a clean no-op, never a fatal and never a partial registration, and Mycelium shows a persistent admin notice naming exactly which plugin(s) to deactivate.
+
+To switch:
+
+1. Activate Mycelium. If a standalone sibling is still active, Mycelium stays paused and the admin notice tells you which plugin to remove.
+2. Deactivate and uninstall the named standalone plugin(s) — Abilities for AI, Abilities for Fluent Plugins, and/or Abilities MCP Adapter.
+3. Mycelium resumes registration automatically on the next request; no reconfiguration is required.
+
+Your existing bridge connections keep working through the swap. The OAuth contracts are preserved by design, so tokens issued to the standalone Abilities MCP Adapter remain valid after you move to Mycelium — AI clients do not need to re-authenticate.
+
 ## `contracts/` — the preserved-contract harness
 
 `contracts/` is a do-not-break gate. Every future Mycelium build is machine-diffed against fixtures extracted from the three shipped plugins at their alpha versions (Abilities for AI v1.9.5, Abilities for Fluent Plugins v1.2.0, Abilities MCP Adapter v1.4.9). A contract item present in a fixture but missing or altered in a build is a FAIL; items a build *adds* are reported but never fail (growth is allowed, removal/rename is not).

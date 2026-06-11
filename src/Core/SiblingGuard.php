@@ -1,0 +1,160 @@
+<?php
+/**
+ * Active-sibling guard — the one technical necessity of light coexistence.
+ *
+ * Per the light-coexistence posture, Mycelium is its own release; users
+ * uninstall the three standalone plugins it consolidates. The single thing that
+ * must never happen during the swap is a runtime registry collision: Mycelium
+ * and an old standalone plugin both registering the same ability name. If a
+ * sibling is still active, Mycelium cleanly does NOT register — a no-op, never a
+ * fatal, never a partial registration — and queues a persistent admin notice
+ * naming the plugin(s) to deactivate.
+ *
+ * Detection is by each sibling's guarded version constant — the stable signal
+ * that survives plugin load order (the Abilities for Fluent Plugins lesson):
+ *   - Abilities for AI            ABILITIES_FOR_AI_VERSION
+ *   - Abilities for Fluent Plugins  FLUENT_ABILITIES_VERSION
+ *   - Abilities MCP Adapter       ABILITIES_MCP_ADAPTER_VERSION
+ *
+ * This is deliberately a small class + notice, not a subsystem. Bridge auth
+ * flows are unchanged by design — the preserved OAuth contracts mean existing
+ * tokens keep working after the swap.
+ *
+ * @package WickedEvolutions\Mycelium\Core
+ */
+
+namespace WickedEvolutions\Mycelium\Core;
+
+defined( 'ABSPATH' ) || exit;
+
+class SiblingGuard {
+
+	/**
+	 * Sibling plugins to detect, keyed by guarded version constant.
+	 *
+	 * Value is the product's full name (used verbatim in the admin notice).
+	 *
+	 * @var array<string,string>
+	 */
+	private const SIBLINGS = array(
+		'ABILITIES_FOR_AI_VERSION'      => 'Abilities for AI',
+		'FLUENT_ABILITIES_VERSION'      => 'Abilities for Fluent Plugins',
+		'ABILITIES_MCP_ADAPTER_VERSION' => 'Abilities MCP Adapter',
+	);
+
+	/**
+	 * Names of the active sibling plugins detected on this host.
+	 *
+	 * Order follows the SIBLINGS declaration order — deterministic for the
+	 * notice text and for tests.
+	 *
+	 * @return string[] Full product names of active siblings (empty if none).
+	 */
+	public function active_siblings() {
+		$active = array();
+		foreach ( self::SIBLINGS as $constant => $name ) {
+			if ( defined( $constant ) ) {
+				$active[] = $name;
+			}
+		}
+		return $active;
+	}
+
+	/**
+	 * Whether any consolidated sibling plugin is active.
+	 *
+	 * When true, Mycelium must short-circuit its ability + category registration
+	 * to avoid a registry collision.
+	 *
+	 * @return bool
+	 */
+	public function has_active_sibling() {
+		return array() !== $this->active_siblings();
+	}
+
+	/**
+	 * The persistent admin notice text naming the plugin(s) to deactivate.
+	 *
+	 * Returns null when no sibling is active (nothing to warn about). The text
+	 * names every active sibling so the operator knows exactly what to remove.
+	 *
+	 * @return string|null
+	 */
+	public function notice_text() {
+		$siblings = $this->active_siblings();
+		if ( array() === $siblings ) {
+			return null;
+		}
+
+		$list = $this->join_names( $siblings );
+
+		return sprintf(
+			/* translators: %s: comma-separated list of active sibling plugin names. */
+			'Mycelium has paused its ability registration because %s is still active. '
+			. 'Mycelium consolidates that plugin, so running both would register the same '
+			. 'abilities twice. Deactivate and uninstall it, then Mycelium activates '
+			. 'automatically — your existing bridge connections and tokens keep working.',
+			$list
+		);
+	}
+
+	/**
+	 * Wire the guard: when a sibling is active, queue the admin notice. Callers
+	 * use should_register() to decide whether to run registration.
+	 *
+	 * Idempotent — safe to call once on boot. Does nothing destructive; only
+	 * registers the admin_notices listener when there is a sibling to report.
+	 *
+	 * @return void
+	 */
+	public function boot() {
+		if ( ! $this->has_active_sibling() ) {
+			return;
+		}
+
+		add_action(
+			'admin_notices',
+			function () {
+				$text = $this->notice_text();
+				if ( null === $text ) {
+					return;
+				}
+				printf(
+					'<div class="notice notice-warning"><p><strong>%s</strong> %s</p></div>',
+					esc_html( 'Mycelium' ),
+					esc_html( $text )
+				);
+			}
+		);
+	}
+
+	/**
+	 * Whether Mycelium should register its abilities + categories on this host.
+	 *
+	 * False when any sibling is active (clean short-circuit). The boot file gates
+	 * the two registration phases on this.
+	 *
+	 * @return bool
+	 */
+	public function should_register() {
+		return ! $this->has_active_sibling();
+	}
+
+	/**
+	 * Join names into a human list: "A", "A and B", "A, B, and C".
+	 *
+	 * @param string[] $names
+	 * @return string
+	 */
+	private function join_names( array $names ) {
+		$count = count( $names );
+		if ( 1 === $count ) {
+			return $names[0];
+		}
+		if ( 2 === $count ) {
+			return $names[0] . ' and ' . $names[1];
+		}
+		$last = array_pop( $names );
+		return implode( ', ', $names ) . ', and ' . $last;
+	}
+}

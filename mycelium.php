@@ -122,6 +122,16 @@ if ( ! function_exists( 'mycelium_module_registry' ) ) {
 	}
 }
 
+// ── 4b. Active-sibling guard (light coexistence) ─────────────────────────────
+// Mycelium consolidates three standalone plugins; users uninstall the old ones.
+// If any is still active, Mycelium must NOT register its abilities/categories —
+// double-registration of the same ability name is a runtime registry collision.
+// The guard short-circuits cleanly (no-op, never partial) and queues a
+// persistent admin notice naming the plugin(s) to deactivate. Booted once here
+// so should_register() is available to gate both registration phases below.
+$mycelium_sibling_guard = new \WickedEvolutions\Mycelium\Core\SiblingGuard();
+$mycelium_sibling_guard->boot();
+
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
 // Phase 1 of the two-phase discipline. Categories MUST register before the
 // abilities that reference them (WordPress silently drops abilities whose
@@ -130,7 +140,13 @@ if ( ! function_exists( 'mycelium_module_registry' ) ) {
 // manifest DATA, never derived from a module slug by string manipulation.
 add_action(
 	'wp_abilities_api_categories_init',
-	static function () {
+	static function () use ( $mycelium_sibling_guard ) {
+		// Clean short-circuit: an active sibling means another plugin owns the
+		// registry this request; registering here would collide.
+		if ( ! $mycelium_sibling_guard->should_register() ) {
+			return;
+		}
+
 		mycelium_module_registry()->register_categories();
 
 		/**
@@ -151,7 +167,13 @@ add_action(
 // driving a Core\Registrar instance.
 add_action(
 	'wp_abilities_api_init',
-	static function () {
+	static function () use ( $mycelium_sibling_guard ) {
+		// Same clean short-circuit as Phase 1 — never register abilities while a
+		// consolidated sibling owns the registry.
+		if ( ! $mycelium_sibling_guard->should_register() ) {
+			return;
+		}
+
 		/**
 		 * Fires when Mycelium registers its abilities.
 		 *
