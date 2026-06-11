@@ -1,0 +1,67 @@
+{
+  "_meta": {
+    "source_repo": "/Users/wicked/dev/repos/wicked-evolutions/abilities-for-ai",
+    "version": "1.9.5",
+    "extraction_date": "2026-06-11",
+    "method": "Hand-extracted from the REAL alpha sources (read-only). Records the registration-meta contract that the slug fixtures cannot see (they carry no meta). This is the binding pre-condition fixture for issue #7 F1: it pins WHERE consumed meta keys live and the documented operator-facing error-code mapping, so a Mycelium-emitted snapshot can be validated for meta placement before Stage 2 module porting.",
+    "issue": "wicked-evolutions/mycelium#7 (F1 + F2)"
+  },
+  "meta_keys": [
+    {
+      "key": "compiled",
+      "type": "bool",
+      "alpha_storage": {
+        "location": "top-level meta",
+        "source_file": "src/Core/Registrar.php",
+        "line": 157,
+        "expression": "$meta['compiled'] = (bool) $config['compiled'];"
+      },
+      "alpha_consumer": {
+        "source_file": "includes/activity-logger.php",
+        "line": 209,
+        "expression": "array_key_exists( 'compiled', $meta )",
+        "purpose": "Detect whether an ability response is a compiled/structured result (Knowledge Layer 'is_compiled' signal)."
+      },
+      "mycelium_required_location": "meta.wicked_evolutions.compiled",
+      "mycelium_forbidden_location": "top-level meta.compiled",
+      "rationale": "Principle 7 (vendor namespacing): Mycelium namespaces its extension meta under meta['wicked_evolutions']. The alpha's top-level location is a consumed contract; the forward-migration keeps the namespaced path and migrates every consumer (issue #7 F1)."
+    },
+    {
+      "key": "replaces",
+      "type": "mixed",
+      "alpha_storage": {
+        "location": "top-level meta",
+        "source_file": "src/Core/Registrar.php",
+        "line": 161,
+        "expression": "$meta['replaces'] = $config['replaces'];"
+      },
+      "alpha_consumer": {
+        "source_file": "includes/activity-logger.php",
+        "line": 273,
+        "expression": "array_key_exists( 'replaces', $meta )",
+        "purpose": "Read which wp-admin surface an ability replaces (powers the 'admin panel is now optional' dashboard intelligence)."
+      },
+      "mycelium_required_location": "meta.wicked_evolutions.replaces",
+      "mycelium_forbidden_location": "top-level meta.replaces",
+      "rationale": "Same as 'compiled' — namespaced under meta['wicked_evolutions'] in Mycelium; migrate consumers forward (issue #7 F1)."
+    }
+  ],
+  "namespace_bucket": "wicked_evolutions",
+  "error_code_mapping": [
+    {
+      "alpha_code": "ability_disabled",
+      "mycelium_code": "mycelium_ability_disabled",
+      "surface": "operator-facing",
+      "purpose": "The which-gate-fired indicator: a granted OAuth scope is necessary but not sufficient; the per-module Read/Write/Delete permission gate emits this WP_Error code when a module tier is disabled (Principle 5 — Permissions Stay Layered).",
+      "alpha_documented_in": [
+        "README.md:205",
+        "CHANGELOG.md:19",
+        "docs/plugin-architecture.md:152",
+        "docs/gotchas/silent-validation-failures.md:38",
+        "src/Core/Registrar.php:122"
+      ],
+      "mycelium_emitted_in": "src/Core/Registrar.php:194",
+      "changelog_gate": "A CHANGELOG migration note MUST name old->new (ability_disabled -> mycelium_ability_disabled) when modules port and operator docs are written (issue #7 F2). Recorded here as contract data for the future changelog gate."
+    }
+  ]
+}
