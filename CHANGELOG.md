@@ -10,6 +10,82 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 4: cockpit shell v1 — one admin menu housing the three surfaces (issue #14)
+
+`src/Admin/CockpitShell.php` is the consolidated admin shell — **information
+architecture only, zero new product UI** (product UI design is Arc 3). It mounts
+on the existing `mycelium_boot_admin` seam under `is_admin()` and registers ONE
+top-level **Mycelium** menu (slug `mycelium`) housing the three moved surfaces as
+submenus:
+
+- **Abilities &amp; Permissions** — the governance dashboard mount point (the
+  default submenu, sharing the parent slug so the top-level click lands here). A
+  placeholder shell with a `#mycelium-abilities-app` mount div; the dashboard UI
+  itself is Arc 3.
+- **Knowledge Layer** — an SPA mount-point placeholder (`#mycelium-knowledge-app`
+  div only). The Knowledge Layer build mounts here in a later stage.
+- **MCP Adapter** — the existing `McpAdapter\Admin\AdapterAdminPage` consolidated
+  tab shell, **re-parented** as a submenu under its **preserved** `mcp-adapter`
+  slug and rendering through the adapter's own unchanged `render_page` callback.
+
+The re-parent is the standard WordPress idiom and **touches no adapter code**: the
+shell hooks `admin_menu` at priority 11 (after the adapter's own priority-10
+top-level registration), drops the standalone top-level entry with
+`remove_menu_page( 'mcp-adapter' )`, and re-adds the same slug as a submenu of
+`mycelium`. Because the slug is preserved, `?page=mcp-adapter` bookmarks resolve
+unchanged and the adapter suite stays **1056/0**. The re-parent is gated by
+`class_exists()` on the adapter page, so the cockpit still houses the abilities +
+knowledge surfaces when the adapter subsystem is gated off.
+
+`src/Admin/LegacyMenuRedirector.php` 301-redirects legacy standalone admin slugs
+to the cockpit (`admin_init` + `network_admin_init`): `abilities-for-ai` (the
+standalone Abilities for AI dashboard top-level slug) → the cockpit Abilities &amp;
+Permissions surface. The adapter's `mcp-adapter` slug is intentionally **not** in
+the map — it is preserved as a submenu and resolves natively; the adapter's
+in-subsystem sub-page redirectors (`AbilitySettingsPage`, `SafetySettingsPage`)
+are unchanged.
+
+- **Cockpit tests:** `tests/Unit/CockpitShellTest.php` (17) — exactly one
+  top-level menu, the three surfaces present and parented to the cockpit root,
+  site vs. network capability, the adapter top-level entry removed after the
+  re-parent (the cockpit is the only top-level left), the legacy slug preserved on
+  the adapter submenu, the adapter submenu rendering through `AdapterAdminPage`,
+  the SPA/dashboard render mount points only, and the legacy 301 (site + network +
+  ignored unrelated/absent pages + the non-mapped preserved adapter slug).
+
+### Changed — Stage 4: runtime-derived OAuth scope catalog (ledger Slot 6, issue #14)
+
+`src/McpAdapter/Auth/OAuth/ScopeRegistry::all_scopes()` no longer reads from a
+hand-maintained list of module arrays. It **derives the scope catalog at runtime**
+from the union of (a) a classification overlay declared as class constants
+(`NON_SENSITIVE_CATEGORIES` / `READ_ONLY_CATEGORIES` / `SENSITIVE_CATEGORIES` /
+`SUITE_CATEGORIES` + `ADAPTER_CATEGORY` — the OAuth governance policy floor, a
+deliberate security decision that stays declared in source) and (b) the categories
+the **live ability registry** actually surfaces (`categories_from_registry()` over
+`wp_get_abilities()`).
+
+- **Vendor-positive defensive grant.** A category present in the live registry but
+  absent from the overlay is **not dropped** — it gets an explicit-grant scope
+  group (`:read` / `:write` / `:delete`, outside the umbrellas). A vendor we have
+  not met yet is grantable, just never auto-implied. New private helpers
+  `derived_categories()` (overlay ∪ live, sorted/unique) and `scope_catalog()`
+  (per-class op set: read-only → `:read` only; `mcp-adapter` → `:read` + `:write`;
+  everything else → full r/w/d).
+- **Closes the #115 drift class** — the hand-maintained `all_scopes()` drifting
+  from the live registry, the root of the #101 `site` and #102 `surecart-ecommerce`
+  misses. The CI coverage-drift test (`ScopeCoverageDriftTest`) is the safeguard:
+  every registered/snapshot public category is grantable, intentionally mapped, or
+  explicitly non-OAuth — a new category cannot ship unmapped. Positive control =
+  all 43 live snapshot categories covered; negative control = a synthetic uncovered
+  category surfaces a miss (so a green run cannot mean "the comparator is broken").
+- **Declared, pre-ratified adapter-subsystem divergence.** This is the ONE
+  exception to the adapter's byte-preservation invariant (flagged in the
+  `ScopeRegistry.php` header). Equivalence verified: the derived catalog is
+  **byte-identical** to the alpha's hand-maintained catalog for the no-live-registry
+  floor (124 scopes, zero set diff) and only unions live vendor categories on top.
+  The change is isolated to `ScopeRegistry.php`; the eight scope **enforcement** call
+  sites are untouched — gate behaviour is unchanged.
+
 ### Added — Stage 4: one permission model gating all registry abilities (ledger Slot 5, issue #14)
 
 `src/Core/PermissionStore.php` is now **the ONE permission source of truth** for
@@ -96,6 +172,19 @@ Two Stage 3 review findings (the Stage 4 governance lane's binding pre-step):
   drift as `changed`. Red-green proof in `contracts/tests/redgreen.py`
   (`oauth/identity`, `oauth/schema-version-regressed` → FAIL,
   `oauth/schema-version-unchanged` → PASS).
+
+### Notes — Stage 4 acceptance (Arc 1 build complete, issue #14)
+
+Governance is unified: **one** permission source of truth (`Core\PermissionStore`,
+Slot 5) gating every registry ability; the OAuth scope catalog **derived not
+hand-maintained** with a green coverage-drift test over all live categories
+(Slot 6); the single manifest-driven module map confirmed as the only kernel
+detection source (no parallel map to remove); and **one** admin shell with legacy
+slug redirects (cockpit v1). Suites + harness green at every commit: Unit 184,
+Adapter 1056, contracts harness PASS (12 checks), redgreen 28/28, the adapter's
+12 abilities' scoped diff 12/0/0/0, schema + meta-shape gates green. Gate
+behaviour for the existing OAuth surfaces is unchanged. Arc 1 is ships-ready
+pending the standing live-runtime gate (Slot 14).
 
 ### Added — Abilities MCP Adapter subsystem: the security boundary (Stage 3)
 
