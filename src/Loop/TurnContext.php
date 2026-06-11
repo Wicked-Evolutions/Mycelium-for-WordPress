@@ -1,0 +1,113 @@
+<?php
+/**
+ * Loop — TurnContext: the collaborators and limits for one engine run.
+ *
+ * Bundles what a run needs that is not the agent or the objective: the provider
+ * seam (the model call), the observability sink (where the trace goes), the
+ * approval gate and budget meter (the 7a seams), the known-slug set the agent's
+ * scope resolves against, the session id, and the memory-context inputs. Passed
+ * once into TurnEngine::run(); the engine reads it, never mutates it.
+ *
+ * Sensible conservative defaults are filled in when a collaborator is omitted:
+ * NullSink, DefaultApprovalGate (deny-writes-default), TurnCapMeter (default cap).
+ * The known-slug set defaults to the live registry (array_keys(wp_get_abilities()))
+ * when WordPress is present, or empty in a pure-unit context where the caller
+ * supplies it explicitly.
+ *
+ * Copyright (C) 2026 Influencentricity | Wicked Evolutions
+ * License: GPL-2.0-or-later
+ *
+ * @package WickedEvolutions\Mycelium\Loop
+ */
+
+namespace WickedEvolutions\Mycelium\Loop;
+
+use WickedEvolutions\Mycelium\Observability\Sink;
+use WickedEvolutions\Mycelium\Observability\NullSink;
+
+defined( 'ABSPATH' ) || exit;
+
+final class TurnContext {
+
+	/** @var ProviderSeam The model-call seam. */
+	public $provider;
+
+	/** @var Sink Observability sink for the trace. */
+	public $sink;
+
+	/** @var ApprovalGate The approval posture (7a: DefaultApprovalGate). */
+	public $approval_gate;
+
+	/** @var BudgetMeter The budget (7a: TurnCapMeter). */
+	public $budget;
+
+	/** @var string[] The known ability slugs the agent scope resolves against. */
+	public $known_slugs;
+
+	/** @var string The run's session id. */
+	public $session_id;
+
+	/** @var TranscriptSink Persists the run transcript (no-op when unavailable). */
+	public $transcripts;
+
+	/**
+	 * @var array Memory context already assembled by the caller (the cockpit /
+	 * job runner reads the MemoryClasses lens and passes the slices it wants in
+	 * the prompt). The engine treats this as opaque text-bearing data — it does
+	 * NOT query memory itself (the lens is the read surface; the engine composes
+	 * what it is given). Shape: { episodic?, semantic?, observations?, site_state? }.
+	 */
+	public $memory_context;
+
+	/**
+	 * @param ProviderSeam        $provider       Required — the model call.
+	 * @param array               $opts           Optional collaborators/limits:
+	 *   sink, approval_gate, budget, known_slugs, session_id, transcripts,
+	 *   memory_context, max_turns.
+	 */
+	public function __construct( ProviderSeam $provider, array $opts = array() ) {
+		$this->provider       = $provider;
+		$this->sink           = ( $opts['sink'] ?? null ) instanceof Sink ? $opts['sink'] : new NullSink();
+		$this->approval_gate  = ( $opts['approval_gate'] ?? null ) instanceof ApprovalGate
+			? $opts['approval_gate']
+			: new DefaultApprovalGate();
+		$this->budget         = ( $opts['budget'] ?? null ) instanceof BudgetMeter
+			? $opts['budget']
+			: new TurnCapMeter( $opts['max_turns'] ?? null );
+		$this->known_slugs    = isset( $opts['known_slugs'] ) && is_array( $opts['known_slugs'] )
+			? array_values( array_map( 'strval', $opts['known_slugs'] ) )
+			: $this->default_known_slugs();
+		$this->session_id     = (string) ( $opts['session_id'] ?? $this->new_session_id() );
+		$this->transcripts    = ( $opts['transcripts'] ?? null ) instanceof TranscriptSink
+			? $opts['transcripts']
+			: new TranscriptStore();
+		$this->memory_context = isset( $opts['memory_context'] ) && is_array( $opts['memory_context'] )
+			? $opts['memory_context']
+			: array();
+	}
+
+	/**
+	 * The live registry's known slugs, or empty when WordPress is absent.
+	 *
+	 * @return string[]
+	 */
+	private function default_known_slugs() {
+		if ( function_exists( 'wp_get_abilities' ) ) {
+			$abilities = wp_get_abilities();
+			if ( is_array( $abilities ) ) {
+				return array_values( array_map( 'strval', array_keys( $abilities ) ) );
+			}
+		}
+		return array();
+	}
+
+	/**
+	 * Generate a session id (numeric-stem, sortable).
+	 *
+	 * @return string
+	 */
+	private function new_session_id() {
+		return 'ses_' . (string) ( function_exists( 'microtime' ) ? (int) ( microtime( true ) * 1000 ) : 0 )
+			. '_' . substr( hash( 'xxh128', uniqid( '', true ) ), 0, 8 );
+	}
+}

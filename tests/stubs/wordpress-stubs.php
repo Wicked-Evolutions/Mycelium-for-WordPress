@@ -188,15 +188,44 @@ if ( ! function_exists( 'sanitize_text_field' ) ) {
  */
 if ( ! class_exists( 'Myc_Test_Ability' ) ) {
 	class Myc_Test_Ability {
+		private $name;
 		private $args;
-		public function __construct( array $args ) {
+		public function __construct( array $args, $name = '' ) {
 			$this->args = $args;
+			$this->name = (string) $name;
+		}
+		public function get_name() {
+			return $this->name;
 		}
 		public function get_category() {
 			return $this->args['category'] ?? '';
 		}
 		public function get_meta() {
 			return $this->args['meta'] ?? array();
+		}
+		public function get_description() {
+			return $this->args['description'] ?? '';
+		}
+		public function get_input_schema() {
+			return $this->args['input_schema'] ?? array();
+		}
+		/**
+		 * Mirror WP_Ability::execute(): fire wp_before_execute_ability, run the
+		 * registered execute_callback, fire wp_after_execute_ability. This is the
+		 * SAME path myc_test_execute_ability() drives — the engine calls
+		 * $ability->execute() exactly as production does, and the passive
+		 * ActivityListener fires inside it (PRINCIPLES: the registry is the only
+		 * execution path; observability is captured for free).
+		 *
+		 * @param mixed $input
+		 * @return mixed
+		 */
+		public function execute( $input = null ) {
+			do_action( 'wp_before_execute_ability', $this->name, $input );
+			$callback = $this->args['execute_callback'] ?? null;
+			$result   = is_callable( $callback ) ? $callback( $input ) : null;
+			do_action( 'wp_after_execute_ability', $this->name, $input, $result );
+			return $result;
 		}
 	}
 }
@@ -208,7 +237,7 @@ if ( ! function_exists( 'wp_get_ability' ) ) {
 		if ( ! isset( $_wp_registered_abilities[ $name ] ) ) {
 			return null;
 		}
-		return new Myc_Test_Ability( $_wp_registered_abilities[ $name ] );
+		return new Myc_Test_Ability( $_wp_registered_abilities[ $name ], $name );
 	}
 }
 
@@ -225,15 +254,13 @@ if ( ! function_exists( 'wp_get_ability' ) ) {
  */
 if ( ! function_exists( 'myc_test_execute_ability' ) ) {
 	function myc_test_execute_ability( $name, $input = null ) {
-		global $_wp_registered_abilities;
-		if ( ! isset( $_wp_registered_abilities[ $name ] ) ) {
+		$ability = wp_get_ability( $name );
+		if ( ! $ability ) {
 			return null;
 		}
-		do_action( 'wp_before_execute_ability', $name, $input );
-		$callback = $_wp_registered_abilities[ $name ]['execute_callback'];
-		$result   = $callback( $input );
-		do_action( 'wp_after_execute_ability', $name, $input, $result );
-		return $result;
+		// Delegate to the same ->execute() the engine calls — one execution path,
+		// one set of hook firings (PRINCIPLES: the registry is the only door).
+		return $ability->execute( $input );
 	}
 }
 

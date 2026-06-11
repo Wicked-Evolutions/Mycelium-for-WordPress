@@ -1,0 +1,178 @@
+<?php
+/**
+ * Loop — TranscriptStore: a TurnEngine run persisted as a `transcript` document.
+ *
+ * Same pattern as skill/agent (issue #17): a doc_type over kl_documents, NO new
+ * tables. A transcript records one engine run — its session id, the agent slug,
+ * the objective, the per-turn summaries, the final answer/outcome, and linkage
+ * ids into kl_activity (the activity rows the kernel listener captured for the
+ * abilities the run executed). Round-trip-safe metadata: every field is a plain
+ * scalar/array that survives the Document metadata JSON round-trip.
+ *
+ * The body is a human-readable rendering of the transcript (the objective + a
+ * compact turn-by-turn log), so a transcript reads as a document in the cockpit
+ * exactly as a skill or agent does.
+ *
+ * Persistence is OPTIONAL and gated: when the Knowledge Layer Document service is
+ * not present (a host before the Arc 2 migration, or unit tests without a DB),
+ * persist() is a no-op returning null. The engine never depends on persistence to
+ * complete a run — a transcript that cannot be stored is reported in the result,
+ * not fatal.
+ *
+ * Copyright (C) 2026 Influencentricity | Wicked Evolutions
+ * License: GPL-2.0-or-later
+ *
+ * @package WickedEvolutions\Mycelium\Loop
+ */
+
+namespace WickedEvolutions\Mycelium\Loop;
+
+use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+
+defined( 'ABSPATH' ) || exit;
+
+final class TranscriptStore implements TranscriptSink {
+
+	const DOC_TYPE = 'transcript';
+
+	/**
+	 * Whether transcripts can be persisted on this host.
+	 *
+	 * @return bool
+	 */
+	public function available() {
+		return class_exists( Document::class )
+			&& isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] );
+	}
+
+	/**
+	 * Persist a completed run as a transcript document.
+	 *
+	 * @param array $run {
+	 *     @type string   session_id   The run's session id (also the slug stem).
+	 *     @type string   agent_slug   The agent that ran.
+	 *     @type string   objective    The run objective.
+	 *     @type string   outcome      completed | denied | provider_unavailable |
+	 *                                 max_turns | error.
+	 *     @type array[]  turns        Per-turn summaries (from TurnTrace::turns()).
+	 *     @type string   final_text   The final assistant text.
+	 *     @type int[]    activity_ids kl_activity row ids linked to this run.
+	 * }
+	 * @return object|null The created Document row, or null when unavailable / on error.
+	 */
+	public function persist( array $run ) {
+		if ( ! $this->available() ) {
+			return null;
+		}
+
+		$session_id = (string) ( $run['session_id'] ?? '' );
+		$agent_slug = (string) ( $run['agent_slug'] ?? '' );
+		$objective  = (string) ( $run['objective'] ?? '' );
+		$slug       = $this->slug_for( $session_id, $agent_slug );
+
+		$metadata = array(
+			'session_id'   => $session_id,
+			'agent_slug'   => $agent_slug,
+			'objective'    => $objective,
+			'outcome'      => (string) ( $run['outcome'] ?? '' ),
+			'turn_count'   => count( $run['turns'] ?? array() ),
+			'turns'        => array_values( $run['turns'] ?? array() ),
+			// Linkage ids into kl_activity (the inside-door rows the listener wrote
+			// for the abilities this run executed). Bare ints — round-trip safe.
+			'activity_ids' => array_values( array_map( 'intval', $run['activity_ids'] ?? array() ) ),
+		);
+
+		$data = array(
+			'doc_type' => self::DOC_TYPE,
+			'slug'     => $slug,
+			'title'    => $this->title_for( $agent_slug, $objective ),
+			'excerpt'  => $this->excerpt_for( $objective ),
+			'content'  => $this->render_body( $run ),
+			'status'   => 'active',
+			'source'   => 'ai',
+			'metadata' => $metadata,
+		);
+
+		$result = Document::create( $data );
+		return is_object( $result ) ? $result : null;
+	}
+
+	/**
+	 * Build a unique, stable slug for the run.
+	 *
+	 * @param string $session_id
+	 * @param string $agent_slug
+	 * @return string
+	 */
+	private function slug_for( $session_id, $agent_slug ) {
+		$stem = 'transcript-' . ( '' !== $agent_slug ? $agent_slug . '-' : '' ) . $session_id;
+		return function_exists( 'sanitize_title' ) ? sanitize_title( $stem ) : strtolower( $stem );
+	}
+
+	/**
+	 * @param string $agent_slug
+	 * @param string $objective
+	 * @return string
+	 */
+	private function title_for( $agent_slug, $objective ) {
+		$obj = $this->excerpt_for( $objective );
+		$who = '' !== $agent_slug ? $agent_slug : 'agent';
+		return trim( $who . ' — ' . $obj );
+	}
+
+	/**
+	 * @param string $objective
+	 * @return string
+	 */
+	private function excerpt_for( $objective ) {
+		$objective = trim( (string) $objective );
+		if ( strlen( $objective ) <= 120 ) {
+			return $objective;
+		}
+		return rtrim( substr( $objective, 0, 117 ) ) . '…';
+	}
+
+	/**
+	 * Render the human-readable transcript body.
+	 *
+	 * @param array $run
+	 * @return string
+	 */
+	private function render_body( array $run ) {
+		$lines   = array();
+		$lines[] = '# Transcript';
+		$lines[] = '';
+		$lines[] = '- Agent: ' . (string) ( $run['agent_slug'] ?? '' );
+		$lines[] = '- Objective: ' . (string) ( $run['objective'] ?? '' );
+		$lines[] = '- Outcome: ' . (string) ( $run['outcome'] ?? '' );
+		$lines[] = '';
+
+		foreach ( (array) ( $run['turns'] ?? array() ) as $turn ) {
+			$n         = (int) ( $turn['turn'] ?? 0 );
+			$lines[]   = '## Turn ' . $n;
+			$requested = implode( ', ', (array) ( $turn['requested'] ?? array() ) );
+			$executed  = implode( ', ', (array) ( $turn['executed'] ?? array() ) );
+			if ( '' !== ( $turn['text'] ?? '' ) ) {
+				$lines[] = (string) $turn['text'];
+			}
+			if ( '' !== $requested ) {
+				$lines[] = '- requested: ' . $requested;
+			}
+			if ( '' !== $executed ) {
+				$lines[] = '- executed: ' . $executed;
+			}
+			foreach ( (array) ( $turn['denials'] ?? array() ) as $denial ) {
+				$lines[] = '- denied: ' . (string) ( $denial['ability'] ?? '' )
+					. ' (' . (string) ( $denial['reason'] ?? '' ) . ')';
+			}
+			$lines[] = '';
+		}
+
+		if ( '' !== ( $run['final_text'] ?? '' ) ) {
+			$lines[] = '## Final';
+			$lines[] = (string) $run['final_text'];
+		}
+
+		return implode( "\n", $lines ) . "\n";
+	}
+}

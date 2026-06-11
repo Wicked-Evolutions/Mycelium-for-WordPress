@@ -10,6 +10,69 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage 7a (Arc 3 opens): the TurnEngine — the agent loop on the WordPress AI Client (issue #19)
+
+Arc 3 opens. The TurnEngine is the loop that makes Mycelium an operator rather
+than a registry. It COMPOSES the surfaces Arcs 1+2 built — it adds no storage, no
+registered abilities, no second observability path. Its power is what it wires
+together (`src/Loop/`).
+
+**The loop (`TurnEngine::run( array $agent, string $objective, TurnContext $ctx )`).**
+1. ASSEMBLE the prompt: the agent's role (system instruction) + the bodies of the
+   agent's assigned skills (fetched by slug from the Knowledge Layer and injected
+   verbatim — the skill IS the procedure) + the caller-supplied memory context
+   (the MemoryClasses lens slices; the engine treats them as opaque and does not
+   query memory itself — the lens is the read surface). The model is offered ONLY
+   the agent's resolved scope.
+2. CALL the model through a `ProviderSeam` (the one model-call seam).
+3. DISPATCH each requested tool call: it MUST be in the agent's resolved scope
+   (`Agent::resolve_scope()`, deny-wins, wildcards expanded against the live
+   registry) — out-of-scope is a typed denial recorded in the trace and NEVER
+   executed; it then passes the `ApprovalGate`; only then is it executed THROUGH
+   `wp_get_ability()->execute()` — the registry path, the ONLY execution path
+   (PRINCIPLES 1/3). The kernel `ActivityListener` fires inside that call, so the
+   execution is captured at the inside door for free.
+4. FEED the result (or the typed denial, so the model can adapt) back, and LOOP
+   until the model produces a final answer or the `BudgetMeter` stops the run.
+5. RECORD a `TurnTrace` through the existing `Observability\Sink` (a `loop.turn`
+   boundary event — the loop-level signal the per-ability listener cannot see:
+   model, requested vs executed abilities, denials, timing) and persist a
+   `transcript` document.
+
+**Seams (where 7b/7c plug in — built, not their features).**
+- `ProviderSeam` — `FakeProvider` (scripted, for tests) + `WpAiClientProvider`, a
+  thin adapter over `wp_ai_client_prompt()` compiled against the documented AI
+  Client API (`docs/GROUND-TRUTH-wp-ai-client.md`), **gated on
+  `function_exists('wp_ai_client_prompt')`**: on WordPress 6.9 it reports
+  unavailable and `generate()` returns a typed `mycelium_ai_client_unavailable`
+  error — never a fatal. Verified statically against the cloned SDK; no WordPress
+  7.0 runtime in this lane.
+- `ApprovalGate` + `DefaultApprovalGate` — the 7a posture is deny-writes-default:
+  reads (annotation `readonly=true`) flow; writes/destructive/unannotated DEFER,
+  and since 7a ships no approver a DEFER is a recorded denial-for-now (conservative:
+  when in doubt, deny and record). 7b ("approvals-with-memory") replaces the gate;
+  the engine does not change.
+- `BudgetMeter` + `TurnCapMeter` — the 7a budget is a hard turn-count cap only
+  (default 8, ceiling 50); no cost/token metering (that is 7b). The loop never runs
+  past the cap.
+- `TranscriptSink` + `TranscriptStore` — the run's transcript persisted as a
+  `transcript` doc_type over `kl_documents` (same pattern as skill/agent — **no new
+  tables**): session id, agent slug, objective, per-turn summaries, final text, and
+  `activity_ids` linkage into `kl_activity` (the inside-door rows the listener wrote
+  for this run's executions). Round-trip-safe metadata. Persistence is optional and
+  gated — a transcript that cannot be stored is reported in the result, never fatal.
+
+**No new registered abilities, no new tables.** The engine is internal (a library
+the cockpit / job runner in 7c instantiates); the abilities to DRIVE it ship with
+7c's surface. `transcript` added to `Document::TYPES`.
+
+**Test stub change (`tests/stubs/wordpress-stubs.php`).** `Myc_Test_Ability` gained
+a real `execute()` that mirrors `WP_Ability::execute()` (fires the before/after
+hooks around the registered callback), plus `get_name`/`get_description`/
+`get_input_schema`. The engine calls `$ability->execute()` exactly as production
+does; `myc_test_execute_ability()` now delegates to it — one execution path, one
+set of hook firings, so the existing ActivityListener tests are unchanged.
+
 ### Fixed — Stage 7a pre-step: Stage 6 contract pre-freeze items (issue #18 F1 + F3)
 
 - **F1 — quote-aware flow-sequence parse (`src/AbilitiesForAI/Knowledge/Frontmatter.php`).**

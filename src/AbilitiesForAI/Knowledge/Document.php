@@ -34,6 +34,10 @@ class Document {
 		'course',
 		'template',
 		'config',
+		// Arc 3 / Stage 7a — a TurnEngine run's transcript. Same kl_documents
+		// model as skill/agent (no new tables): session id, agent slug, objective,
+		// turn summaries, and linkage ids into kl_activity, all in metadata.
+		'transcript',
 	);
 
 	/**
