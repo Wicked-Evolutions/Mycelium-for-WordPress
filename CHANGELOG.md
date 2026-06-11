@@ -10,6 +10,101 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Abilities MCP Adapter subsystem: the security boundary (Stage 3)
+
+The **Abilities MCP Adapter v1.4.9** moved into Mycelium as the internal
+connection / security subsystem, with the hard OAuth + transport boundary
+preserved exactly (merge-seams plan Stage 3; PRINCIPLES.md Principle 3 — the
+adapter projects the WordPress registry, never redefines it).
+
+> **Implementation-accepted is NOT Stage-3-accepted.** This entry records the
+> static + unit + harness acceptance only. **Final Stage 3 acceptance is gated on
+> the live runtime pass** (ledger Slot 14): a full-stack test site must validate
+> the activation tables, the `/.well-known/*` endpoints, the
+> token/register/revoke routes, MCP protocol negotiation, **EXISTING-token
+> validation** (live tokens issued against the standalone adapter must keep
+> validating against the moved subsystem), and one safe ability execution through
+> the adapter. Until that live pass exists, "harness green" must not be read as
+> "the security boundary is proven in production."
+
+- **108 source files moved byte-identical** into `src/McpAdapter/**`, with the
+  `WickedEvolutions\McpAdapter\` namespace **preserved byte-for-byte** (only the
+  PSR-4 base dir changed: `src/` → `src/McpAdapter/`; a second PSR-4 prefix is
+  declared in `composer.json` and in the `mycelium.php` spl fallback). The two
+  CSS assets moved to `includes/mcp-adapter/assets/`. **Zero files diverged from
+  the source** (108/108 src + 2/2 assets md5-identical).
+- **Dead code NOT moved:** `src/Plugin.php` (the legacy singleton — nothing
+  references the `WickedEvolutions\McpAdapter\Plugin` class; the boot path is
+  procedural). The EDD/FluentCart license-manager + updater (`includes/`) and the
+  dev `bin/rate-limit-burst.php` are also not moved — the license seam is deferred
+  per ledger Slot 3, the same posture as the Fluent license-manager-seam.
+- **Boot wiring** lives in the one deliberately-diverged file
+  `includes/mcp-adapter.php` (bootstrap glue replacing the standalone plugin-root
+  `abilities-mcp-adapter.php`), invoked at the `mycelium.php` step-7 subsystem
+  seam after the active-sibling guard boots:
+  - **OAuth boots early and independently**, exactly as the standalone did —
+    `AuthorizationServer::boot()` runs synchronously, registering DB migration
+    (`plugins_loaded:10`), pre-WP discovery + `/oauth/authorize` route
+    interception (`init` priority 0), the register/token/revoke REST routes
+    (`rest_api_init`), and bearer auth narrowed to the MCP resource endpoint
+    (`determine_current_user:20`).
+  - **The MCP server is built strictly AFTER registry population** —
+    `McpAdapter::instance()` on `plugins_loaded` defers server construction to the
+    synthetic `mcp_adapter_init` action it fires from `rest_api_init:15`,
+    untouched.
+  - **Setting-gated, default ON** — the `mycelium_mcp_connection_enabled` option
+    (and same-named filter) gates the subsystem; default ON matches the standalone
+    plugin's behavior. The gate is read AFTER the sibling-guard snapshot.
+- **The active-sibling guard is the double-boot guarantee.** When a real
+  standalone Abilities MCP Adapter is still active (it defined
+  `ABILITIES_MCP_ADAPTER_VERSION` at its own boot, before Mycelium's guard
+  snapshotted), `should_register()` is false and the whole subsystem boot is a
+  clean no-op — **no second `AuthorizationServer::boot()`** (no double OAuth route
+  interception, no double bearer filter) and **no second `maybe_run_migration()`**
+  (no double `dbDelta` over the four `kl_oauth_*` tables). The adapter move defines
+  `ABILITIES_MCP_ADAPTER_VERSION` as a compat constant (the byte-faithful
+  asset-URL builders reference it) — the same self-deadlock class the Fluent move
+  hit; both orders are proven in `tests/Unit/SiblingGuardTest.php` (the binding
+  pre-step). The compat constants are defined only AFTER the guard snapshot.
+- **Byte-preserved public contracts (the do-not-break core — live tokens are
+  bound to these):** the four `kl_oauth_*` tables + the `abilities_oauth_db_version`
+  1.2.0 schema; the three `/.well-known/*` discovery endpoints + the
+  `/wp-json/mcp/oauth/{register,token,revoke}` routes + the pre-WP
+  `/oauth/authorize`; the default-server route
+  `/wp-json/mcp/abilities-mcp-adapter-default-server` (the resource the bearer
+  token is `hash_equals`-bound to); the C-1 bearer narrowing; redaction as the
+  last-step boundary (schemas never redacted); `SUPPORTED_VERSIONS`
+  `['2025-06-18', '2025-11-25']`. `oauth-contracts.json` is the fixture — verified
+  present in the moved subsystem by a static extraction (`check_oauth`
+  `checked=19 missing=0`).
+- **The 12 control-plane abilities** (5 `mcp-adapter/*` meta-tools + 7
+  `settings/*` redaction/bucket-safety) register through the subsystem as today;
+  scoped diff vs `adapter-abilities.json` is zero-drift
+  (`checked=12 missing=0 changed=0 added=0`).
+- **Test suite ported in full** — the alpha's 93 unit test files moved
+  byte-identical to `tests/Adapter/Unit/` (1052 tests / 2689 assertions, exit 0),
+  on the alpha's rich stub bootstrap (`tests/Adapter/bootstrap.php`, two path
+  lines adjusted for the moved layout). A separate `phpunit-adapter.xml.dist`
+  testsuite + CI job runs them (the kernel `Unit` suite keeps its minimal stubs).
+  `yoast/phpunit-polyfills ^2.0` added to `require-dev` (30 tests extend its
+  TestCase — added rather than rewriting 30 byte-faithful files). The
+  typed-construction posture per ledger Slot 10 is honored: the subsystem carries
+  its own thin typed layer; **no `php-mcp-schema` dependency was taken**.
+
+#### Known issues — inherited adapter schema defects (flagged, shipped as-is)
+
+The strict draft-2020-12 schema gate over the 12 emitted abilities is BLOCKING
+and PASSES with **two allowlisted NOTICEs**, both **inherited** Abilities MCP
+Adapter v1.4.9 shipped-source defects (byte-identical to source, **not introduced
+by the move**): `settings/exempt-ability-from-bucket3` and
+`settings/remove-default-bucket3-keyword` declare `output_schema.properties.options`
+as `type: array` without `items` (`SettingsAbilities.php:475` and `:606`). Ticketed
+**`abilities-mcp-adapter#147`**. The abilities ship byte-as-is; the gate is
+correct; never blanket-non-blocked, never adapted. Any new or non-allowlisted
+invalid schema FAILs the build. One inherited PHPUnit-10 deprecation also ships
+as-is: `Bucket3EmailFamilyTest::emailFamilyVariantProvider()` is a non-static data
+provider (a PHPUnit-11 forward-compat notice, not a failure — the suite exits 0).
+
 ### Added — third-party vendor suites: Astra, Spectra, Presto Player, SureCart (Stage 2.3)
 
 The four Abilities for AI **third-party vendor suites** (v1.9.5) moved into
