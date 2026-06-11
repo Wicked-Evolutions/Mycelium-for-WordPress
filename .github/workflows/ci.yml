@@ -256,7 +256,7 @@ jobs:
       # BLOCKING with the pinned known-failures allowlist (issue #9 F1).
       # dump-suites.php seeds _meta.schema_allowlist with the ONE inherited
       # shipped-source schema defect — presto-player/update-setting (value.oneOf[4]
-      # is array-typed without `items`; abilities-for-ai#PENDING-TICKET). It passes
+      # is array-typed without `items`; abilities-for-ai#179). It passes
       # as a NOTICE; ANY new or non-allowlisted invalid schema FAILs the build. The
       # ability ships byte-as-is; the gate is correct; never blanket-non-blocked,
       # never adapted.
