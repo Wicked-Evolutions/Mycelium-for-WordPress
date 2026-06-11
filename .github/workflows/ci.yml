@@ -291,3 +291,73 @@ jobs:
         run: |
           python3 contracts/bin/check_schemas.py /tmp/suites-emit.json \
             --fixture contracts/fixtures/afa-abilities.json
+
+  adapter-move:
+    name: Abilities MCP Adapter subsystem move (Stage 3) verification
+    runs-on: ubuntu-latest
+    needs: [unit-tests, adapter-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-progress
+
+      # Register the 12 adapter control-plane abilities (5 mcp-adapter/* meta-tools
+      # + 7 settings/*) through the MOVED subsystem (src/McpAdapter/) and dump the
+      # emitted registry as a candidate snapshot.
+      - name: Dump the 12 emitted adapter abilities
+        run: php tests/tools/dump-adapter.php > /tmp/adapter-emit.json
+
+      # Zero-drift scoped diff vs adapter-abilities.json (the 12-slug contract; the
+      # mcp-adapter category is not detection-guarded, so all 12 are always required).
+      - name: Scoped ability diff (zero drift across the 12)
+        run: |
+          python3 contracts/bin/check_abilities.py /tmp/adapter-emit.json \
+            --fixture contracts/fixtures/adapter-abilities.json
+
+      # Meta-shape over the 12: any compiled/replaces live only under the namespaced
+      # bucket, never top-level (issue #7 F1).
+      - name: Meta-shape over the 12 emitted abilities
+        run: |
+          python3 contracts/bin/check_meta_shape.py /tmp/adapter-emit.json \
+            --fixture contracts/fixtures/meta-contracts.json
+
+      # Strict draft-2020-12 schema gate over the 12 emitted schemas, BLOCKING with
+      # the pinned known-failures allowlist (issue #9 F1). dump-adapter.php seeds
+      # _meta.schema_allowlist with the TWO inherited shipped-source schema defects —
+      # settings/exempt-ability-from-bucket3 and settings/remove-default-bucket3-keyword
+      # (output_schema.properties.options is array-typed without `items`;
+      # abilities-mcp-adapter#147). They pass as NOTICEs; ANY new or non-allowlisted
+      # invalid schema FAILs the build. The abilities ship byte-as-is; the gate is
+      # correct; never blanket-non-blocked, never adapted.
+      - name: Schema gate over the 12 emitted abilities (allowlisted, BLOCKING)
+        run: |
+          python3 contracts/bin/check_schemas.py /tmp/adapter-emit.json \
+            --fixture contracts/fixtures/adapter-abilities.json
+
+      # Static extraction of the OAuth/MCP transport surface FROM the moved
+      # subsystem (reflection on McpResourcePath/InitializeHandler constants +
+      # targeted source parse of AuthorizationServer/DiscoveryEndpoints/HttpTransport),
+      # then check_oauth verifies every preserved-contract item is present: the four
+      # kl_oauth_* tables, the abilities_oauth_db_version 1.2.0 option, the three
+      # /.well-known/* discovery endpoints, the OAuth REST endpoints + the pre-WP
+      # /oauth/authorize, the MCP endpoint + methods, the advertised RFC 8414
+      # metadata, and SUPPORTED_VERSIONS ['2025-06-18','2025-11-25'].
+      - name: Extract the moved OAuth/MCP surface (static)
+        run: php tests/tools/extract-oauth-surface.php > /tmp/adapter-oauth.json
+
+      - name: OAuth/MCP surface presence (moved subsystem vs oauth-contracts.json)
+        run: |
+          python3 contracts/bin/check_oauth.py /tmp/adapter-oauth.json \
+            --fixture contracts/fixtures/oauth-contracts.json
