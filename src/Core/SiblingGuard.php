@@ -43,21 +43,44 @@ class SiblingGuard {
 	);
 
 	/**
+	 * The sibling decision, snapshotted once on first evaluation.
+	 *
+	 * The active-sibling decision is a per-request FACT, fixed at the moment the
+	 * guard is first consulted (boot). It must NOT flip mid-request — and that
+	 * matters concretely: the moved Abilities for Fluent Plugins suite defines a
+	 * `FLUENT_ABILITIES_VERSION` COMPAT constant (the byte-faithful boards +
+	 * security files reference it). That constant name is ALSO the standalone
+	 * plugin's sibling-detection signal. Without snapshotting, Mycelium defining
+	 * its own compat constant after boot would make the guard report a sibling
+	 * that isn't there and refuse to register its own abilities — a self-deadlock.
+	 * Snapshotting the decision once (before any Fluent compat constant is
+	 * defined) makes the guard robust: a constant Mycelium itself defines later
+	 * cannot retroactively flip the decision.
+	 *
+	 * @var string[]|null Null until first evaluated; then the frozen sibling list.
+	 */
+	private $sibling_snapshot = null;
+
+	/**
 	 * Names of the active sibling plugins detected on this host.
 	 *
-	 * Order follows the SIBLINGS declaration order — deterministic for the
-	 * notice text and for tests.
+	 * Evaluated once (live `defined()` scan) and snapshotted; subsequent calls
+	 * return the frozen result. Order follows the SIBLINGS declaration order —
+	 * deterministic for the notice text and for tests.
 	 *
 	 * @return string[] Full product names of active siblings (empty if none).
 	 */
 	public function active_siblings() {
-		$active = array();
-		foreach ( self::SIBLINGS as $constant => $name ) {
-			if ( defined( $constant ) ) {
-				$active[] = $name;
+		if ( null === $this->sibling_snapshot ) {
+			$active = array();
+			foreach ( self::SIBLINGS as $constant => $name ) {
+				if ( defined( $constant ) ) {
+					$active[] = $name;
+				}
 			}
+			$this->sibling_snapshot = $active;
 		}
-		return $active;
+		return $this->sibling_snapshot;
 	}
 
 	/**

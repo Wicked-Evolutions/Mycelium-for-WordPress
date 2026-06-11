@@ -124,4 +124,63 @@ class SiblingGuardTest extends TestCase {
 		// Oxford-style join for three names.
 		$this->assertStringContainsString( ', and Abilities MCP Adapter', $text );
 	}
+
+	// ── decision snapshot (issue #10 — Fluent compat-constant self-deadlock) ────
+
+	/**
+	 * The sibling decision is snapshotted on first evaluation and does NOT flip
+	 * mid-request. This is load-bearing for the Fluent suite move: the moved
+	 * Fluent suite defines a FLUENT_ABILITIES_VERSION COMPAT constant (the
+	 * byte-faithful boards + security files need it), and that name is ALSO the
+	 * standalone-sibling detection signal. The guard is consulted at boot BEFORE
+	 * the compat constant is defined; a define() AFTER that snapshot must not
+	 * retroactively make Mycelium detect itself as a sibling and refuse to
+	 * register its own abilities.
+	 *
+	 * Runs in a separate process so the define() does not leak.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_decision_snapshotted_before_compat_constant_defined() {
+		require_once dirname( __DIR__ ) . '/stubs/wordpress-stubs.php';
+
+		$guard = new SiblingGuard();
+
+		// No sibling at boot — snapshot taken here.
+		$this->assertTrue( $guard->should_register() );
+		$this->assertSame( array(), $guard->active_siblings() );
+
+		// Mycelium's own Fluent suite now defines the compat constant (same name
+		// as the sibling signal). The frozen decision must NOT flip.
+		define( 'FLUENT_ABILITIES_VERSION', '1.2.0' );
+
+		$this->assertTrue(
+			$guard->should_register(),
+			'A constant Mycelium defines AFTER the snapshot must not flip the decision '
+			. '(would self-deadlock the Fluent suite registration).'
+		);
+		$this->assertSame( array(), $guard->active_siblings() );
+		$this->assertFalse( $guard->has_active_sibling() );
+	}
+
+	/**
+	 * Conversely, a FRESH guard created AFTER the constant exists DOES detect the
+	 * sibling — the snapshot is per-instance, taken at that instance's first
+	 * evaluation. A real standalone sibling (which defines the constant at its
+	 * own boot, before Mycelium's guard is constructed) is still caught.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_fresh_guard_after_constant_detects_real_sibling() {
+		require_once dirname( __DIR__ ) . '/stubs/wordpress-stubs.php';
+		define( 'FLUENT_ABILITIES_VERSION', '1.2.0' );
+
+		$guard = new SiblingGuard(); // constructed AFTER the constant exists.
+
+		$this->assertTrue( $guard->has_active_sibling() );
+		$this->assertFalse( $guard->should_register() );
+		$this->assertSame( array( 'Abilities for Fluent Plugins' ), $guard->active_siblings() );
+	}
 }

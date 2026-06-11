@@ -93,6 +93,36 @@ class ModuleRegistryTest extends TestCase {
 		$this->assertFalse( $absent->is_active() );
 	}
 
+	public function test_callable_detection_resolves_via_predicate() {
+		// Callable detection (Stage 2.2 — the Fluent cross-module "any product
+		// active" rule). The predicate's bool return is the detection result.
+		$active   = new Module( 'on', array( 'detection' => array(
+			'type'     => 'callable',
+			'callback' => static function () {
+				return true;
+			},
+		) ) );
+		$inactive = new Module( 'off', array( 'detection' => array(
+			'type'     => 'callable',
+			'callback' => static function () {
+				return false;
+			},
+		) ) );
+		$this->assertTrue( $active->is_active() );
+		$this->assertFalse( $inactive->is_active() );
+		$this->assertSame( 'callable', $active->detection()['type'] );
+	}
+
+	public function test_callable_detection_without_callable_is_inactive() {
+		// A malformed callable detection (no usable callback) resolves inactive,
+		// never fatal — defensive, like the other detection types.
+		$m = new Module( 'bad', array( 'detection' => array(
+			'type'     => 'callable',
+			'callback' => 'this_is_not_a_callable_function_name',
+		) ) );
+		$this->assertFalse( $m->is_active() );
+	}
+
 	// ── registry state surface ──────────────────────────────────────────────────
 
 	public function test_register_and_get() {

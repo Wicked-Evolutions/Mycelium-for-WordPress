@@ -53,8 +53,14 @@ class Module {
 
 	/**
 	 * @var array|null Detection shape, or null for always-active modules. Keys:
-	 *   - 'type' string  'constant' (default, preferred) or 'class'.
-	 *   - 'name' string  The constant name or fully-qualified class name.
+	 *   - 'type'     string    'constant' (default, preferred), 'class', or 'callable'.
+	 *   - 'name'     string    The constant name or fully-qualified class name
+	 *                          (constant/class types).
+	 *   - 'callback' callable  A predicate returning bool (callable type) — for
+	 *                          detection rules that are not a single constant or
+	 *                          class, e.g. the Fluent cross-module "any product
+	 *                          active" rule. Constants stay preferred; callable
+	 *                          is reserved for genuinely composite rules.
 	 */
 	private $detection;
 
@@ -131,6 +137,16 @@ class Module {
 			return array(
 				'type' => 'constant',
 				'name' => $detection,
+			);
+		}
+		// Callable detection: a composite predicate (e.g. the Fluent cross-module
+		// "any product active" rule). Carried as DATA the registry resolves the
+		// same way as constant/class detection.
+		if ( is_array( $detection ) && 'callable' === ( $detection['type'] ?? null )
+			&& isset( $detection['callback'] ) ) {
+			return array(
+				'type'     => 'callable',
+				'callback' => $detection['callback'],
 			);
 		}
 		if ( is_array( $detection ) && isset( $detection['name'] ) ) {
@@ -211,6 +227,10 @@ class Module {
 	public function is_active() {
 		if ( null === $this->detection ) {
 			return true;
+		}
+		if ( 'callable' === $this->detection['type'] ) {
+			$callback = $this->detection['callback'];
+			return is_callable( $callback ) ? (bool) $callback() : false;
 		}
 		if ( 'class' === $this->detection['type'] ) {
 			return class_exists( $this->detection['name'] );
