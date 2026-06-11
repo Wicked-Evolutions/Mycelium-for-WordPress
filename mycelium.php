@@ -122,6 +122,31 @@ if ( ! function_exists( 'mycelium_module_registry' ) ) {
 	}
 }
 
+// ── 4a. Passive observability (activity + boundary listeners) ────────────────
+// A kernel service: listeners on core's wp_before/after_execute_ability and the
+// MCP Adapter's mcp_adapter_boundary_event, handing captured events to a
+// pluggable Sink. Stage 1 defaults to the NullSink (discard) — no tables, no
+// REST, no UI. The kl_activity table sink arrives with the Knowledge Layer move
+// (Arc 2) and swaps in here via the filter WITHOUT touching the listeners.
+add_action(
+	'plugins_loaded',
+	static function () {
+		/**
+		 * The observability sink. Default NullSink discards events; Arc 2 returns
+		 * the kl_activity table sink. Must implement Observability\Sink.
+		 *
+		 * @param \WickedEvolutions\Mycelium\Observability\Sink $sink
+		 */
+		$sink = apply_filters(
+			'mycelium_observability_sink',
+			new \WickedEvolutions\Mycelium\Observability\NullSink()
+		);
+
+		( new \WickedEvolutions\Mycelium\Observability\ActivityListener( $sink ) )->register();
+	},
+	5
+);
+
 // ── 4b. Active-sibling guard (light coexistence) ─────────────────────────────
 // Mycelium consolidates three standalone plugins; users uninstall the old ones.
 // If any is still active, Mycelium must NOT register its abilities/categories —
