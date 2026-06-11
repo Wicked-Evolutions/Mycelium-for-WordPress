@@ -10,6 +10,28 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage 7a pre-step: Stage 6 contract pre-freeze items (issue #18 F1 + F3)
+
+- **F1 — quote-aware flow-sequence parse (`src/AbilitiesForAI/Knowledge/Frontmatter.php`).**
+  The serializer already quotes list items carrying a comma (`serialize_scalar`'s
+  `$in_flow` branch) so the `[a, b]` flow shape stays unambiguous; the parser's
+  naive `explode(',', …)` split the quoted item back into corrupted fragments —
+  the one shape where the round-trip was not an exact inverse. `parse_flow_sequence`
+  now defers item-splitting to `split_flow_items`, a quote-tracking walk that
+  treats a comma as a separator only when no single/double quote is open. Quoting
+  and item-splitting are now one concern each (scalar() still strips the matched
+  outer quote). Proven by a fixpoint test — `serialize(parse(serialize(fm)))` equals
+  `serialize(fm)` byte-for-byte for a comma-bearing quoted list item — plus a
+  single-quoted variant case. Narrow reachability (slugs never carry commas;
+  free-text `tags` can), so this corrects the Obsidian-compatibility promise
+  without touching shipped seed content.
+- **F3 — `status` default as a schema key on `skills/list` + `agents/list`.**
+  Both abilities documented "Default: active." in description text but omitted the
+  `'default' => 'active'` schema key that `knowledge/list` carries. Added so the
+  default is contracted, not just narrated — matching the sibling idiom exactly.
+  (F2 / ledger Slot 15 — output_schema richness — awaits J; the 14 authored
+  abilities are left as built, no output_schemas added.)
+
 ### Added — Stage 6 (Arc 2 closes): Skills + Agents as first-class stored assets + management abilities (issue #17)
 
 The final Arc 2 stage, and the FIRST lane authoring genuinely-new product surface

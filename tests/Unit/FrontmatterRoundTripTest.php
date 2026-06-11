@@ -76,6 +76,41 @@ class FrontmatterRoundTripTest extends TestCase {
 		$this->assertSame( 'body', $parsed['body'] );
 	}
 
+	public function test_comma_bearing_quoted_list_item_round_trips_fixpoint() {
+		// Issue #18 F1: a free-text tag containing a comma. The serializer quotes
+		// it to protect the `[a, b]` shape; the parser must split on the OUTER
+		// comma only and read the quoted item whole. Proven as a fixpoint: the
+		// serialized form, parsed and re-serialized, equals itself byte-for-byte.
+		$fm = array(
+			'name' => 'x',
+			'tags' => array( 'one, two', 'three' ),
+		);
+
+		$serialized = Frontmatter::serialize( $fm, "body\n" );
+		// The comma-bearing item is quoted; the plain one is not.
+		$this->assertStringContainsString( '"one, two"', $serialized );
+		$this->assertStringContainsString( 'tags: ["one, two", three]', $serialized );
+
+		// Parse reads the list back as TWO items, not three corrupted fragments.
+		$reparsed = Frontmatter::parse( $serialized );
+		$this->assertSame(
+			array( 'one, two', 'three' ),
+			$reparsed['frontmatter']['tags'],
+			'Quote-aware split must preserve the comma-bearing item as a single value.'
+		);
+
+		// Fixpoint: serialize(parse(serialize(fm))) === serialize(fm).
+		$reserialized = Frontmatter::serialize( $reparsed['frontmatter'], $reparsed['body'] );
+		$this->assertSame( $serialized, $reserialized, 'Round-trip is a fixpoint for comma-bearing quoted items.' );
+	}
+
+	public function test_single_quoted_comma_item_splits_correctly() {
+		// A single-quoted item carrying a comma (the alternate quote the serializer
+		// can emit when the value contains a double quote) splits on the outer comma.
+		$parsed = Frontmatter::parse( "---\ntags: ['a, b', c]\n---\nbody" );
+		$this->assertSame( array( 'a, b', 'c' ), $parsed['frontmatter']['tags'] );
+	}
+
 	public function test_typed_scalars_round_trip() {
 		// pinned: true, use_count: 0 — bool + int survive the round-trip as types.
 		$parsed = Frontmatter::parse( "---\npinned: true\nuse_count: 0\nnote: null\n---\nb" );

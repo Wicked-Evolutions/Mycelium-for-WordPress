@@ -58,7 +58,7 @@ add_action(
 				'input_schema' => array(
 					'type'       => 'object',
 					'properties' => array(
-						'status'   => array( 'type' => 'string', 'description' => 'Filter by status (active, draft, seed, archived, all). Default: active.' ),
+						'status'   => array( 'type' => 'string', 'description' => 'Filter by status (active, draft, seed, archived, all). Default: active.', 'default' => 'active' ),
 						'search'   => array( 'type' => 'string', 'description' => 'Search title and excerpt.' ),
 						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.' ),
 						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.' ),

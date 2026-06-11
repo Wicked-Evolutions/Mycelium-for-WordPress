@@ -222,12 +222,55 @@ class Frontmatter {
 		if ( '' === $inner ) {
 			return array();
 		}
-		$parts = explode( ',', $inner );
-		$out   = array();
-		foreach ( $parts as $p ) {
+		$out = array();
+		foreach ( self::split_flow_items( $inner ) as $p ) {
 			$out[] = self::scalar( trim( $p ) );
 		}
 		return $out;
+	}
+
+	/**
+	 * Split a flow-sequence body on commas that sit OUTSIDE quotes.
+	 *
+	 * The serializer quotes any list item carrying a comma (serialize_scalar's
+	 * `$in_flow` branch) so the `[a, b]` shape stays unambiguous. The naive inverse
+	 * — `explode(',', …)` — corrupts those items by splitting inside the quotes.
+	 * This walks the string char by char, tracking an open single/double quote and
+	 * only treating a comma as a separator when no quote is open. A matched outer
+	 * quote on an item is left intact here; scalar() strips it (the same path used
+	 * for any quoted scalar), so quoting and item-splitting stay one concern each.
+	 *
+	 * @param string $inner The text between the `[` and `]`.
+	 * @return string[] Raw item tokens (still possibly quote-wrapped/space-padded).
+	 */
+	private static function split_flow_items( $inner ) {
+		$items = array();
+		$buf   = '';
+		$quote = '';
+		$len   = strlen( $inner );
+		for ( $j = 0; $j < $len; $j++ ) {
+			$ch = $inner[ $j ];
+			if ( '' !== $quote ) {
+				$buf .= $ch;
+				if ( $ch === $quote ) {
+					$quote = '';
+				}
+				continue;
+			}
+			if ( '"' === $ch || "'" === $ch ) {
+				$quote = $ch;
+				$buf  .= $ch;
+				continue;
+			}
+			if ( ',' === $ch ) {
+				$items[] = $buf;
+				$buf     = '';
+				continue;
+			}
+			$buf .= $ch;
+		}
+		$items[] = $buf;
+		return $items;
 	}
 
 	/**
