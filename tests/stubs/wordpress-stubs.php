@@ -106,6 +106,25 @@ if ( ! function_exists( 'wp_get_abilities' ) ) {
 	}
 }
 
+// In-memory registered ability categories. wp_register_ability_category()
+// records the args so tests can assert exactly which categories the module
+// registry emitted (and in what order).
+$_wp_registered_ability_categories = array();
+
+if ( ! function_exists( 'wp_register_ability_category' ) ) {
+	function wp_register_ability_category( $slug, $args = array() ) {
+		global $_wp_registered_ability_categories;
+		$_wp_registered_ability_categories[ $slug ] = $args;
+		return true;
+	}
+}
+if ( ! function_exists( 'wp_get_ability_categories' ) ) {
+	function wp_get_ability_categories() {
+		global $_wp_registered_ability_categories;
+		return $_wp_registered_ability_categories;
+	}
+}
+
 // current_user_can() — returns true by default; tests can override via
 // $GLOBALS['_test_user_caps'] (array of allowed capability strings).
 if ( ! function_exists( 'current_user_can' ) ) {

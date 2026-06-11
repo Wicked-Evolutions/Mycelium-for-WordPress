@@ -86,34 +86,85 @@ if ( file_exists( $mycelium_compat ) ) {
 // ── 4. Host services ─────────────────────────────────────────────────────────
 // Permission store (Slot 5) and license manager arrive as injected gate
 // callables in later stages. Seam reserved; nothing to boot yet.
+//
+// The central module registry IS a host service — manifests register into it
+// (later stages add the merged module set), and it drives the two-phase
+// WordPress Abilities API registration below. A single shared instance is the
+// source of detection/enabled state for the cockpit + permission store.
+if ( ! function_exists( 'mycelium_module_registry' ) ) {
+	/**
+	 * The shared Core\ModuleRegistry instance.
+	 *
+	 * Later stages register their Module manifests here on
+	 * `mycelium_register_modules`. The registry resolves detection at runtime
+	 * and drives category + ability registration in the two phases below.
+	 *
+	 * @return \WickedEvolutions\Mycelium\Core\ModuleRegistry
+	 */
+	function mycelium_module_registry() {
+		static $registry = null;
+		if ( null === $registry ) {
+			$registry = new \WickedEvolutions\Mycelium\Core\ModuleRegistry();
+
+			/**
+			 * Fires once, when the shared module registry is first built.
+			 *
+			 * Manifest-owning code registers its Module instances on this action:
+			 *   add_action( 'mycelium_register_modules', function ( $registry ) {
+			 *       $registry->register( new Module( 'crm', array( ... ) ) );
+			 *   } );
+			 *
+			 * @param \WickedEvolutions\Mycelium\Core\ModuleRegistry $registry
+			 */
+			do_action( 'mycelium_register_modules', $registry );
+		}
+		return $registry;
+	}
+}
 
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
-// Categories MUST register before the abilities that reference them. The merged
-// category manifest (category derivation as DATA, not string manipulation)
-// hooks here in a later stage.
+// Phase 1 of the two-phase discipline. Categories MUST register before the
+// abilities that reference them (WordPress silently drops abilities whose
+// category was never registered). The module registry registers each DETECTED
+// module's categories with per-module detection guards — category slugs are
+// manifest DATA, never derived from a module slug by string manipulation.
 add_action(
 	'wp_abilities_api_categories_init',
 	static function () {
+		mycelium_module_registry()->register_categories();
+
 		/**
-		 * Fires when Mycelium registers its ability categories.
+		 * Fires after Mycelium registers its module categories.
 		 *
-		 * Seam: the merged category manifest hooks here in a later stage.
+		 * Seam: code that registers categories outside the manifest model (very
+		 * rare — prefer a Module manifest) hooks here, still inside Phase 1.
 		 */
 		do_action( 'mycelium_register_categories' );
 	}
 );
 
 // ── 6. Abilities (wp_abilities_api_init) ─────────────────────────────────────
+// Phase 2 of the two-phase discipline. By this hook every detected module's
+// categories are already registered (Phase 1 above), so abilities referencing
+// them are never silently dropped. The shared module registry is passed to
+// listeners so each module registers its abilities only when detected, each
+// driving a Core\Registrar instance.
 add_action(
 	'wp_abilities_api_init',
 	static function () {
 		/**
 		 * Fires when Mycelium registers its abilities.
 		 *
-		 * Seam: the merged ability modules hook here in a later stage, each
-		 * driving a Core\Registrar instance.
+		 * Seam: the merged ability modules hook here in a later stage. The shared
+		 * registry is passed so a module can gate on its own detection:
+		 *   add_action( 'mycelium_register_abilities', function ( $registry ) {
+		 *       if ( ! $registry->is_detected( 'crm' ) ) { return; }
+		 *       // ... drive a Core\Registrar for the crm module.
+		 *   } );
+		 *
+		 * @param \WickedEvolutions\Mycelium\Core\ModuleRegistry $registry
 		 */
-		do_action( 'mycelium_register_abilities' );
+		do_action( 'mycelium_register_abilities', mycelium_module_registry() );
 	}
 );
 
