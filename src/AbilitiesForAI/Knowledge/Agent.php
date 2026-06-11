@@ -1,0 +1,383 @@
+<?php
+/**
+ * Knowledge Layer — Agent stored asset + scope resolution (Stage 6).
+ *
+ * An Agent is a stored definition binding a role, an ability scope, assigned
+ * skills, and an approval policy. Stored in kl_documents under doc_type `agent`
+ * (no new tables — PRINCIPLES elegant-minimal). The five proven agent modes
+ * (Diagnostician, Publisher, Designer, Maintainer, Operator — the dev2
+ * knowledge/boot set) ship as the bundled starter library (provenance
+ * `bundled`).
+ *
+ * ── The Agent shape (frozen public contract; issue #17) ───────────────────────
+ *   name              kebab slug (the document slug)
+ *   role              persona / purpose prose (also the document body)
+ *   allowed_abilities slugs and/or category wildcards (`content/*`)
+ *   denied_abilities  slugs and/or wildcards — DENY WINS
+ *   assigned_skills   skill slugs
+ *   approval_policy   auto | ask-on-write | ask-on-destructive | read-only
+ *   budget            placeholder { max_turns, max_cost } — enforcement is Arc 3
+ *   surfaces          admin | frontend | mcp (list)
+ *   wp_user_binding   OPTIONAL WordPress user ID (see docs/ design note)
+ *
+ * ── resolve_scope() is the acceptance ─────────────────────────────────────────
+ * A PURE function: given allowed + denied patterns and the live registry's known
+ * slugs, it returns the concrete allowed ability-slug set = (allowed minus
+ * denied), with `content/*` category wildcards expanded against the registry,
+ * deny winning over allow, and unknown literal slugs flagged (reported, never
+ * silently dropped). NO runtime enforcement in this lane — Arc 3 wires the
+ * resolved set into the loop. The function takes the known-slug set as an
+ * argument so it is testable without a live WordPress (the live wiring passes
+ * `array_keys( wp_get_abilities() )`).
+ *
+ * Copyright (C) 2026 Influencentricity | Wicked Evolutions
+ * License: GPL-2.0-or-later
+ *
+ * @package WickedEvolutions\AbilitiesForAI\Knowledge
+ */
+
+namespace WickedEvolutions\AbilitiesForAI\Knowledge;
+
+defined( 'ABSPATH' ) || exit;
+
+class Agent {
+
+	const DOC_TYPE = 'agent';
+
+	/** Valid approval-policy values (frozen). */
+	const APPROVAL_POLICIES = array( 'auto', 'ask-on-write', 'ask-on-destructive', 'read-only' );
+
+	/** Valid surface values (frozen). */
+	const SURFACES = array( 'admin', 'frontend', 'mcp' );
+
+	/** Valid provenance values (frozen — shared vocabulary with skills). */
+	const PROVENANCE = array( 'bundled', 'user', 'agent-created', 'hub' );
+
+	/**
+	 * Resolve an agent's concrete ability scope.
+	 *
+	 * PURE function (issue #17 acceptance). Semantics:
+	 *   1. Expand `allowed_abilities`: a literal slug stays itself (flagged
+	 *      `unknown` if not in $known_slugs); a `category/*` wildcard expands to
+	 *      every known slug whose first path segment equals `category`; a bare
+	 *      `*` expands to ALL known slugs.
+	 *   2. Expand `denied_abilities` the same way (literal or wildcard). A denied
+	 *      literal slug that is unknown is still honoured as a deny (deny is a
+	 *      constraint, not a grant — an unknown deny narrows nothing but is not an
+	 *      error and is not flagged unknown: it simply matches nothing).
+	 *   3. DENY WINS: the resolved set is (expanded-allowed minus expanded-denied).
+	 *   4. Unknown LITERAL allowed slugs are reported in `unknown` (a grant that
+	 *      points at a slug the registry does not know — surfaced, never silently
+	 *      kept in the resolved set).
+	 *
+	 * @param array    $allowed     allowed_abilities patterns (slugs + wildcards).
+	 * @param array    $denied      denied_abilities patterns (slugs + wildcards).
+	 * @param string[] $known_slugs Live-registry ability slugs.
+	 * @return array {
+	 *     @type string[] resolved  Concrete granted ability slugs (sorted, unique).
+	 *     @type string[] unknown   Allowed literal slugs not in the registry.
+	 *     @type string[] denied    Concrete denied ability slugs that took effect.
+	 * }
+	 */
+	public static function resolve_scope( array $allowed, array $denied, array $known_slugs ) {
+		$known = array_values( array_unique( array_map( 'strval', $known_slugs ) ) );
+		$known_index = array_fill_keys( $known, true );
+
+		$unknown      = array();
+		$allow_concrete = array();
+
+		foreach ( $allowed as $pattern ) {
+			$pattern = (string) $pattern;
+			if ( '' === $pattern ) {
+				continue;
+			}
+			$matched = self::expand_pattern( $pattern, $known, $known_index );
+			if ( null === $matched ) {
+				// A literal slug not in the registry: flag unknown, do not grant.
+				$unknown[] = $pattern;
+				continue;
+			}
+			foreach ( $matched as $slug ) {
+				$allow_concrete[ $slug ] = true;
+			}
+		}
+
+		$deny_concrete = array();
+		foreach ( $denied as $pattern ) {
+			$pattern = (string) $pattern;
+			if ( '' === $pattern ) {
+				continue;
+			}
+			$matched = self::expand_pattern( $pattern, $known, $known_index );
+			if ( null === $matched ) {
+				// Unknown literal deny matches nothing in the registry — still honour
+				// it as a deny against the allow set (in case allow contained that
+				// exact literal via a future-known path; here it removes that key).
+				$deny_concrete[ $pattern ] = true;
+				continue;
+			}
+			foreach ( $matched as $slug ) {
+				$deny_concrete[ $slug ] = true;
+			}
+		}
+
+		// DENY WINS.
+		$resolved = array();
+		foreach ( array_keys( $allow_concrete ) as $slug ) {
+			if ( ! isset( $deny_concrete[ $slug ] ) ) {
+				$resolved[] = $slug;
+			}
+		}
+
+		// Denied that actually took effect (intersection with what allow granted).
+		$effective_denied = array();
+		foreach ( array_keys( $deny_concrete ) as $slug ) {
+			if ( isset( $allow_concrete[ $slug ] ) ) {
+				$effective_denied[] = $slug;
+			}
+		}
+
+		sort( $resolved );
+		sort( $unknown );
+		sort( $effective_denied );
+
+		return array(
+			'resolved' => $resolved,
+			'unknown'  => array_values( array_unique( $unknown ) ),
+			'denied'   => $effective_denied,
+		);
+	}
+
+	/**
+	 * Expand one allow/deny pattern against the known-slug set.
+	 *
+	 * @param string   $pattern     A literal slug, a `category/*` wildcard, or `*`.
+	 * @param string[] $known       Known slugs (ordered).
+	 * @param array    $known_index slug => true index.
+	 * @return string[]|null Matched slugs, or null when the pattern is a LITERAL
+	 *                       slug that is not in the registry (caller flags unknown).
+	 */
+	private static function expand_pattern( $pattern, array $known, array $known_index ) {
+		// Bare `*` — every known slug.
+		if ( '*' === $pattern ) {
+			return $known;
+		}
+
+		// Category wildcard `category/*`.
+		if ( '/*' === substr( $pattern, -2 ) ) {
+			$category = substr( $pattern, 0, -2 );
+			$prefix   = $category . '/';
+			$out      = array();
+			foreach ( $known as $slug ) {
+				if ( 0 === strpos( $slug, $prefix ) ) {
+					$out[] = $slug;
+				}
+			}
+			// A wildcard that matches nothing is NOT unknown (the category may be
+			// absent on this host) — return an empty match, not null.
+			return $out;
+		}
+
+		// Literal slug.
+		if ( isset( $known_index[ $pattern ] ) ) {
+			return array( $pattern );
+		}
+		return null;
+	}
+
+	/**
+	 * Import an AGENT.md document into a Document::create()-ready data array.
+	 *
+	 * The body is the role prose. Frontmatter carries the scope/policy fields.
+	 * resolve_scope is computed at import so the resolved set + any unknown
+	 * allowed slugs are stored for the cockpit (and re-derivable at any time).
+	 *
+	 * @param string   $raw         Raw AGENT.md text.
+	 * @param string[] $known_slugs Live-registry ability slugs.
+	 * @param array    $overrides   Optional slug/title/provenance/status/source.
+	 * @return array Data array for Document::create() (doc_type preset to 'agent').
+	 */
+	public static function import( $raw, array $known_slugs = array(), array $overrides = array() ) {
+		$parsed = Frontmatter::parse( $raw );
+		$fm     = $parsed['frontmatter'];
+		$body   = $parsed['body'];
+
+		$slug = $overrides['slug']
+			?? ( isset( $fm['name'] ) ? (string) $fm['name'] : '' );
+		$slug = sanitize_title( $slug );
+
+		$title = $overrides['title']
+			?? ( isset( $fm['name'] ) ? ucwords( str_replace( '-', ' ', (string) $fm['name'] ) ) : $slug );
+		if ( '' === (string) $title ) {
+			$title = $slug;
+		}
+
+		$metadata = self::build_metadata( $fm, $known_slugs, $overrides );
+
+		return array(
+			'doc_type' => self::DOC_TYPE,
+			'slug'     => $slug,
+			'title'    => $title,
+			'excerpt'  => self::excerpt_from_role( $metadata['role'] ),
+			'content'  => $body,
+			'status'   => $overrides['status'] ?? 'active',
+			'source'   => $overrides['source'] ?? 'ai',
+			'metadata' => $metadata,
+		);
+	}
+
+	/**
+	 * Export a stored agent document back to a byte-faithful AGENT.md string.
+	 *
+	 * @param object|array $doc A Document row (object) or equivalent array.
+	 * @return string
+	 */
+	public static function export( $doc ) {
+		$doc      = (object) $doc;
+		$metadata = is_array( $doc->metadata ?? null ) ? $doc->metadata : array();
+		$body     = (string) ( $doc->content ?? '' );
+
+		$fm = self::frontmatter_from_metadata( $metadata );
+
+		return Frontmatter::serialize( $fm, $body );
+	}
+
+	/**
+	 * Build the metadata array stored in kl_documents.metadata for an agent.
+	 *
+	 * @param array    $fm          Parsed frontmatter.
+	 * @param string[] $known_slugs Live-registry ability slugs.
+	 * @param array    $overrides   Optional provenance/status overrides.
+	 * @return array
+	 */
+	private static function build_metadata( array $fm, array $known_slugs, array $overrides ) {
+		$provenance = $overrides['provenance']
+			?? ( isset( $fm['provenance'] ) ? (string) $fm['provenance'] : 'user' );
+		if ( ! in_array( $provenance, self::PROVENANCE, true ) ) {
+			$provenance = 'user';
+		}
+
+		$approval = isset( $fm['approval_policy'] ) ? (string) $fm['approval_policy'] : 'ask-on-write';
+		if ( ! in_array( $approval, self::APPROVAL_POLICIES, true ) ) {
+			$approval = 'ask-on-write';
+		}
+
+		$allowed = self::as_list( $fm['allowed_abilities'] ?? array() );
+		$denied  = self::as_list( $fm['denied_abilities'] ?? array() );
+		$scope   = self::resolve_scope( $allowed, $denied, $known_slugs );
+
+		$surfaces = self::as_list( $fm['surfaces'] ?? array() );
+		$surfaces = array_values( array_filter(
+			$surfaces,
+			static function ( $s ) {
+				return in_array( $s, self::SURFACES, true );
+			}
+		) );
+
+		$metadata = array(
+			'name'              => isset( $fm['name'] ) ? (string) $fm['name'] : '',
+			'role'              => isset( $fm['role'] ) ? (string) $fm['role'] : '',
+			'allowed_abilities' => $allowed,
+			'denied_abilities'  => $denied,
+			'assigned_skills'   => self::as_list( $fm['assigned_skills'] ?? array() ),
+			'approval_policy'   => $approval,
+			'budget'            => self::build_budget( $fm ),
+			'surfaces'          => $surfaces,
+			'provenance'        => $provenance,
+			// Derived scope (stored for the cockpit; re-derivable any time).
+			'resolved_scope'    => $scope['resolved'],
+			'unknown_abilities' => $scope['unknown'],
+		);
+
+		// wp_user_binding is OPTIONAL — only stored when present (see design note).
+		if ( isset( $fm['wp_user_binding'] ) && '' !== (string) $fm['wp_user_binding'] && null !== $fm['wp_user_binding'] ) {
+			$metadata['wp_user_binding'] = (int) $fm['wp_user_binding'];
+		} elseif ( isset( $overrides['wp_user_binding'] ) ) {
+			$metadata['wp_user_binding'] = (int) $overrides['wp_user_binding'];
+		}
+
+		return $metadata;
+	}
+
+	/**
+	 * Build the budget placeholder block (enforcement is Arc 3).
+	 *
+	 * @param array $fm
+	 * @return array { max_turns: int|null, max_cost: int|float|null }.
+	 */
+	private static function build_budget( array $fm ) {
+		return array(
+			'max_turns' => isset( $fm['max_turns'] ) && '' !== (string) $fm['max_turns'] ? (int) $fm['max_turns'] : null,
+			'max_cost'  => isset( $fm['max_cost'] ) && '' !== (string) $fm['max_cost'] ? $fm['max_cost'] + 0 : null,
+		);
+	}
+
+	/**
+	 * Rebuild the frontmatter array (canonical key order) from stored metadata.
+	 *
+	 * Only the Agent contract frontmatter keys are emitted; the derived
+	 * resolved_scope / unknown_abilities are storage-only. budget flattens to its
+	 * max_turns / max_cost scalars; wp_user_binding emitted only when bound.
+	 *
+	 * @param array $metadata
+	 * @return array
+	 */
+	private static function frontmatter_from_metadata( array $metadata ) {
+		$fm = array(
+			'name'              => (string) ( $metadata['name'] ?? '' ),
+			'role'              => (string) ( $metadata['role'] ?? '' ),
+			'allowed_abilities' => self::as_list( $metadata['allowed_abilities'] ?? array() ),
+			'denied_abilities'  => self::as_list( $metadata['denied_abilities'] ?? array() ),
+			'assigned_skills'   => self::as_list( $metadata['assigned_skills'] ?? array() ),
+			'approval_policy'   => (string) ( $metadata['approval_policy'] ?? 'ask-on-write' ),
+		);
+
+		$budget = is_array( $metadata['budget'] ?? null ) ? $metadata['budget'] : array();
+		if ( isset( $budget['max_turns'] ) && null !== $budget['max_turns'] ) {
+			$fm['max_turns'] = (int) $budget['max_turns'];
+		}
+		if ( isset( $budget['max_cost'] ) && null !== $budget['max_cost'] ) {
+			$fm['max_cost'] = $budget['max_cost'] + 0;
+		}
+
+		$fm['surfaces']   = self::as_list( $metadata['surfaces'] ?? array() );
+		$fm['provenance'] = (string) ( $metadata['provenance'] ?? 'user' );
+
+		if ( isset( $metadata['wp_user_binding'] ) && null !== $metadata['wp_user_binding'] ) {
+			$fm['wp_user_binding'] = (int) $metadata['wp_user_binding'];
+		}
+
+		return $fm;
+	}
+
+	/**
+	 * Normalize a value to a list of strings.
+	 *
+	 * @param mixed $value
+	 * @return string[]
+	 */
+	private static function as_list( $value ) {
+		if ( is_array( $value ) ) {
+			return array_values( array_map( 'strval', $value ) );
+		}
+		if ( '' === (string) $value || null === $value ) {
+			return array();
+		}
+		return array( (string) $value );
+	}
+
+	/**
+	 * First sentence/line of the role prose, as a short excerpt.
+	 *
+	 * @param string $role
+	 * @return string
+	 */
+	private static function excerpt_from_role( $role ) {
+		$role = trim( (string) $role );
+		if ( '' === $role ) {
+			return '';
+		}
+		$first = strtok( $role, "\n" );
+		return $first ? trim( $first ) : '';
+	}
+}

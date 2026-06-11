@@ -338,6 +338,17 @@ if ( ! function_exists( 'sanitize_key' ) ) {
 		return preg_replace( '/[^a-z0-9_\-]/', '', strtolower( (string) $key ) );
 	}
 }
+if ( ! function_exists( 'sanitize_title' ) ) {
+	// Minimal sanitize_title: lowercase, spaces/underscores -> hyphens, strip
+	// non [a-z0-9-], collapse + trim hyphens. Enough for slug derivation in tests.
+	function sanitize_title( $title ) {
+		$title = strtolower( (string) $title );
+		$title = preg_replace( '/[\s_]+/', '-', $title );
+		$title = preg_replace( '/[^a-z0-9\-]/', '', $title );
+		$title = preg_replace( '/-+/', '-', $title );
+		return trim( $title, '-' );
+	}
+}
 if ( ! function_exists( 'esc_html__' ) ) {
 	function esc_html__( $text, $domain = 'default' ) {
 		return htmlspecialchars( (string) $text, ENT_QUOTES );
