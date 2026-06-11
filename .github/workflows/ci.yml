@@ -69,7 +69,9 @@ jobs:
       # snapshot, then meta-validate every emitted input/output schema with the
       # same strict draft-2020-12 validator the contracts harness uses. The
       # harness eats its own dog food: schemas present => validated, including
-      # the no-arg Class A case ({ "type": "object" }, no properties key).
+      # the no-arg Class A case ({ "type": "object" }, no properties key). The
+      # dump declares _runtime.mode=partial, so check_schemas enforces the
+      # schema floor (issue #1 Finding 1 / C2) against a real emission.
       - name: Dump emitted registrations
         run: php tests/tools/dump-registrations.php > /tmp/mycelium-registrations.json
 
@@ -77,3 +79,14 @@ jobs:
         run: |
           python3 contracts/bin/check_schemas.py /tmp/mycelium-registrations.json \
             --fixture contracts/fixtures/afa-abilities.json
+
+      # Registration meta-SHAPE validation over the REAL dump (issue #1 C1).
+      # The dump now carries an ability with compiled/replaces, projected as
+      # per-ability `meta`. check_meta_shape's namespaced-PASS path — governed
+      # keys live ONLY under meta['wicked_evolutions'], never top-level — runs
+      # green in CI against real Registrar-emitted meta, closing C1 before the
+      # first meta-carrying module ports.
+      - name: Registration meta-shape validation of emitted meta
+        run: |
+          python3 contracts/bin/check_meta_shape.py /tmp/mycelium-registrations.json \
+            --fixture contracts/fixtures/meta-contracts.json

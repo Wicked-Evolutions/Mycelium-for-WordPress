@@ -165,8 +165,10 @@ def _add_args(p):
     p.add_argument(
         "--min-schemas", type=int, default=None,
         help="Minimum number of schemas the candidate must carry. Overrides the "
-        "runtime-mode default floor of 1. Ignored for static snapshots "
-        "(mode absent / mode=static), which carry no schemas by design.",
+        "runtime-mode default floor of 1. Must be >= 1 — a floor of 0 (or "
+        "negative) would disarm the runtime schema floor entirely (issue #1 C2). "
+        "Ignored for static snapshots (mode absent / mode=static), which carry "
+        "no schemas by design.",
     )
 
 
@@ -178,6 +180,18 @@ def main():
         default_fixture=os.path.join(FIXTURES, "afa-abilities.json"),
         add_args=_add_args,
     )
+    # --- C2: clamp the runtime schema floor (issue #1 reviewer condition) ----
+    # `--min-schemas 0` (or negative) disarms the runtime schema floor entirely:
+    # a stripped/degraded runtime dump carrying 0 schemas would then PASS. Reject
+    # any invalid value outright — the floor exists to catch exactly that
+    # regression, so it must never be satisfiable at 0. Static snapshots are
+    # unaffected (they carry no schemas by design and ignore an absent flag).
+    if args.min_schemas is not None and args.min_schemas < 1:
+        c.fail_hard(
+            f"--min-schemas {args.min_schemas} is invalid: the runtime schema "
+            f"floor must be >= 1 (a floor of 0 or negative would disarm it; "
+            f"issue #1 C2)")
+
     candidate = c.load_json(args.candidate)
     abilities = candidate.get("abilities", [])
 

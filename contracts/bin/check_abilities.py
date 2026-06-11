@@ -140,6 +140,7 @@ def main():
     # --- Duplicate-slug hard check (issue #1 Finding 5) ----------------------
     dupes = find_duplicate_slugs(candidate)
     allow = intentional_duplicate_allowlist(candidate)
+    notices = []
     for slug in sorted(dupes):
         if slug in allow:
             guard_skipped.append(
@@ -150,6 +151,18 @@ def main():
                 f"duplicate slug '{slug}' appears {dupes[slug]}x in candidate "
                 f"(last-write-wins would hide all but one); add to "
                 f"_meta.intentional_duplicates to allow")
+
+    # --- C3: stale-allowlist notice (issue #1 reviewer condition) ------------
+    # An allowlist entry that matches no actual duplicate is silently accepted
+    # today. As Slot 7 vendor-coexistence duplicates churn, a stale entry hides
+    # the fact that a once-intentional collision is gone. Emit a notice (not a
+    # FAIL — a stale entry is harmless, just untidy) so the allowlist stays
+    # self-auditing. Notices never change the exit code.
+    for slug in sorted(allow - set(dupes)):
+        notices.append(
+            f"allowlist entry '{slug}' in _meta.intentional_duplicates matches "
+            f"no actual duplicate in the candidate — stale entry, consider "
+            f"removing it (issue #1 C3)")
 
     added = sorted(set(cand) - set(fix))
     added = [f"{s} (category={cand[s].get('category')}, op={cand[s].get('operation')})" for s in added]
@@ -163,6 +176,7 @@ def main():
         added=added,
         guard_skipped=guard_skipped,
         failed=failed,
+        notices=notices,
     ))
 
 

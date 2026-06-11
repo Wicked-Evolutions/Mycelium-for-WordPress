@@ -223,6 +223,54 @@ def main():
         expect("meta-shape/no-meta-skips" + ("" if skipped else " [MISSING SKIP NOTICE]"),
                rc, "PASS", out)
 
+        # ---- C1: real Registrar-emitted namespaced meta passes meta-shape ----
+        # The dump now projects per-ability meta with compiled/replaces under
+        # meta['wicked_evolutions']. Mirror that exact shape: the namespaced-PASS
+        # path runs green against meta-bearing emission (not the skip path).
+        emitted = dict(plain_ab)
+        emitted["meta"] = {
+            "show_in_rest": True,
+            "mcp": {"public": True, "type": "tool"},
+            "annotations": {"readonly": True, "destructive": False,
+                            "idempotent": True, "permission": "read"},
+            "tier": "free",
+            "wicked_evolutions": {"compiled": False, "replaces": None},
+        }
+        rc, out = run("check_meta_shape.py",
+                      {"_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [emitted]},
+                      fixture=meta_fix, tmp=tmp)
+        not_skipped = "SKIPPED" not in out
+        expect("meta-shape/emitted-namespaced-ok" + ("" if not_skipped else " [UNEXPECTED SKIP]"),
+               rc, "PASS", out)
+
+        # ---- C2: runtime schema floor cannot be disarmed ----
+        # --min-schemas 0 (or negative) must be rejected outright (hard error),
+        # otherwise a stripped 0-schema runtime dump would silently PASS.
+        rc, out = run("check_schemas.py",
+                      {"_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [dict(plain_ab)]},
+                      fixture=afa, extra=["--min-schemas", "0"], tmp=tmp)
+        expect("schemas/min-schemas-zero-rejected", rc, "FAIL", out)
+
+        rc, out = run("check_schemas.py",
+                      {"_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": [ab_with_schema]},
+                      fixture=afa, extra=["--min-schemas", "-1"], tmp=tmp)
+        expect("schemas/min-schemas-negative-rejected", rc, "FAIL", out)
+
+        # ---- C3: stale allowlist entry emits a notice but does not FAIL ----
+        # An intentional-duplicates entry matching no actual duplicate is a
+        # harmless-but-untidy stale entry: NOTICE, never a FAIL. Full slug set so
+        # the only signal is the stale-allowlist notice.
+        rc, out = run("check_abilities.py",
+                      {"_meta": {"intentional_duplicates": [plain_ab["slug"]]},
+                       "abilities": full},
+                      fixture=afa, tmp=tmp)
+        has_notice = "matches\nno actual duplicate" in out or "stale entry" in out
+        expect("abilities/stale-allowlist-notice" + ("" if has_notice else " [MISSING NOTICE]"),
+               rc, "PASS", out)
+
     failures = [r for r in results if not r[0]]
     print("\n" + "=" * 60)
     print(f"red-green cases: {len(results)} run, {len(failures)} unexpected")
