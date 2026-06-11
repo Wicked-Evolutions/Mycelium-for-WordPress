@@ -78,6 +78,16 @@ class TurnEngineTest extends TestCase {
 		) );
 	}
 
+	private function register_delete( $name, $category ) {
+		( new Registrar( $category, $category ) )->delete( $name, array(
+			'label'       => 'T',
+			'description' => 'A destructive ability.',
+			'callback'    => static function ( $input = null ) {
+				return array( 'deleted' => true );
+			},
+		) );
+	}
+
 	private function register_throwing_read( $name, $category, $message = 'tool exploded' ) {
 		( new Registrar( $category, $category ) )->read( $name, array(
 			'label'       => 'T',
@@ -361,6 +371,87 @@ class TurnEngineTest extends TestCase {
 		$offered = $provider->seen[0]->allowed_abilities;
 		$this->assertContains( 'diagnostic/site-overview', $offered );
 		$this->assertNotContains( 'users/list', $offered, 'Out-of-scope abilities are never offered.' );
+	}
+
+	// ── F1: frontend-surface scope hardening (issue #24) ────────────────────────────
+
+	/**
+	 * Positive control (FAILS on pre-fix code): a FRONTEND-surface agent with a
+	 * destructive slug AND a write slug wrongly in its authored allow-list — the
+	 * engine's OFFERED scope must contain ZERO destructive/write abilities. This
+	 * proves the PRODUCTION resolve path strips them (VisitorScope::harden wired
+	 * into TurnEngine), not just a test helper. Before the wiring, Agent::resolve_scope
+	 * would carry the destructive + write slugs straight into the offered scope.
+	 */
+	public function test_frontend_agent_offered_scope_is_structurally_stripped_of_destructive_and_write() {
+		$this->register_read( 'content/get', 'content' );
+		$this->register_read( 'knowledge/list', 'knowledge' );
+		$this->register_write( 'content/update', 'content' );          // write: readonly=false, destructive=false
+		$this->register_delete( 'content/delete', 'content' );         // destructive=true
+
+		// A frontend agent whose allow-list WRONGLY includes a destructive + a write.
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'frontend' ),
+			'approval_policy'   => 'read-only',
+			'allowed_abilities' => array( 'content/get', 'knowledge/list', 'content/update', 'content/delete' ),
+		) );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'done' ) ) );
+		( new TurnEngine() )->run( $agent, 'x', $this->ctx( $provider ) );
+
+		$offered = $provider->seen[0]->allowed_abilities;
+		// Provably-read survives.
+		$this->assertContains( 'content/get', $offered );
+		$this->assertContains( 'knowledge/list', $offered );
+		// Destructive + write are STRUCTURALLY stripped from the OFFERED set — the
+		// model is never even shown them (defence-in-depth atop the read-only deny).
+		$this->assertNotContains( 'content/delete', $offered, 'A destructive slug must never be offered to a frontend agent.' );
+		$this->assertNotContains( 'content/update', $offered, 'A write slug must never be offered to a frontend agent.' );
+	}
+
+	/**
+	 * The non-frontend path is UNAFFECTED: harden() applies only to frontend agents.
+	 * An admin/mcp agent (no `frontend` surface) keeps its full authored scope —
+	 * including a write the operator legitimately granted (the approval gate, not the
+	 * scope filter, governs writes off the frontend).
+	 */
+	public function test_non_frontend_agent_scope_is_not_hardened() {
+		$this->register_read( 'content/get', 'content' );
+		$this->register_write( 'content/update', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'admin' ),
+			'approval_policy'   => 'auto',
+			'allowed_abilities' => array( 'content/get', 'content/update' ),
+		) );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'done' ) ) );
+		( new TurnEngine() )->run( $agent, 'x', $this->ctx( $provider ) );
+
+		$offered = $provider->seen[0]->allowed_abilities;
+		$this->assertContains( 'content/get', $offered );
+		$this->assertContains( 'content/update', $offered, 'A non-frontend agent keeps its authored write scope (harden is frontend-only).' );
+	}
+
+	/**
+	 * An agent with NO surfaces key at all is treated as non-frontend (untouched) —
+	 * the bundled admin/mcp modes that predate the surfaces field must not regress.
+	 */
+	public function test_agent_without_surfaces_key_is_not_hardened() {
+		$this->register_read( 'content/get', 'content' );
+		$this->register_write( 'content/update', 'content' );
+
+		$agent = $this->agent( array(
+			'approval_policy'   => 'auto',
+			'allowed_abilities' => array( 'content/get', 'content/update' ),
+		) );
+		unset( $agent['surfaces'] );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'done' ) ) );
+		( new TurnEngine() )->run( $agent, 'x', $this->ctx( $provider ) );
+
+		$offered = $provider->seen[0]->allowed_abilities;
+		$this->assertContains( 'content/update', $offered, 'No surfaces key => non-frontend => unhardened.' );
 	}
 
 	// ── transcript persistence + linkage ─────────────────────────────────────────

@@ -177,15 +177,91 @@ class AgentJobsTest extends TestCase {
 	// ── delivery seam: webhook + absent-dependency gap ────────────────────────────
 
 	public function test_webhook_delivery_posts_via_the_http_api() {
+		// A public IP-literal host: no DNS, fully hermetic, and passes the SSRF guard.
 		$result   = new TurnResult( array( 'outcome' => 'completed', 'final_text' => 'hi', 'session_id' => 's1' ) );
 		$delivery = new SeamDelivery( SeamDelivery::TARGET_WEBHOOK );
 		$out      = $delivery->deliver(
-			array( 'agent_slug' => 'a', 'objective' => 'o', 'delivery' => array( 'options' => array( 'url' => 'https://example.com/hook' ) ) ),
+			array( 'agent_slug' => 'a', 'objective' => 'o', 'delivery' => array( 'options' => array( 'url' => 'https://93.184.216.34/hook' ) ) ),
 			$result
 		);
 		$this->assertSame( SeamDelivery::TARGET_WEBHOOK, $out['target'] );
 		$this->assertSame( 200, $out['response_code'] );
 		$this->assertCount( 1, $GLOBALS['wp_test_http'] );
+	}
+
+	// ── F2: SSRF guard on the webhook target (issue #24) ───────────────────────────
+
+	/**
+	 * Positive control (FAILS on pre-fix code): a loopback target is BLOCKED with a
+	 * typed error BEFORE any POST. Pre-fix, wp_http_validate_url() accepted the
+	 * format and wp_remote_post() would have been called against 127.0.0.1.
+	 *
+	 * @dataProvider blocked_hosts
+	 */
+	public function test_webhook_to_a_private_or_loopback_host_is_blocked_with_no_post( $url, $label ) {
+		$result   = new TurnResult( array( 'outcome' => 'completed', 'session_id' => 's1' ) );
+		$delivery = new SeamDelivery( SeamDelivery::TARGET_WEBHOOK );
+		$out      = $delivery->deliver(
+			array( 'agent_slug' => 'a', 'objective' => 'o', 'delivery' => array( 'options' => array( 'url' => $url ) ) ),
+			$result
+		);
+		$this->assertTrue( is_wp_error( $out ), "$label must be a typed error, not a fatal." );
+		$this->assertSame( 'mycelium_job_delivery_blocked_target', $out->get_error_code(), $label );
+		// The binding assertion: NO request was ever made to the blocked host.
+		$this->assertEmpty( $GLOBALS['wp_test_http'] ?? array(), "no POST may reach $label." );
+	}
+
+	public static function blocked_hosts(): array {
+		return array(
+			'loopback IPv4'        => array( 'http://127.0.0.1/hook', '127.0.0.1' ),
+			'loopback IPv6'        => array( 'http://[::1]/hook', '::1' ),
+			'private 10/8'         => array( 'http://10.0.0.5/hook', '10.0.0.5' ),
+			'private 172.16/12'    => array( 'http://172.16.4.4/hook', '172.16.4.4' ),
+			'private 192.168/16'   => array( 'http://192.168.1.10/hook', '192.168.1.10' ),
+			'link-local metadata'  => array( 'http://169.254.169.254/latest/meta-data/', '169.254.169.254' ),
+		);
+	}
+
+	/**
+	 * A hostname that RESOLVES to a private address is blocked (DNS-rebinding /
+	 * split-horizon defence) — resolution is exercised through the protected seam,
+	 * so no real DNS is touched. No POST is made.
+	 */
+	public function test_webhook_hostname_resolving_to_private_ip_is_blocked() {
+		$result   = new TurnResult( array( 'outcome' => 'completed', 'session_id' => 's1' ) );
+		// A SeamDelivery whose host-resolution returns a private address.
+		$delivery = new class( SeamDelivery::TARGET_WEBHOOK ) extends SeamDelivery {
+			protected function resolve_host_ips( $host ) {
+				return array( '10.1.2.3' );
+			}
+		};
+		$out = $delivery->deliver(
+			array( 'agent_slug' => 'a', 'objective' => 'o', 'delivery' => array( 'options' => array( 'url' => 'https://internal.example/hook' ) ) ),
+			$result
+		);
+		$this->assertTrue( is_wp_error( $out ) );
+		$this->assertSame( 'mycelium_job_delivery_blocked_target', $out->get_error_code() );
+		$this->assertEmpty( $GLOBALS['wp_test_http'] ?? array(), 'no POST may reach a host that resolves private.' );
+	}
+
+	/**
+	 * A hostname that resolves only to PUBLIC addresses proceeds to the POST —
+	 * the guard blocks internal targets, not the legitimate public ones.
+	 */
+	public function test_webhook_hostname_resolving_to_public_ip_proceeds() {
+		$result   = new TurnResult( array( 'outcome' => 'completed', 'final_text' => 'hi', 'session_id' => 's1' ) );
+		$delivery = new class( SeamDelivery::TARGET_WEBHOOK ) extends SeamDelivery {
+			protected function resolve_host_ips( $host ) {
+				return array( '93.184.216.34' );
+			}
+		};
+		$out = $delivery->deliver(
+			array( 'agent_slug' => 'a', 'objective' => 'o', 'delivery' => array( 'options' => array( 'url' => 'https://hooks.example.com/x' ) ) ),
+			$result
+		);
+		$this->assertFalse( is_wp_error( $out ), 'a public target proceeds.' );
+		$this->assertSame( 200, $out['response_code'] );
+		$this->assertCount( 1, $GLOBALS['wp_test_http'], 'the public target was POSTed exactly once.' );
 	}
 
 	public function test_email_delivery_needs_a_recipient() {

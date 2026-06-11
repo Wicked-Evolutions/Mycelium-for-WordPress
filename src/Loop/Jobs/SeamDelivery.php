@@ -41,7 +41,13 @@ use WickedEvolutions\Mycelium\Loop\TurnResult;
 
 defined( 'ABSPATH' ) || exit;
 
-final class SeamDelivery implements JobDelivery {
+/*
+ * Not `final`: `resolve_host_ips()` is a deliberately-overridable protected seam
+ * (the SSRF guard's DNS step), so a host — or a test — can supply resolution
+ * without touching the guard logic. The class composes by design (the JobRunner
+ * registers JobDelivery implementations); the SSRF guard stays one place.
+ */
+class SeamDelivery implements JobDelivery {
 
 	const TARGET_EMAIL    = 'email';
 	const TARGET_CRM_NOTE = 'crm-note';
@@ -151,6 +157,29 @@ final class SeamDelivery implements JobDelivery {
 		if ( '' === $url || ( function_exists( 'wp_http_validate_url' ) && ! wp_http_validate_url( $url ) ) ) {
 			return new \WP_Error( 'mycelium_job_delivery_no_url', 'The webhook delivery target needs a valid `url` in delivery.options.' );
 		}
+
+		// SSRF guard (issue #24 F2). wp_http_validate_url() is FORMAT-only — it does
+		// not stop an operator-set URL from targeting the internal network (a cloud
+		// metadata endpoint at 169.254.169.254, a loopback admin panel, a private-LAN
+		// service). Before any POST, reject a target that resolves to a private,
+		// loopback, link-local, or other non-public range. Conservative: a host that
+		// cannot be resolved to a public address is BLOCKED (deny-when-unsure), and
+		// the POST is never made. There is no opt-out config surface today — private
+		// ranges are hard-blocked; a per-job allowlist could be a later option
+		// (FLAGGED), added only when an operator has a documented internal target.
+		$blocked = $this->ssrf_block_reason( $url );
+		if ( null !== $blocked ) {
+			return new \WP_Error(
+				'mycelium_job_delivery_blocked_target',
+				sprintf(
+					/* translators: %s: the reason the host was blocked. */
+					'The webhook target was blocked before any request: %s. Private, loopback, and link-local addresses are not permitted delivery targets.',
+					$blocked
+				),
+				array( 'url' => $url )
+			);
+		}
+
 		$payload  = array(
 			'job_slug'   => (string) ( $job['slug'] ?? '' ),
 			'agent_slug' => (string) ( $job['agent_slug'] ?? '' ),
@@ -177,6 +206,101 @@ final class SeamDelivery implements JobDelivery {
 			'url'           => $url,
 			'response_code' => $code,
 		);
+	}
+
+	/**
+	 * The reason a webhook target is blocked as an SSRF risk, or null when the target
+	 * resolves entirely to public addresses (safe to POST).
+	 *
+	 * Steps, conservative throughout (a blocked outcome wins):
+	 *   1. Parse the host from the URL. A URL with no parseable host is blocked.
+	 *   2. An IP-LITERAL host is checked directly against the non-public ranges.
+	 *   3. A HOSTNAME is resolved (A + AAAA records); EVERY resolved address must be
+	 *      public. A host that resolves to nothing — or to even one private address —
+	 *      is blocked (a DNS-rebinding / split-horizon target cannot slip through).
+	 *
+	 * Ranges rejected (via PHP's FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE,
+	 * which cover both IPv4 and IPv6): 127.0.0.0/8 (loopback), 10.0.0.0/8,
+	 * 172.16.0.0/12, 192.168.0.0/16 (private), 169.254.0.0/16 (link-local, incl. the
+	 * cloud metadata endpoint 169.254.169.254), 0.0.0.0/8, ::1 (loopback),
+	 * fc00::/7 (unique-local), fe80::/10 (link-local), and the reserved blocks.
+	 *
+	 * @param string $url The webhook target url.
+	 * @return string|null A human reason when blocked, null when safe.
+	 */
+	private function ssrf_block_reason( $url ) {
+		$host = (string) wp_parse_url( (string) $url, PHP_URL_HOST );
+		if ( '' === $host ) {
+			return 'the url has no resolvable host';
+		}
+
+		// An IPv6 literal arrives bracketed in a URL host ([::1]) — unwrap it.
+		$candidate = ( '[' === substr( $host, 0, 1 ) && ']' === substr( $host, -1 ) )
+			? substr( $host, 1, -1 )
+			: $host;
+
+		// An IP-literal host: check it directly, no DNS.
+		if ( false !== filter_var( $candidate, FILTER_VALIDATE_IP ) ) {
+			return $this->is_public_ip( $candidate )
+				? null
+				: 'the host is a non-public IP address (' . $candidate . ')';
+		}
+
+		// A hostname: every resolved address must be public.
+		$ips = $this->resolve_host_ips( $host );
+		if ( empty( $ips ) ) {
+			return 'the host did not resolve to any address';
+		}
+		foreach ( $ips as $ip ) {
+			if ( ! $this->is_public_ip( $ip ) ) {
+				return 'the host resolves to a non-public IP address (' . $ip . ')';
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether an IP literal is in the PUBLIC (routable) range — i.e. NOT private,
+	 * NOT reserved (which includes loopback and link-local). Works for IPv4 and IPv6.
+	 *
+	 * @param string $ip
+	 * @return bool
+	 */
+	private function is_public_ip( $ip ) {
+		return false !== filter_var(
+			$ip,
+			FILTER_VALIDATE_IP,
+			FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+		);
+	}
+
+	/**
+	 * Resolve a hostname to its IPv4 + IPv6 addresses. A seam: overridable in tests
+	 * so the SSRF guard is exercised without real DNS. Returns an empty array when
+	 * the host does not resolve (the caller treats that as a block).
+	 *
+	 * @param string $host
+	 * @return string[] Resolved IP literals.
+	 */
+	protected function resolve_host_ips( $host ) {
+		$ips = array();
+		if ( function_exists( 'gethostbynamel' ) ) {
+			$v4 = gethostbynamel( $host );
+			if ( is_array( $v4 ) ) {
+				$ips = array_merge( $ips, $v4 );
+			}
+		}
+		if ( function_exists( 'dns_get_record' ) ) {
+			$v6 = @dns_get_record( $host, DNS_AAAA );
+			if ( is_array( $v6 ) ) {
+				foreach ( $v6 as $rec ) {
+					if ( ! empty( $rec['ipv6'] ) ) {
+						$ips[] = (string) $rec['ipv6'];
+					}
+				}
+			}
+		}
+		return array_values( array_unique( $ips ) );
 	}
 
 	/**

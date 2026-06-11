@@ -128,14 +128,21 @@ class VisitorAgentTest extends TestCase {
 	}
 
 	/**
-	 * Even if a destructive ability WERE in the visitor's scope, the read-only
-	 * policy denies it (a HARD deny, never a pause — no approver on the frontend).
+	 * A destructive ability WRONGLY authored into a frontend visitor's allow-list is
+	 * stopped by TWO independent locks (issue #24 F1 defence-in-depth):
+	 *   - OUTER lock (VisitorScope::harden, wired into the engine's frontend resolve
+	 *     path): the destructive slug is STRUCTURALLY stripped from the offered scope
+	 *     before the model ever sees it — so the call is `out_of_scope`, the strongest
+	 *     denial (it never reaches the approval gate at all);
+	 *   - INNER lock (the read-only approval policy): still present as the backstop
+	 *     for any write that were somehow in scope — a HARD deny, never a pause.
+	 * Either way: never executes, never pauses, recorded as the escalation signal.
 	 */
 	public function test_in_scope_destructive_is_hard_denied_under_read_only() {
 		$this->register_delete( 'content/delete', 'content' );
 
 		$agent                      = $this->visitor_agent();
-		$agent['allowed_abilities'] = array( 'content/delete' ); // deliberately leaked into scope.
+		$agent['allowed_abilities'] = array( 'content/delete' ); // deliberately leaked into the allow-list.
 
 		$provider = new FakeProvider( array(
 			new ProviderResult( 'Deleting.', array( new ToolCall( 'content/delete', array( 'id' => 1 ) ) ) ),
@@ -145,7 +152,10 @@ class VisitorAgentTest extends TestCase {
 
 		$this->assertNotSame( TurnResult::PAUSED, $result->outcome, 'read-only never pauses — hard deny.' );
 		$this->assertSame( array(), $result->executed );
-		$this->assertSame( 'policy_denied', $result->denials[0]['reason'] );
+		// The outer lock (harden) strips it from scope first => out_of_scope, the
+		// strongest denial. (Before F1 this was `policy_denied` — caught one lock
+		// later by the read-only policy, which remains the backstop.)
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
 	}
 
 	/** The per-IP/session budget caps the visitor run. */

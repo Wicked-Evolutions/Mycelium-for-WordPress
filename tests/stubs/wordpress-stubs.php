@@ -464,6 +464,11 @@ if ( ! function_exists( 'wp_http_validate_url' ) ) {
 		return filter_var( (string) $url, FILTER_VALIDATE_URL ) ? (string) $url : false;
 	}
 }
+if ( ! function_exists( 'wp_parse_url' ) ) {
+	function wp_parse_url( $url, $component = -1 ) {
+		return parse_url( (string) $url, (int) $component );
+	}
+}
 if ( ! function_exists( 'wp_remote_post' ) ) {
 	function wp_remote_post( $url, $args = array() ) {
 		$GLOBALS['wp_test_http']   = $GLOBALS['wp_test_http'] ?? array();

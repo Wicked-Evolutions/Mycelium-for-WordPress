@@ -76,6 +76,57 @@ contract harness: 28 Mycelium-native slugs (was 18; +6 jobs +4 chat), check_abil
 / check_schemas / check_meta_shape all PASS with ZERO allowlist entries. redgreen
 33/33. run-all PASS.
 
+### Fixed — Final build hardening: frontend scope hardening + webhook SSRF guard (issue #24)
+
+Two pure-code security fixes from the Stage 7c standing review — the build's final
+hardening. No new tables, no new abilities (Mycelium-native slugs stay 28, zero
+allowlist), no change to the engine's scope -> approval -> execute ordering.
+
+**F1 — `VisitorScope::harden()` wired into the live frontend resolve path.** The
+zero-destructive guarantee for a frontend (visitor) agent was enforced ONLY by the
+read-only approval policy's hard-deny; `VisitorScope::harden()` existed but was
+referenced only in tests, never in the engine — the documented defence-in-depth was
+not active at runtime. Now `TurnEngine::run()`, when the agent's `surfaces` list
+contains `frontend`, passes the resolved scope through `VisitorScope::harden()`
+BEFORE building the offered scope: every destructive, write, and unannotated/
+unknown-shape ability is STRUCTURALLY stripped, regardless of the authored
+allow-list, so the model is never even shown a non-read on a visitor surface. This
+narrows scope COMPUTATION only — the scope -> approval -> execute ordering is
+untouched, and the read-only policy remains as the inner backstop lock. The
+non-frontend path (admin / mcp agents) is entirely unaffected: their authored scope
+is unchanged and writes are governed by the approval gate as before. Positive
+control (`TurnEngineTest`): a frontend agent with `content/delete` + `content/update`
+wrongly in its allow-list — the engine's OFFERED scope contains ZERO destructive/
+write slugs (the test FAILs on pre-fix code, where both survived); a non-frontend
+agent with the same write keeps it. The annotation map the filter reads comes from
+the live registry (the same source the dispatch gate reads), so the two locks agree
+on what is a read.
+
+**F2 — SSRF (server-side request forgery) guard on the `SeamDelivery` webhook.**
+The webhook delivery target was validated by `wp_http_validate_url()` only — a
+FORMAT check that does not stop an operator-set URL from targeting the internal
+network. Before any POST, `SeamDelivery::deliver_webhook()` now rejects a target that
+resolves to a non-public range: loopback (127.0.0.0/8, ::1), private (10/8,
+172.16/12, 192.168/16), link-local (169.254.0.0/16 — including the cloud metadata
+endpoint 169.254.169.254, and fe80::/10), unique-local (fc00::/7), and the reserved
+blocks — via PHP's `FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE` over both
+IP literals and resolved hostnames. A hostname must resolve entirely to public
+addresses (DNS-rebinding / split-horizon defence); a host that does not resolve is
+BLOCKED (deny-when-unsure). A blocked target returns the typed
+`mycelium_job_delivery_blocked_target` error and NO request is made. There is no
+opt-out config surface today — private ranges are hard-blocked; a per-job target
+allowlist could be a later option (FLAGGED), added only when an operator has a
+documented internal target. `SeamDelivery` drops `final` so its DNS step
+(`resolve_host_ips()`, a protected seam) is overridable for hermetic testing.
+Positive control (`AgentJobsTest`): six private/loopback/link-local targets each
+return the typed error with no POST (the test FAILs on pre-fix code, where the POST
+proceeded); a hostname resolving private is blocked; a public target proceeds and
+POSTs once.
+
+Verification: PHPUnit unit 325 (was 314; +3 F1 frontend-hardening, +8 F2 SSRF —
+counting the 6-case blocked-host data provider), Adapter 1056 unchanged. Native
+contract harness 28 native slugs / ZERO allowlist, redgreen 33/33, run-all PASS.
+
 ### Added — Stage 7b: approvals-with-memory + budgets — the real ApprovalGate and BudgetMeter (issue #21)
 
 Stage 7b fills the two seams Stage 7a stubbed. The engine is unchanged in shape —

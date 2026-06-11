@@ -69,7 +69,22 @@ final class TurnEngine {
 			$ctx->known_slugs
 		);
 		$resolved_scope = $scope['resolved'];
-		$scope_index    = array_fill_keys( $resolved_scope, true );
+
+		// Frontend (visitor) surface: defence-in-depth scope hardening. The read-only
+		// approval policy already hard-DENYs writes at decision time; this STRIPS
+		// every non-provably-read ability from the OFFERED set entirely, regardless
+		// of the authored allow-list — so a destructive/write slug wrongly granted to
+		// a frontend agent never even reaches the model. The non-frontend path is
+		// untouched. This narrows scope COMPUTATION only; the engine's
+		// scope -> approval -> execute ordering is unchanged.
+		if ( $this->is_frontend_surface( $agent ) ) {
+			$resolved_scope = VisitorScope::harden(
+				$resolved_scope,
+				$this->annotations_for_slugs( $resolved_scope )
+			);
+		}
+
+		$scope_index = array_fill_keys( $resolved_scope, true );
 
 		// Provider availability is the first gate — typed error, no turns, no fatal.
 		if ( ! $ctx->provider->is_available() ) {
@@ -548,6 +563,42 @@ final class TurnEngine {
 			'reason' => ( ApprovalGate::DEFER === $decision ) ? 'approval_deferred' : 'approval_denied',
 			'detail' => '',
 		);
+	}
+
+	/**
+	 * Whether the agent runs on the frontend (visitor) surface.
+	 *
+	 * The stored agent metadata carries a `surfaces` list (admin | frontend | mcp).
+	 * A frontend agent serves anonymous/visitor traffic, where deny-when-unsure is
+	 * binding — its offered scope is hardened to provably-read abilities only. The
+	 * check is exact-match on the frozen surface vocabulary; an agent without a
+	 * `frontend` surface is left entirely untouched.
+	 *
+	 * @param array $agent The agent metadata.
+	 * @return bool
+	 */
+	private function is_frontend_surface( array $agent ) {
+		return in_array( 'frontend', $this->as_list( $agent['surfaces'] ?? array() ), true );
+	}
+
+	/**
+	 * Build the slug => annotations map for a set of resolved slugs, read from the
+	 * live registry — the SAME source dispatch() reads at decision time, so the
+	 * hardening filter and the approval gate agree on what is a read. A slug whose
+	 * ability is absent from the registry (or exposes no annotations) maps to an
+	 * empty bucket: VisitorScope treats an unannotated slug as unknown-shape and
+	 * strips it (deny-when-unsure).
+	 *
+	 * @param string[] $slugs
+	 * @return array slug => annotations bucket.
+	 */
+	private function annotations_for_slugs( array $slugs ) {
+		$map = array();
+		foreach ( $slugs as $slug ) {
+			$ability      = function_exists( 'wp_get_ability' ) ? wp_get_ability( $slug ) : null;
+			$map[ $slug ] = $ability ? $this->annotations_of( $ability ) : array();
+		}
+		return $map;
 	}
 
 	/**
