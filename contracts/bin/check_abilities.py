@@ -33,11 +33,37 @@ FIXTURES = os.path.join(HERE, os.pardir, "fixtures")
 def index_by_slug(doc):
     out = {}
     for a in doc.get("abilities", []):
-        # Last write wins for duplicate slugs; duplicates are recorded in
-        # _meta.duplicate_slugs of the fixture and are not a contract concern
-        # here (the slug existing with the right shape is what we gate).
+        # Last write wins for duplicate slugs. Duplicate DETECTION happens in
+        # find_duplicate_slugs() BEFORE this indexing destroys the evidence
+        # (issue #1 Finding 5) — by the time we index, collisions are invisible.
         out[a["slug"]] = a
     return out
+
+
+def find_duplicate_slugs(doc):
+    """Return {slug: count} for slugs that appear more than once in the
+    candidate's abilities list, scanning the raw list before any slug indexing
+    collapses them (issue #1 Finding 5 — load-bearing for Slot 7 vendor
+    coexistence where SureCart/FluentCRM collisions are real)."""
+    counts = {}
+    for a in doc.get("abilities", []):
+        slug = a.get("slug")
+        if slug is None:
+            continue
+        counts[slug] = counts.get(slug, 0) + 1
+    return {s: n for s, n in counts.items() if n > 1}
+
+
+def intentional_duplicate_allowlist(doc):
+    """Read the explicit alias/deprecation allowlist from the candidate's
+    `_meta.intentional_duplicates` (an array of slugs). This is the future
+    alias/deprecation policy hook: a slug listed here is allowed to appear more
+    than once without failing. Absent => empty allowlist (strict)."""
+    meta = doc.get("_meta", {})
+    allow = meta.get("intentional_duplicates", []) if isinstance(meta, dict) else []
+    if not isinstance(allow, list):
+        c.fail_hard("_meta.intentional_duplicates must be an array of slug strings")
+    return set(allow)
 
 
 def guarded_categories():
@@ -63,12 +89,31 @@ def main():
     cand_categories = {a.get("category") for a in candidate.get("abilities", [])}
     guarded = guarded_categories()
 
-    missing, changed, guard_skipped = [], [], []
+    # --- Runtime-mode guard expectations (issue #1 Finding 4) ----------------
+    # In a runtime snapshot the probe declares which detection guards it saw.
+    # A guard reported TRUE turns guard_skipped into a hard FAIL for that
+    # category (the surfaces MUST be present). full-stack mode also requires
+    # that no guard is FALSE unless the module is in expected_inactive.
+    rt = c.runtime_block(candidate)
+    is_runtime = c.is_runtime_snapshot(candidate)
+    guards = (rt or {}).get("guards", {})
+    mode = (rt or {}).get("mode", "static")
+    expected_inactive = set((rt or {}).get("expected_inactive", []))
+
+    missing, changed, guard_skipped, failed = [], [], [], []
     for slug, fa in sorted(fix.items()):
         if slug not in cand:
             cat = fa.get("category")
             if cat in guarded and cat not in cand_categories:
-                guard_skipped.append(f"{slug} (category '{cat}' guard not satisfied in candidate)")
+                # In a runtime snapshot, a guard the probe reports TRUE must not
+                # leave its surfaces absent — that is the full-stack false-PASS
+                # this check exists to close.
+                if is_runtime and guards.get(cat) is True:
+                    failed.append(
+                        f"{slug} (category '{cat}' guard reported TRUE but its "
+                        f"abilities are absent from the candidate)")
+                else:
+                    guard_skipped.append(f"{slug} (category '{cat}' guard not satisfied in candidate)")
             else:
                 missing.append(f"{slug} (category={fa.get('category')}, op={fa.get('operation')})")
             continue
@@ -79,6 +124,32 @@ def main():
                 diffs.append(f"{field}: fixture={fa.get(field)!r} candidate={ca.get(field)!r}")
         if diffs:
             changed.append(f"{slug}: " + "; ".join(diffs))
+
+    # full-stack completeness: every guarded category present in this fixture
+    # must be reported active, or explicitly listed expected_inactive.
+    if mode == "full-stack":
+        fixture_guarded_cats = {fa.get("category") for fa in fix.values()
+                                if fa.get("category") in guarded}
+        for cat in sorted(fixture_guarded_cats):
+            if guards.get(cat) is not True and cat not in expected_inactive:
+                state = "missing from guards map" if cat not in guards else "reported FALSE"
+                failed.append(
+                    f"guard '{cat}' {state} in full-stack mode and not listed "
+                    f"in _runtime.expected_inactive")
+
+    # --- Duplicate-slug hard check (issue #1 Finding 5) ----------------------
+    dupes = find_duplicate_slugs(candidate)
+    allow = intentional_duplicate_allowlist(candidate)
+    for slug in sorted(dupes):
+        if slug in allow:
+            guard_skipped.append(
+                f"duplicate slug '{slug}' x{dupes[slug]} — allowlisted in "
+                f"_meta.intentional_duplicates (alias/deprecation policy)")
+        else:
+            failed.append(
+                f"duplicate slug '{slug}' appears {dupes[slug]}x in candidate "
+                f"(last-write-wins would hide all but one); add to "
+                f"_meta.intentional_duplicates to allow")
 
     added = sorted(set(cand) - set(fix))
     added = [f"{s} (category={cand[s].get('category')}, op={cand[s].get('operation')})" for s in added]
@@ -91,6 +162,7 @@ def main():
         changed=changed,
         added=added,
         guard_skipped=guard_skipped,
+        failed=failed,
     ))
 
 

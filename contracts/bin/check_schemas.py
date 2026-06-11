@@ -161,17 +161,29 @@ def validate_schema(node, path="<root>"):
         raise SchemaError(f"{path}.$ref: must be a string, got {node['$ref']!r}")
 
 
+def _add_args(p):
+    p.add_argument(
+        "--min-schemas", type=int, default=None,
+        help="Minimum number of schemas the candidate must carry. Overrides the "
+        "runtime-mode default floor of 1. Ignored for static snapshots "
+        "(mode absent / mode=static), which carry no schemas by design.",
+    )
+
+
 def main():
     args = c.standard_args(
         "Strict draft-2020-12 meta-validation of every ability schema in a snapshot.",
         # default fixture is informational; this check iterates abilities in the
         # candidate. Use any ability fixture as the nominal --fixture default.
         default_fixture=os.path.join(FIXTURES, "afa-abilities.json"),
+        add_args=_add_args,
     )
     candidate = c.load_json(args.candidate)
     abilities = candidate.get("abilities", [])
 
     missing = []  # we route schema rejections through `missing` so report() FAILs
+    failed = []   # runtime-mode schema-floor violations
+    notices = []
     schemas_found = 0
     abilities_with_schema = 0
     for a in abilities:
@@ -192,9 +204,30 @@ def main():
 
     print(f"(schemas found: {schemas_found} across {abilities_with_schema} abilities; "
           f"{len(abilities)} abilities scanned)")
-    if schemas_found == 0:
-        print("(snapshot carries no input/output schemas — static inventory; "
-              "nothing to meta-validate. This check gates runtime/registry snapshots.)")
+
+    # --- Runtime-mode schema floor (issue #1 Finding 1) ----------------------
+    # A static inventory legitimately carries 0 schemas. But a runtime/registry
+    # snapshot whose schemas were stripped by a regression produces a
+    # byte-identical 0-schema result and would silently PASS. When the snapshot
+    # declares a runtime mode, REQUIRE schema presence: floor = --min-schemas if
+    # given, else 1. A degraded/stripped runtime dump then FAILs.
+    is_runtime = c.is_runtime_snapshot(candidate)
+    if is_runtime:
+        floor = args.min_schemas if args.min_schemas is not None else 1
+        if schemas_found < floor:
+            failed.append(
+                f"runtime snapshot ({c.runtime_mode(candidate)}) carries "
+                f"{schemas_found} schema(s), below the required floor of {floor} "
+                f"— schemas may have been stripped/degraded by a regression")
+    else:
+        if args.min_schemas is not None and args.min_schemas > 0 and schemas_found < args.min_schemas:
+            # Static snapshot but caller explicitly demanded a floor: honor it.
+            failed.append(
+                f"static snapshot carries {schemas_found} schema(s), below the "
+                f"explicit --min-schemas {args.min_schemas}")
+        elif schemas_found == 0:
+            print("(snapshot carries no input/output schemas — static inventory; "
+                  "nothing to meta-validate. This check gates runtime/registry snapshots.)")
 
     sys.exit(c.report(
         "check_schemas (draft-2020-12 meta-validation)",
@@ -202,6 +235,8 @@ def main():
         missing=missing,
         changed=[],
         added=[],
+        failed=failed,
+        notices=notices,
     ))
 
 

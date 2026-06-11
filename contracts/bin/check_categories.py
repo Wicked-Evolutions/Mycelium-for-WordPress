@@ -33,17 +33,42 @@ def main():
         "Diff the ability category registry (fixture vs candidate snapshot).",
         default_fixture=os.path.join(FIXTURES, "categories.json"),
     )
+    candidate = c.load_json(args.candidate)
     fix = index(c.load_json(args.fixture))
-    cand = index(c.load_json(args.candidate))
+    cand = index(candidate)
 
-    missing, guard_skipped = [], []
+    # Runtime-mode guard expectations (issue #1 Finding 4): a guard the probe
+    # reports TRUE must have its category registered; full-stack mode also
+    # requires no guarded category be reported FALSE unless expected_inactive.
+    rt = c.runtime_block(candidate)
+    is_runtime = c.is_runtime_snapshot(candidate)
+    guards = (rt or {}).get("guards", {})
+    mode = (rt or {}).get("mode", "static")
+    expected_inactive = set((rt or {}).get("expected_inactive", []))
+
+    missing, guard_skipped, failed = [], [], []
     for slug, fc in sorted(fix.items()):
         if slug in cand:
             continue
         if fc.get("detection_guard"):
-            guard_skipped.append(f"{slug} (guard: {fc['detection_guard']})")
+            if is_runtime and guards.get(slug) is True:
+                failed.append(
+                    f"{slug} (guard reported TRUE but category absent from candidate; "
+                    f"guard: {fc['detection_guard']})")
+            else:
+                guard_skipped.append(f"{slug} (guard: {fc['detection_guard']})")
         else:
             missing.append(f"{slug} (repo={fc.get('repo')})")
+
+    if mode == "full-stack":
+        for slug, fc in sorted(fix.items()):
+            if not fc.get("detection_guard"):
+                continue
+            if guards.get(slug) is not True and slug not in expected_inactive:
+                state = "missing from guards map" if slug not in guards else "reported FALSE"
+                failed.append(
+                    f"guard '{slug}' {state} in full-stack mode and not listed "
+                    f"in _runtime.expected_inactive")
 
     added = sorted(set(cand) - set(fix))
 
@@ -54,6 +79,7 @@ def main():
         changed=[],
         added=added,
         guard_skipped=guard_skipped,
+        failed=failed,
     ))
 
 
