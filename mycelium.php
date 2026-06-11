@@ -101,6 +101,16 @@ if ( file_exists( $mycelium_fluent_modules ) ) {
 	require_once $mycelium_fluent_modules;
 }
 
+// Third-party vendor suite module manifests (Stage 2.3). Declares one Module per
+// vendor suite category (astra, spectra, presto-player, surecart), each detected
+// by the symbol its alpha suite loader actually checks (ASTRA_THEME_VERSION /
+// UAGB_Loader / PrestoPlayer\Plugin / SURECART_PLUGIN_FILE — two constants, two
+// classes), so the registry registers each detected suite's category in Phase 1.
+$mycelium_suite_modules = MYCELIUM_PATH . 'includes/modules-suites.php';
+if ( file_exists( $mycelium_suite_modules ) ) {
+	require_once $mycelium_suite_modules;
+}
+
 // The ability-library loader function (the moved Abilities for AI core library:
 // support helpers + the 24 byte-faithful ability files). Invoked after the
 // sibling guard boots (step 4b) so its should_register() gating is authoritative.
@@ -118,6 +128,15 @@ if ( file_exists( $mycelium_abilities_loader ) ) {
 $mycelium_fluent_loader = MYCELIUM_PATH . 'includes/abilities/fluent/loader.php';
 if ( file_exists( $mycelium_fluent_loader ) ) {
 	require_once $mycelium_fluent_loader;
+}
+
+// The third-party vendor suites loader (Stage 2.3): the byte-faithful Astra,
+// Spectra, Presto Player, and SureCart ability files, each behind its own vendor
+// detection symbol. Invoked after the sibling guard boots (step 4e) so its
+// should_register() gating is authoritative.
+$mycelium_suites_loader = MYCELIUM_PATH . 'includes/abilities/suites/loader.php';
+if ( file_exists( $mycelium_suites_loader ) ) {
+	require_once $mycelium_suites_loader;
 }
 
 // ── 4. Host services ─────────────────────────────────────────────────────────
@@ -216,6 +235,19 @@ if ( function_exists( 'mycelium_load_core_ability_library' ) ) {
 // (includes/modules-fluent.php).
 if ( function_exists( 'mycelium_load_fluent_suite' ) ) {
 	mycelium_load_fluent_suite( $mycelium_sibling_guard );
+}
+
+// ── 4e. Third-party vendor suites load (Stage 2.3) ───────────────────────────
+// Loads the moved Astra, Spectra, Presto Player, and SureCart suites: each suite
+// only when the sibling guard permits AND the suite's vendor detection symbol is
+// present (ASTRA_THEME_VERSION / UAGB_Loader / PrestoPlayer\Plugin /
+// SURECART_PLUGIN_FILE). The Astra/Spectra/SureCart ability files each add their
+// own wp_abilities_api_init action; the Presto files register directly at include
+// time, so the loader requires them inside a wp_abilities_api_init callback —
+// byte-faithful to the alpha. Abilities register in Phase 2 after the suite
+// categories register in Phase 1 (includes/modules-suites.php).
+if ( function_exists( 'mycelium_load_vendor_suites' ) ) {
+	mycelium_load_vendor_suites( $mycelium_sibling_guard );
 }
 
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
