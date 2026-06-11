@@ -178,8 +178,13 @@ final class CockpitShell {
 	/**
 	 * Render the Knowledge Layer SPA mount point.
 	 *
-	 * IA placeholder: the SPA root div only. The Knowledge Layer build mounts
-	 * onto `#mycelium-knowledge-app` in a later stage.
+	 * Stage 5 (Arc 2): the moved Knowledge Layer Vue SPA now mounts here. The
+	 * built bundle (admin/kl/js/app.js) hard-mounts to `#abilities-kl-app` (the
+	 * alpha's mount id), so the cockpit wrapper carries that id INSIDE its
+	 * `#mycelium-knowledge-app` cockpit-surface div — assets only, no UI redesign
+	 * and no bundle rebuild. The asset enqueue is owned by
+	 * mycelium_enqueue_knowledge_spa() (includes/knowledge.php), gated to this page.
+	 * The inner placeholder `<p>` stays as a no-JS fallback the SPA replaces on mount.
 	 */
 	public static function render_knowledge_mount(): void {
 		if ( ! current_user_can( self::capability() ) ) {
@@ -188,7 +193,12 @@ final class CockpitShell {
 		echo '<div class="wrap">';
 		echo '<h1>' . esc_html__( 'Knowledge Layer', 'mycelium' ) . '</h1>';
 		echo '<div id="mycelium-knowledge-app" class="mycelium-mount" data-surface="knowledge-layer">';
+		// The moved Vue SPA mounts onto #abilities-kl-app (its built bundle's
+		// hard-coded mount target). Kept as the alpha id so the byte-identical
+		// bundle mounts without a rebuild.
+		echo '<div id="abilities-kl-app">';
 		echo '<p>' . esc_html__( 'The Knowledge Layer interface mounts here.', 'mycelium' ) . '</p>';
+		echo '</div>';
 		echo '</div>';
 		echo '</div>';
 	}
