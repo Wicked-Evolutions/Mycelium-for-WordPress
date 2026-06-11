@@ -2,7 +2,7 @@
   "name": "wicked-evolutions/mycelium",
   "description": "Mycelium by Wicked Evolutions — the AI Operation Layer for WordPress. Consolidates Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into one product.",
   "type": "wordpress-plugin",
-  "license": "GPL-2.0-or-later",
+  "_license_note": "License: TBD — Slot 4 (license header) deferred per the ratified Stage 1 ledger. The composer `license` field wires in alongside the plugin header and the LICENSE file at release, once Slot 4 is ratified. Kept out (not declared GPL-2.0-or-later) so this manifest does not assert a license the header does not yet carry.",
   "require": {
     "php": ">=8.2"
   },
@@ -16,8 +16,7 @@
     "sort-packages": true
   },
   "require-dev": {
-    "phpunit/phpunit": "^10.5",
-    "opis/json-schema": "^2.3"
+    "phpunit/phpunit": "^10.5"
   },
   "scripts": {
     "test": "phpunit --testsuite Unit"

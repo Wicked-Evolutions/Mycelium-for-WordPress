@@ -79,7 +79,11 @@ class SchemaValidationTest extends TestCase {
 		$joined = implode( "\n", $output );
 		$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
-		// At least the four representative abilities carried schemas.
-		$this->assertMatchesRegularExpression( '/schemas found: [1-9]/', $joined );
+		// The representative dump carries at least 5 schemas. Capture the exact
+		// count (1+ digits, so the assertion stays correct past 9) and assert the
+		// floor — a regression that drops emitted schemas fails here.
+		$this->assertMatchesRegularExpression( '/schemas found: \d+/', $joined );
+		preg_match( '/schemas found: (\d+)/', $joined, $m );
+		$this->assertGreaterThanOrEqual( 5, (int) ( $m[1] ?? 0 ), 'Dump tool must emit at least 5 schemas.' );
 	}
 }
