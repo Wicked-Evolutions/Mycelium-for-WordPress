@@ -192,7 +192,7 @@ jobs:
       # #9 F1). dump-fluent-suite.php boots the suite (vendor guards stubbed so
       # the maximum ability set emits its real shipped schemas) and seeds
       # _meta.schema_allowlist with the 121 INHERITED shipped-source schema
-      # defects (PENDING-TICKET, ticketed on Wicked-Evolutions/abilities-for-
+      # defects (ticketed: abilities-for-fluent-plugins#146 — Wicked-Evolutions/abilities-for-
       # fluent-plugins). Those pass as NOTICEs; ANY new or non-allowlisted
       # invalid schema FAILs the build. The abilities ship byte-as-is; the gate
       # is correct; never blanket-non-blocked, never adapted.
