@@ -57,6 +57,9 @@ final class TurnTrace {
 	 *     @type array    denials    [{ability, reason}] requested but not executed.
 	 *     @type int      duration_ms Wall time for the turn.
 	 *     @type string   text        The assistant text for the turn (may be '').
+	 *     @type string   error_code    OPTIONAL — the typed error code, on an errored turn.
+	 *     @type string   error_message OPTIONAL — the typed error message, on an errored turn.
+	 *     @type mixed    status        OPTIONAL — HTTP-ish status from the error data, when present.
 	 * }
 	 * @return void
 	 */

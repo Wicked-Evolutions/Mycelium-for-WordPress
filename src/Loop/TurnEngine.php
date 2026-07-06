@@ -40,6 +40,7 @@ namespace WickedEvolutions\Mycelium\Loop;
 
 use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\Mycelium\Settings\ModelSettings;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -107,13 +108,33 @@ final class TurnEngine {
 		$run_error   = null;
 		$pending     = null;
 
+		// Model resolution (never a silent auto-select): the per-agent `model`, else
+		// the global default-model setting. A run with NEITHER is a typed
+		// mycelium_no_model_selected error surfaced through the turn trace + response
+		// exactly like a provider error — and NO model call is attempted (below the
+		// error short-circuits generate()). The resolved model rides each PromptSpec
+		// to the provider, which expresses it via using_model_preference().
+		$resolved_model = $this->resolve_model( $agent );
+		$model_error    = ( '' === $resolved_model )
+			? new \WP_Error(
+				'mycelium_no_model_selected',
+				'No model is configured for this run. Set a model on the agent, or configure the Mycelium default model.',
+				array( 'status' => 409 )
+			)
+			: null;
+
 		$turns_taken = 0;
 		while ( $ctx->budget->can_continue( $turns_taken ) ) {
 			$turns_taken++;
 			$turn_start = microtime( true );
 
-			$spec   = new PromptSpec( $system, $messages, $resolved_scope );
-			$result = $ctx->provider->generate( $spec );
+			$spec   = new PromptSpec( $system, $messages, $resolved_scope, $resolved_model );
+			// A run with no resolved model errors BEFORE any model call (never a silent
+			// auto-select) — the same typed-error path a provider error takes, so it
+			// records the turn + returns the error. Otherwise call the model as before.
+			$result = ( null !== $model_error )
+				? new ProviderResult( '', array(), $model_error )
+				: $ctx->provider->generate( $spec );
 
 			// A typed provider error ends the run (recorded), never fatals. The
 			// error check comes FIRST, before cost metering (issue #22 F2): an
@@ -124,15 +145,26 @@ final class TurnEngine {
 			if ( $result->is_error() ) {
 				$run_error = $result->error;
 				$outcome   = TurnResult::ERROR;
-				$trace->record_turn( array(
-					'turn'        => $turns_taken,
-					'model'       => $ctx->provider->model_id(),
-					'requested'   => array(),
-					'executed'    => array(),
-					'denials'     => array(),
-					'duration_ms' => $this->ms_since( $turn_start ),
-					'text'        => '',
-				) );
+				// ADDITIVE trace metadata: the typed error's code + message (and its
+				// status from the error data, when present) — the data existed on the
+				// WP_Error and was dropped here before. Nothing else about this branch
+				// (the error-BEFORE-metering order, the break) changes.
+				$error_record = array(
+					'turn'          => $turns_taken,
+					'model'         => $ctx->provider->model_id(),
+					'requested'     => array(),
+					'executed'      => array(),
+					'denials'       => array(),
+					'duration_ms'   => $this->ms_since( $turn_start ),
+					'text'          => '',
+					'error_code'    => $result->error->get_error_code(),
+					'error_message' => $result->error->get_error_message(),
+				);
+				$error_data = $result->error->get_error_data();
+				if ( is_array( $error_data ) && isset( $error_data['status'] ) ) {
+					$error_record['status'] = $error_data['status'];
+				}
+				$trace->record_turn( $error_record );
 				break;
 			}
 
@@ -498,6 +530,22 @@ final class TurnEngine {
 	 */
 	private function has_db() {
 		return isset( $GLOBALS['wpdb'] ) && is_object( $GLOBALS['wpdb'] );
+	}
+
+	/**
+	 * Resolve the model for this run: the per-agent `model`, else the global
+	 * default-model setting. NEVER a silent auto-select — an empty return means
+	 * neither is configured, and the caller raises mycelium_no_model_selected.
+	 *
+	 * @param array $agent The agent metadata.
+	 * @return string The resolved model identifier, or '' when none is configured.
+	 */
+	private function resolve_model( array $agent ) {
+		$per_agent = trim( (string) ( $agent['model'] ?? '' ) );
+		if ( '' !== $per_agent ) {
+			return $per_agent;
+		}
+		return ModelSettings::get_default_model();
 	}
 
 	/**
