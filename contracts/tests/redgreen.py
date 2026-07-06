@@ -367,9 +367,12 @@ def main():
         with open(myc, encoding="utf-8") as fh:
             myc_doc = json.load(fh)
 
-        # GREEN: identity candidate (the fixture itself) PASSes.
+        # GREEN: identity candidate (the fixture itself) PASSes. The slug count
+        # in the label reads from the fixture — the fixture is the oracle, not
+        # a hardcoded number that drifts when native surfaces are added.
+        native_count = len(myc_doc["abilities"])
         rc, out = run("check_abilities.py", myc_doc, fixture=myc, tmp=tmp)
-        expect("mycelium/identity (18 native slugs present)", rc, "PASS", out)
+        expect(f"mycelium/identity ({native_count} native slugs present)", rc, "PASS", out)
 
         # RED: drop one native slug — a missing contract slug FAILs.
         dropped = json.loads(json.dumps(myc_doc))

@@ -1,0 +1,247 @@
+{
+  "_meta": {
+    "source_repo": "wicked-evolutions/mycelium",
+    "surface": "mycelium-native",
+    "version": "stage7c",
+    "extraction_date": "2026-06-11",
+    "method": "Emitted-registry projection: skills-abilities.php + agents-abilities.php + approvals-abilities.php + jobs-abilities.php + chat-abilities.php booted through the kernel Core\\Registrar (tests/tools/dump-skills-agents.php), op-type + tier read from the emitted meta.annotations + meta.tier. These are Mycelium’s OWN authored contracts (issues #17 + #21 + #23), separate from the frozen alpha fixtures (afa/afp/adapter). The fixture is the contract: the scoped CI diff requires every slug present with matching category/operation/tier.",
+    "total_call_sites": 28,
+    "distinct_slugs": 28,
+    "duplicate_slugs": {},
+    "ambiguities": [],
+    "note": "Mycelium-native management surface for Skills + Agents + Approvals + Jobs + Chat as first-class stored assets. doc_type skill/agent over the existing kl_documents model, approval-grant for remembered approval decisions, agent-job/job-result for scheduled autonomous runs, and chat-session for the cockpit chat door (no new tables). All five namespaces are always-active core categories (detection null) — not detection-guarded, so all slugs are unconditionally required."
+  },
+  "abilities": [
+    {
+      "slug": "agents/archive",
+      "category": "agents",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "agents/create",
+      "category": "agents",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "agents/get",
+      "category": "agents",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "agents/list",
+      "category": "agents",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "agents/resolve-scope",
+      "category": "agents",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "agents/update",
+      "category": "agents",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "agents"
+    },
+    {
+      "slug": "approvals/grant",
+      "category": "approvals",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "approvals"
+    },
+    {
+      "slug": "approvals/list",
+      "category": "approvals",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "approvals"
+    },
+    {
+      "slug": "approvals/respond",
+      "category": "approvals",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "approvals"
+    },
+    {
+      "slug": "approvals/revoke",
+      "category": "approvals",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "approvals"
+    },
+    {
+      "slug": "chat/close-session",
+      "category": "chat",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "chat"
+    },
+    {
+      "slug": "chat/get-transcript",
+      "category": "chat",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "chat"
+    },
+    {
+      "slug": "chat/send-turn",
+      "category": "chat",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "chat"
+    },
+    {
+      "slug": "chat/start-session",
+      "category": "chat",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "chat"
+    },
+    {
+      "slug": "jobs/create",
+      "category": "jobs",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "jobs/delete",
+      "category": "jobs",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "jobs/get",
+      "category": "jobs",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "jobs/list",
+      "category": "jobs",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "jobs/run-now",
+      "category": "jobs",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "jobs/update",
+      "category": "jobs",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "jobs"
+    },
+    {
+      "slug": "skills/archive",
+      "category": "skills",
+      "tier": "pro",
+      "operation": "delete",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/create",
+      "category": "skills",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/export",
+      "category": "skills",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/get",
+      "category": "skills",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/import",
+      "category": "skills",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/list",
+      "category": "skills",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/resolve",
+      "category": "skills",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "skills"
+    },
+    {
+      "slug": "skills/update",
+      "category": "skills",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "skills"
+    }
+  ],
+  "category_counts": {
+    "agents": 6,
+    "approvals": 4,
+    "chat": 4,
+    "jobs": 6,
+    "skills": 8
+  }
+}
