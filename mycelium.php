@@ -3,7 +3,7 @@
  * Plugin Name: Mycelium
  * Plugin URI:  https://github.com/Wicked-Evolutions/mycelium
  * Description: Mycelium by Wicked Evolutions is the AI Operation Layer for WordPress: the second-generation consolidation of Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into one product. It exposes WordPress operations to AI clients through the WordPress Abilities API and the Model Context Protocol.
- * Version: 0.2.0-dev.5
+ * Version: 0.2.0-dev.6
  * Author: Wicked Evolutions
  * Author URI: https://wickedevolutions.com
  * Copyright: Copyright (C) 2026 Wicked Evolutions
@@ -43,7 +43,7 @@ defined( 'ABSPATH' ) || exit;
 // Guarded with ! defined() — the WordPress updater can re-include this file
 // mid-request; redefining a constant would emit a notice.
 if ( ! defined( 'MYCELIUM_VERSION' ) ) {
-	define( 'MYCELIUM_VERSION', '0.2.0-dev.5' );
+	define( 'MYCELIUM_VERSION', '0.2.0-dev.6' );
 }
 if ( ! defined( 'MYCELIUM_PATH' ) ) {
 	define( 'MYCELIUM_PATH', plugin_dir_path( __FILE__ ) );

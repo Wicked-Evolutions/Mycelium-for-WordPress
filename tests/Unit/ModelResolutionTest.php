@@ -76,6 +76,35 @@ class ModelResolutionTest extends TestCase {
 		), $opts ) );
 	}
 
+	// ── A2 trace additions: usage + resolved_model on the turn record ─────────────
+
+	public function test_turn_record_carries_usage_and_resolved_model_when_provider_surfaces_them() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		ModelSettings::set_default_model( 'global/default-model' );
+
+		$usage    = array( 'prompt_tokens' => 10, 'completion_tokens' => 5, 'total_tokens' => 15 );
+		$provider = new FakeProvider( array( new ProviderResult( 'done', array(), null, $usage ) ) );
+
+		$result = ( new TurnEngine() )->run( $this->agent(), 'Check', $this->ctx( $provider ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertCount( 1, $result->turns );
+		$turn = $result->turns[0];
+		$this->assertSame( $usage, $turn['usage'], 'provider-surfaced token usage lands in the trace record (A2 acceptance: real usage in the transcript).' );
+		$this->assertSame( 'global/default-model', $turn['resolved_model'], 'the engine-resolved model is recorded — the transcript shows the model that served the turn.' );
+	}
+
+	public function test_turn_record_omits_usage_when_provider_surfaces_none() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		ModelSettings::set_default_model( 'global/default-model' );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'done' ) ) );
+		$result   = ( new TurnEngine() )->run( $this->agent(), 'Check', $this->ctx( $provider ) );
+
+		$this->assertCount( 1, $result->turns );
+		$this->assertArrayNotHasKey( 'usage', $result->turns[0], 'no fabricated usage: the key is absent when the provider surfaced none.' );
+	}
+
 	// ── resolution order ───────────────────────────────────────────────────────────
 
 	public function test_per_agent_model_reaches_the_provider_on_the_prompt_spec() {

@@ -153,12 +153,13 @@ final class TurnEngine {
 					'turn'          => $turns_taken,
 					'model'         => $ctx->provider->model_id(),
 					'requested'     => array(),
-					'executed'      => array(),
-					'denials'       => array(),
-					'duration_ms'   => $this->ms_since( $turn_start ),
-					'text'          => '',
-					'error_code'    => $result->error->get_error_code(),
-					'error_message' => $result->error->get_error_message(),
+					'executed'       => array(),
+					'denials'        => array(),
+					'duration_ms'    => $this->ms_since( $turn_start ),
+					'text'           => '',
+					'resolved_model' => $resolved_model,
+					'error_code'     => $result->error->get_error_code(),
+					'error_message'  => $result->error->get_error_message(),
 				);
 				$error_data = $result->error->get_error_data();
 				if ( is_array( $error_data ) && isset( $error_data['status'] ) ) {
@@ -236,15 +237,25 @@ final class TurnEngine {
 				);
 			}
 
-			$trace->record_turn( array(
-				'turn'        => $turns_taken,
-				'model'       => $ctx->provider->model_id(),
-				'requested'   => $turn_requested,
-				'executed'    => $turn_executed,
-				'denials'     => $turn_denials,
-				'duration_ms' => $this->ms_since( $turn_start ),
-				'text'        => $result->text,
-			) );
+			// ADDITIVE trace metadata (A2): the engine-resolved model — model_id() is
+			// an informational placeholder ("wp-ai-client"), and the transcript must
+			// show the model that actually served the turn — plus the provider's
+			// token usage when surfaced (the A2 acceptance requires real token usage
+			// in the live transcript). Original keys unchanged.
+			$turn_record = array(
+				'turn'           => $turns_taken,
+				'model'          => $ctx->provider->model_id(),
+				'resolved_model' => $resolved_model,
+				'requested'      => $turn_requested,
+				'executed'       => $turn_executed,
+				'denials'        => $turn_denials,
+				'duration_ms'    => $this->ms_since( $turn_start ),
+				'text'           => $result->text,
+			);
+			if ( is_array( $result->usage ) && ! empty( $result->usage ) ) {
+				$turn_record['usage'] = $result->usage;
+			}
+			$trace->record_turn( $turn_record );
 
 			// A pause suspends the run after the turn is recorded (resumable).
 			if ( TurnResult::PAUSED === $outcome ) {
