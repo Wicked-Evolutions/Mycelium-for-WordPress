@@ -3,7 +3,7 @@
  * Plugin Name: Mycelium
  * Plugin URI:  https://github.com/Wicked-Evolutions/mycelium
  * Description: Mycelium by Wicked Evolutions is the AI Operation Layer for WordPress: the second-generation consolidation of Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into one product. It exposes WordPress operations to AI clients through the WordPress Abilities API and the Model Context Protocol.
- * Version: 0.2.0-dev.2
+ * Version: 0.2.0-dev.3
  * Author: Wicked Evolutions
  * Author URI: https://wickedevolutions.com
  * Copyright: Copyright (C) 2026 Wicked Evolutions
@@ -43,7 +43,7 @@ defined( 'ABSPATH' ) || exit;
 // Guarded with ! defined() — the WordPress updater can re-include this file
 // mid-request; redefining a constant would emit a notice.
 if ( ! defined( 'MYCELIUM_VERSION' ) ) {
-	define( 'MYCELIUM_VERSION', '0.2.0-dev.2' );
+	define( 'MYCELIUM_VERSION', '0.2.0-dev.3' );
 }
 if ( ! defined( 'MYCELIUM_PATH' ) ) {
 	define( 'MYCELIUM_PATH', plugin_dir_path( __FILE__ ) );
@@ -125,6 +125,15 @@ if ( file_exists( $mycelium_fluent_modules ) ) {
 $mycelium_suite_modules = MYCELIUM_PATH . 'includes/modules-suites.php';
 if ( file_exists( $mycelium_suite_modules ) ) {
 	require_once $mycelium_suite_modules;
+}
+
+// Provider capability overlay (Stage A2 / B2 backend — ledger Slot 23 seam).
+// Registers the tool-capable OpenRouter provider ahead of the vendor adapter's
+// init-5 registration; fully guarded, no-op when the AI Client or the adapter
+// is absent. Overlay fills gaps, metadata wins.
+$mycelium_provider_overlay = MYCELIUM_PATH . 'includes/provider-overlay.php';
+if ( file_exists( $mycelium_provider_overlay ) ) {
+	require_once $mycelium_provider_overlay;
 }
 
 // Knowledge Layer module manifest (Stage 5 — Arc 2). Declares the one `knowledge`

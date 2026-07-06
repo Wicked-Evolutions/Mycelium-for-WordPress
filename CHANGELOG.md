@@ -10,7 +10,7 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
-## [0.2.0-dev.2] — 2026-07-06
+## [0.2.0-dev.3] — 2026-07-06
 
 Phase-2 validation-spine dev build for the Stage A2 live acceptance on the
 full-stack test site. Built from `stage/a2-live-validation` (= main @ a590bd6
