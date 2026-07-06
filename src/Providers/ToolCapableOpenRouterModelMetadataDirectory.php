@@ -44,9 +44,20 @@ class ToolCapableOpenRouterModelMetadataDirectory extends OpenRouterModelMetadat
 		$options = parent::determineSupportedOptions( $model );
 
 		$params = $model['supported_parameters'] ?? array();
-		if ( is_array( $params ) && in_array( 'tools', $params, true ) ) {
-			$options[] = new SupportedOption( OptionEnum::functionDeclarations() );
+		if ( ! is_array( $params ) || ! in_array( 'tools', $params, true ) ) {
+			return $options;
 		}
+
+		// Duplicate-option skip (Slot-23 retirement guardrail): when the vendor
+		// adapter starts emitting functionDeclarations itself, add nothing — the
+		// overlay becomes a pass-through and can be removed outright.
+		foreach ( $options as $option ) {
+			if ( $option->getName()->value === OptionEnum::functionDeclarations()->value ) {
+				return $options;
+			}
+		}
+
+		$options[] = new SupportedOption( OptionEnum::functionDeclarations() );
 
 		return $options;
 	}
