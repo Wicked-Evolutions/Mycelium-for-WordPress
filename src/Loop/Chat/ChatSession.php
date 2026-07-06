@@ -143,6 +143,16 @@ final class ChatSession {
 			return new \WP_Error( 'mycelium_chat_agent_not_found', 'The session\'s agent no longer exists.' );
 		}
 
+		// The agent contract's declared budget (max_turns / max_cost). Forwarded into
+		// the run the SAME way JobRunner::run_job forwards a job's budget — so an
+		// operator's per-agent budget is enforced on the chat surface, not silently
+		// replaced by CostBudgetMeter's default cap (the chat/jobs asymmetry this
+		// closes). An agent that declares no budget passes null on both keys and gets
+		// the default meter, unchanged. Validity/clamping is the shared meter's job,
+		// identical to jobs: null/empty => default turn cap, out-of-range => clamped
+		// to [1, CEILING] (never unlimited); max_cost null => turns-only.
+		$budget = is_array( $agent['budget'] ?? null ) ? $agent['budget'] : array();
+
 		// Interactive posture: the REAL PolicyApprovalGate — DEFER pauses for real,
 		// remembered grants + preconditions apply. The run uses the session's stable
 		// engine session id so the transcript accumulates and a paused run resumes.
@@ -150,6 +160,8 @@ final class ChatSession {
 			'approval_gate' => new PolicyApprovalGate(),
 			'session_id'    => (string) ( $meta['engine_session'] ?? '' ),
 			'session_key'   => 'chat:' . (int) $session->id,
+			'max_turns'     => $budget['max_turns'] ?? null,
+			'max_cost'      => $budget['max_cost'] ?? null,
 		) );
 
 		$result = ( new TurnEngine() )->run( $agent, (string) $objective, $ctx );
