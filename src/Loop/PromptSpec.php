@@ -39,13 +39,24 @@ final class PromptSpec {
 	public $allowed_abilities;
 
 	/**
+	 * @var string The resolved model identifier for this call (per-agent model, or
+	 * the global default — the engine resolves it; there is no silent auto-select).
+	 * The WpAiClientProvider expresses it to the AI Client via
+	 * using_model_preference(). '' only in a legacy/unresolved construction — the
+	 * engine always fills it for a real call.
+	 */
+	public $model;
+
+	/**
 	 * @param string   $system            Assembled system instruction.
 	 * @param array    $messages          Conversation messages ({role, content}).
 	 * @param string[] $allowed_abilities Resolved scope (ability slugs).
+	 * @param string   $model             Resolved model identifier (default '').
 	 */
-	public function __construct( $system, array $messages, array $allowed_abilities ) {
+	public function __construct( $system, array $messages, array $allowed_abilities, $model = '' ) {
 		$this->system            = (string) $system;
 		$this->messages          = $messages;
 		$this->allowed_abilities = array_values( array_map( 'strval', $allowed_abilities ) );
+		$this->model             = (string) $model;
 	}
 }
