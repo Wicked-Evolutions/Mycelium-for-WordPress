@@ -83,6 +83,21 @@ if ( ! function_exists( 'get_option' ) ) {
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( $option, $value, $autoload = null ) {
 		global $_wp_options_store;
+		// Defensive: the file-scope `$_wp_options_store = array();` above runs in
+		// whatever scope required this file (a PHPUnit bootstrap-loader method, not
+		// necessarily the true global scope), so it does not reliably reach
+		// $GLOBALS. A test suite that never explicitly resets the store before its
+		// first option call would otherwise hit this as null. Coerce once, here.
+		if ( ! is_array( $_wp_options_store ) ) {
+			$_wp_options_store = array();
+		}
+		// REAL WP semantics: false when the submitted value is identical to what
+		// is already stored (a no-op) — NOT the always-true stub behaviour this
+		// replaces. Callers must not treat this false as a write failure; the
+		// store already matches the submitted value.
+		if ( array_key_exists( $option, $_wp_options_store ) && $_wp_options_store[ $option ] === $value ) {
+			return false;
+		}
 		$_wp_options_store[ $option ] = $value;
 		return true;
 	}
@@ -90,6 +105,17 @@ if ( ! function_exists( 'update_option' ) ) {
 if ( ! function_exists( 'delete_option' ) ) {
 	function delete_option( $option ) {
 		global $_wp_options_store;
+		// Defensive: see the note in update_option() above — the store may not yet
+		// be an array if this is the first option-store touch in the process.
+		if ( ! is_array( $_wp_options_store ) ) {
+			$_wp_options_store = array();
+		}
+		// REAL WP semantics: false when the option is already absent — nothing to
+		// delete — NOT the always-true stub behaviour this replaces. Callers must
+		// not treat this false as a failure; the store already matches "no option."
+		if ( ! array_key_exists( $option, $_wp_options_store ) ) {
+			return false;
+		}
 		unset( $_wp_options_store[ $option ] );
 		return true;
 	}

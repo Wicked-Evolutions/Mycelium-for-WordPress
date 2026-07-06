@@ -173,4 +173,67 @@ class ProviderCredentialsConnectorsTest extends TestCase {
 		$this->assertSame( array(), ProviderCredentials::configured_providers() );
 		$this->assertSame( 'none', ProviderCredentials::key_source( 'openai' ) );
 	}
+
+	// ── Idempotent writes / clears report success truthfully (adversarial-review
+	//    follow-up) — real WordPress returns FALSE from update_option() when the
+	//    value is unchanged and from delete_option() when the option is already
+	//    absent; neither is a failure when the store already matches intent. ────
+
+	public function test_idempotent_reset_of_the_same_key_reports_success() {
+		$this->assertTrue( ProviderCredentials::set_credential( 'openai', 'sk-same-key-0001' ) );
+
+		// Re-setting the SAME key: update_option() returns false (real WP: the
+		// submitted value already equals what's stored — a no-op) — the store
+		// already matches intent, so this must be reported as success, not a 500.
+		$this->assertTrue( ProviderCredentials::set_credential( 'openai', 'sk-same-key-0001' ) );
+		$this->assertSame( 'sk-same-key-0001', get_option( $this->connectors_opt( 'openai' ) ) );
+		$this->assertSame( 'connectors', ProviderCredentials::key_source( 'openai' ) );
+	}
+
+	public function test_clearing_a_never_configured_provider_reports_success() {
+		// Fresh provider: no connectors option, no legacy entry anywhere.
+		// delete_option() returns false (real WP: the option was already absent) —
+		// nothing to clear is not a failure.
+		$this->assertFalse( ProviderCredentials::has_credential( 'openrouter' ) );
+		$this->assertTrue( ProviderCredentials::set_credential( 'openrouter', '' ) );
+		$this->assertSame( 'none', ProviderCredentials::key_source( 'openrouter' ) );
+	}
+
+	public function test_clearing_a_legacy_only_provider_reports_success_and_key_source_becomes_none() {
+		// A pre-0.5 site: only the legacy array carries this provider's key. The
+		// connectors option was never created, so delete_option() on it returns
+		// false (already absent) — yet the legacy entry IS removed. Success.
+		update_option( ProviderCredentials::OPTION_PROVIDER_CREDENTIALS, array( 'google' => 'sk-legacy-google-9999' ) );
+		$this->assertSame( 'legacy', ProviderCredentials::key_source( 'google' ) );
+
+		$this->assertTrue( ProviderCredentials::set_credential( 'google', '' ) );
+		$this->assertSame( 'none', ProviderCredentials::key_source( 'google' ) );
+
+		$legacy = get_option( ProviderCredentials::OPTION_PROVIDER_CREDENTIALS, array() );
+		$this->assertArrayNotHasKey( 'google', $legacy );
+	}
+
+	// ── LOW hardening 1: the service enforces its own is_known_provider() floor ──
+
+	public function test_set_credential_rejects_an_unknown_provider_id_at_the_service_floor() {
+		// The service itself validates provider_id — not only the ability layer —
+		// so any future/direct caller of the public API gets the same guard.
+		$this->assertFalse( ProviderCredentials::set_credential( 'not-a-provider', 'sk-x' ) );
+		$this->assertFalse( get_option( 'connectors_ai_not-a-provider_api_key', false ), 'nothing is written for an unknown provider id.' );
+		$this->assertSame( 'none', ProviderCredentials::key_source( 'not-a-provider' ) );
+
+		$this->assertFalse( ProviderCredentials::set_credential( '', 'sk-x' ) );
+	}
+
+	// ── LOW hardening 2: redaction holds on a REJECTED write too (not just reads) ─
+
+	public function test_a_rejected_set_never_leaks_the_attempted_key() {
+		$secret = 'sk-REJECTED-Attempt-9999';
+		$this->assertFalse( ProviderCredentials::set_credential( 'not-a-provider', $secret ) );
+
+		// Nothing was stored, and no reader surfaces the attempted secret.
+		$all = json_encode( ProviderCredentials::all_provider_configs() );
+		$this->assertStringNotContainsString( $secret, $all );
+		$this->assertStringNotContainsString( 'REJECTED-Attempt', $all );
+	}
 }

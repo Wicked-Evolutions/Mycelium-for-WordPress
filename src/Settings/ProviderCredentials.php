@@ -292,16 +292,24 @@ final class ProviderCredentials {
 	 * unconfigured across both managed stores — never a phantom key resurfacing
 	 * from the legacy fallback. The legacy option is never CREATED.
 	 *
+	 * ── Success is "the store matches intent," not "update_option() said true" ───
+	 * Real WordPress returns FALSE from `update_option()` when the submitted value
+	 * is byte-identical to what is already stored (a no-op, not a failure) and
+	 * from `delete_option()` when the option is already absent (nothing to clear,
+	 * not a failure). Both are reported here as success, because the store already
+	 * matches what was asked of it. Only a genuine mismatch between the store and
+	 * the submitted intent is reported as failure.
+	 *
 	 * @param string $provider_id Provider id.
 	 * @param string $api_key     The API key, or '' to clear this provider's key.
-	 * @return bool Whether the write/clear succeeded.
+	 * @return bool Whether the write/clear succeeded (the store now matches intent).
 	 */
 	public static function set_credential( $provider_id, $api_key ) {
 		if ( ! function_exists( 'update_option' ) ) {
 			return false;
 		}
 		$provider_id = (string) $provider_id;
-		if ( '' === $provider_id ) {
+		if ( '' === $provider_id || ! self::is_known_provider( $provider_id ) ) {
 			return false;
 		}
 		$api_key = function_exists( 'sanitize_text_field' )
@@ -312,19 +320,30 @@ final class ProviderCredentials {
 			return self::clear_credential( $provider_id );
 		}
 
-		return (bool) update_option( self::connectors_option_name( $provider_id ), $api_key );
+		if ( update_option( self::connectors_option_name( $provider_id ), $api_key ) ) {
+			return true;
+		}
+
+		// update_option() returned false. Real WP does this both when the write
+		// failed AND when the submitted value already equalled the stored value
+		// (a no-op). Distinguish by re-reading the store: success is whatever the
+		// store now actually holds matching what was asked — never a report of
+		// success when the store does NOT match intent.
+		return self::connectors_key( $provider_id ) === $api_key;
 	}
 
 	/**
 	 * Clear a provider's key from BOTH managed stores (connectors + legacy entry).
 	 *
 	 * @param string $provider_id Provider id.
-	 * @return bool
+	 * @return bool Whether the store now matches intent — no key in either managed
+	 *              store for this provider — regardless of whether delete_option()
+	 *              reported true (removed something) or false (real WP semantics:
+	 *              the option was already absent, which is not a failure).
 	 */
 	private static function clear_credential( $provider_id ) {
-		$ok = true;
 		if ( function_exists( 'delete_option' ) ) {
-			$ok = (bool) delete_option( self::connectors_option_name( $provider_id ) );
+			delete_option( self::connectors_option_name( $provider_id ) );
 		}
 
 		// Remove the provider from the legacy array ONLY if the array exists and
@@ -336,7 +355,8 @@ final class ProviderCredentials {
 				update_option( self::OPTION_PROVIDER_CREDENTIALS, $legacy );
 			}
 		}
-		return $ok;
+
+		return 'none' === self::key_source( $provider_id );
 	}
 
 	// ── Internals (private — read secrets in the clear ONLY here) ─────────────────

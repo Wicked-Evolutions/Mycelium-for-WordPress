@@ -158,6 +158,24 @@ class ProviderSettingsAbilitiesTest extends TestCase {
 		$this->assertStringNotContainsString( $secret, $all, 'the bulk read must not echo any stored key.' );
 	}
 
+	// ── redaction holds on ERROR responses too, not only success responses ──────
+
+	public function test_unknown_provider_error_response_never_echoes_the_submitted_key() {
+		$this->boot_abilities();
+		$secret = 'sk-UNKNOWN-PROVIDER-should-not-leak';
+
+		$result = myc_test_execute_ability( self::SET, array( 'provider_id' => 'not-a-real-provider', 'api_key' => $secret ) );
+		$this->assertTrue( is_wp_error( $result ) );
+		$this->assertSame( 'mycelium_unknown_provider', $result->get_error_code() );
+
+		$serial = json_encode( array( 'errors' => $result->errors, 'error_data' => $result->error_data ) );
+		$this->assertStringNotContainsString( $secret, $serial, 'an unknown-provider error must not echo the submitted key.' );
+		$this->assertStringNotContainsString( 'UNKNOWN-PROVIDER-should-not-leak', $serial );
+
+		// Nothing was written for the bogus id either.
+		$this->assertFalse( get_option( 'connectors_ai_not-a-real-provider_api_key', false ) );
+	}
+
 	// ── module gating WITHOUT a new manifest (the settings module is reused) ─────
 
 	private function full_registry(): ModuleRegistry {
