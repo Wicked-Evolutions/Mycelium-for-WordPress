@@ -118,6 +118,7 @@ add_action(
 							'description' => 'Skill slugs assigned to this agent.',
 						),
 						'approval_policy'   => array( 'type' => 'string', 'description' => 'auto | ask-on-write | ask-on-destructive | read-only.' ),
+						'model'             => array( 'type' => 'string', 'description' => 'Optional model identifier this agent\'s runs prefer. Absent => the global default model applies.' ),
 						'surfaces'          => array(
 							'type'        => 'array',
 							'items'       => array( 'type' => 'string' ),
@@ -289,7 +290,7 @@ if ( ! function_exists( 'mycelium_agent_compose_md' ) ) {
 		if ( array_key_exists( 'role', $input ) ) {
 			$fm['role'] = $input['role'];
 		}
-		foreach ( array( 'allowed_abilities', 'denied_abilities', 'assigned_skills', 'approval_policy', 'max_turns', 'max_cost', 'surfaces', 'provenance', 'wp_user_binding' ) as $key ) {
+		foreach ( array( 'allowed_abilities', 'denied_abilities', 'assigned_skills', 'approval_policy', 'model', 'max_turns', 'max_cost', 'surfaces', 'provenance', 'wp_user_binding' ) as $key ) {
 			if ( array_key_exists( $key, $input ) ) {
 				$fm[ $key ] = $input[ $key ];
 			}

@@ -156,7 +156,7 @@ final class ChatSession {
 
 		$this->record_outcome( (int) $session->id, $meta, $result );
 
-		return array(
+		$response = array(
 			'session_id'    => (int) $session->id,
 			'outcome'       => (string) $result->outcome,
 			'final_text'    => (string) $result->final_text,
@@ -164,6 +164,17 @@ final class ChatSession {
 			'transcript_id' => $result->transcript_id,
 			'agent_slug'    => (string) ( $meta['agent_slug'] ?? '' ),
 		);
+
+		// Surface the typed error (code + message) when the run ended on one — the
+		// TurnResult carries the WP_Error the provider (or model resolution) raised,
+		// and it was dropped from this response before. Keys are ADDED only on an
+		// error; a clean run's response is unchanged.
+		if ( $result->is_error() ) {
+			$response['error_code']    = $result->error->get_error_code();
+			$response['error_message'] = $result->error->get_error_message();
+		}
+
+		return $response;
 	}
 
 	/**

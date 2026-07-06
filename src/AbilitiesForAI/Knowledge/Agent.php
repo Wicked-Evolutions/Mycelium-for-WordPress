@@ -16,6 +16,8 @@
  *   denied_abilities  slugs and/or wildcards — DENY WINS
  *   assigned_skills   skill slugs
  *   approval_policy   auto | ask-on-write | ask-on-destructive | read-only
+ *   model             OPTIONAL model identifier the agent's runs prefer; the loop
+ *                     resolves per-agent model first, then the global default
  *   budget            placeholder { max_turns, max_cost } — enforcement is Arc 3
  *   surfaces          admin | frontend | mcp (list)
  *   wp_user_binding   OPTIONAL WordPress user ID (see docs/ design note)
@@ -289,6 +291,14 @@ class Agent {
 			'unknown_abilities' => $scope['unknown'],
 		);
 
+		// model is OPTIONAL — the model this agent's runs prefer (the loop resolves
+		// per-agent model first, then the global default). Only stored when present,
+		// so a default-absent agent falls back to the global default setting and the
+		// export round-trip of a model-less agent is byte-faithful.
+		if ( isset( $fm['model'] ) && '' !== (string) $fm['model'] ) {
+			$metadata['model'] = (string) $fm['model'];
+		}
+
 		// wp_user_binding is OPTIONAL — only stored when present (see design note).
 		if ( isset( $fm['wp_user_binding'] ) && '' !== (string) $fm['wp_user_binding'] && null !== $fm['wp_user_binding'] ) {
 			$metadata['wp_user_binding'] = (int) $fm['wp_user_binding'];
@@ -331,6 +341,12 @@ class Agent {
 			'assigned_skills'   => self::as_list( $metadata['assigned_skills'] ?? array() ),
 			'approval_policy'   => (string) ( $metadata['approval_policy'] ?? 'ask-on-write' ),
 		);
+
+		// model — emitted only when set (grouped with the behavioural config), so a
+		// model-less agent round-trips byte-faithfully.
+		if ( isset( $metadata['model'] ) && '' !== (string) $metadata['model'] ) {
+			$fm['model'] = (string) $metadata['model'];
+		}
 
 		$budget = is_array( $metadata['budget'] ?? null ) ? $metadata['budget'] : array();
 		if ( isset( $budget['max_turns'] ) && null !== $budget['max_turns'] ) {

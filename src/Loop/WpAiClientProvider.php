@@ -94,6 +94,18 @@ final class WpAiClientProvider implements ProviderSeam {
 		try {
 			$builder = wp_ai_client_prompt();
 
+			// Wire the RESOLVED model (the engine chose it: per-agent model, else the
+			// global default — never a silent auto-select) into the builder as a model
+			// PREFERENCE. using_model_preference() accepts a plain model-id string
+			// (verified against the cloned SDK: PromptBuilder::usingModelPreference(
+			// ...$preferredModels) takes string ids, and throws on an EMPTY arg — so we
+			// only call it with a non-empty model). A real call always carries a model
+			// (the engine hard-errors before reaching here when none is configured);
+			// the guard is belt-and-braces.
+			if ( '' !== (string) $spec->model ) {
+				$builder = $builder->using_model_preference( $spec->model );
+			}
+
 			if ( '' !== $spec->system ) {
 				$builder = $builder->using_system_instruction( $spec->system );
 			}
