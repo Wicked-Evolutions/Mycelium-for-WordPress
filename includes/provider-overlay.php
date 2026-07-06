@@ -29,22 +29,32 @@ add_action(
 		try {
 			$registry = \WordPress\AiClient\AiClient::defaultRegistry();
 
-			// First registration wins for a provider id; the vendor adapter's own
-			// init-5 registration checks hasProvider and skips. If something else
-			// registered 'openrouter' already, leave it alone.
-			if ( $registry->hasProvider( \WickedEvolutions\Mycelium\Providers\ToolCapableOpenRouterProvider::class )
-				|| $registry->hasProvider( 'openrouter' ) ) {
-				return;
+			// Priority 6: AFTER the vendor adapter's init-5 registration (a later
+			// registration for the same provider id replaces the earlier one — the
+			// registry keys by id, so registering first just gets overwritten).
+			// Replace ONLY when the id currently resolves to the vendor class we
+			// are correcting; a different registrant (a future adapter version, a
+			// site-specific override) is respected and left alone. Core Connectors
+			// attach the API key by id at init 20 — after this — so authentication
+			// lands on the corrected provider.
+			$ours   = \WickedEvolutions\Mycelium\Providers\ToolCapableOpenRouterProvider::class;
+			$vendor = \WordPress\OpenRouterAiProvider\Provider\OpenRouterProvider::class;
+
+			if ( ! $registry->hasProvider( 'openrouter' ) ) {
+				return; // Vendor adapter present but did not register — do not become the registrant.
+			}
+			if ( ltrim( $registry->getProviderClassName( 'openrouter' ), '\\' ) !== ltrim( $vendor, '\\' ) ) {
+				return; // Someone other than the 1.0.0 vendor class owns the id — respect it.
 			}
 
-			$registry->registerProvider( \WickedEvolutions\Mycelium\Providers\ToolCapableOpenRouterProvider::class );
+			$registry->registerProvider( $ours );
 		} catch ( \Throwable $e ) {
 			// The overlay must never break a site: on any registry surprise the
-			// vendor adapter's own registration proceeds as if we were not here.
+			// vendor adapter's registration stands as if we were not here.
 			if ( function_exists( 'error_log' ) ) {
 				error_log( 'Mycelium provider overlay skipped: ' . $e->getMessage() );
 			}
 		}
 	},
-	4
+	6
 );
