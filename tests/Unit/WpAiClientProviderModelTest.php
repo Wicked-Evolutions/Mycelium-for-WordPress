@@ -44,7 +44,13 @@ class WpAiClientSpyBuilder {
 		return $this;
 	}
 
+	/** @var mixed When non-null, generate_text_result() returns THIS instead. */
+	public static $result_override = null;
+
 	public function generate_text_result() {
+		if ( null !== self::$result_override ) {
+			return self::$result_override;
+		}
 		return new class {
 			public function getCandidates() {
 				return array(); // empty => provider yields ProviderResult('', []).
@@ -65,7 +71,8 @@ if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 class WpAiClientProviderModelTest extends TestCase {
 
 	protected function setUp(): void {
-		WpAiClientSpyBuilder::$captured = array( 'model_preference' => null, 'model_called' => false );
+		WpAiClientSpyBuilder::$captured        = array( 'model_preference' => null, 'model_called' => false );
+		WpAiClientSpyBuilder::$result_override = null;
 	}
 
 	public function test_provider_forwards_the_resolved_model_via_using_model_preference() {
@@ -97,5 +104,27 @@ class WpAiClientProviderModelTest extends TestCase {
 			WpAiClientSpyBuilder::$captured['model_called'],
 			'using_model_preference() is skipped when the spec carries no model.'
 		);
+	}
+
+	public function test_a_wp_error_result_passes_through_verbatim_not_as_empty() {
+		// The WP 7.0 glue returns a WP_Error from generate_text_result() on provider
+		// failure (observed live: prompt_client_error / "Unauthorized (401) …"). The
+		// provider must surface THAT code/message/data — not flatten it into the
+		// generic mycelium_ai_client_empty (the A2 diagnosability finding).
+		WpAiClientSpyBuilder::$result_override = new WP_Error(
+			'prompt_client_error',
+			'Unauthorized (401) - Missing Authentication header',
+			array( 'status' => 401 )
+		);
+
+		$provider = new WpAiClientProvider();
+		$spec     = new PromptSpec( 'system text', array( array( 'role' => 'user', 'content' => 'hi' ) ), array(), 'agent/preferred-model' );
+		$result   = $provider->generate( $spec );
+
+		$this->assertTrue( $result->is_error(), 'a WP_Error result is an error result.' );
+		$this->assertSame( 'prompt_client_error', $result->error->get_error_code(), 'the real provider code survives verbatim.' );
+		$this->assertSame( 'Unauthorized (401) - Missing Authentication header', $result->error->get_error_message() );
+		$data = $result->error->get_error_data();
+		$this->assertSame( 401, is_array( $data ) ? ( $data['status'] ?? null ) : null, 'the error data (status) survives.' );
 	}
 }
