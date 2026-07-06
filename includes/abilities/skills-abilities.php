@@ -6,14 +6,14 @@
  * managed THROUGH registered abilities (Registry First — PRINCIPLES). Eight
  * slugs in the Mycelium-native `skills` namespace (ledger Slot 7):
  *
- *   skills/list     read   — list skill documents (filters)
- *   skills/get      read   — get one skill by id or slug
- *   skills/create   write  — create from frontmatter fields or a raw SKILL.md
- *   skills/update   write  — update an existing skill
- *   skills/archive  delete — soft-delete (status -> archived)
- *   skills/import   write  — import a raw SKILL.md document (round-trip in)
- *   skills/export   read   — export a skill to a byte-faithful SKILL.md (round-trip out)
- *   skills/resolve  read   — resolve a skill's required_abilities vs the live registry
+ *   mycelium/skills/list     read   — list skill documents (filters)
+ *   mycelium/skills/get      read   — get one skill by id or slug
+ *   mycelium/skills/create   write  — create from frontmatter fields or a raw SKILL.md
+ *   mycelium/skills/update   write  — update an existing skill
+ *   mycelium/skills/archive  delete — soft-delete (status -> archived)
+ *   mycelium/skills/import   write  — import a raw SKILL.md document (round-trip in)
+ *   mycelium/skills/export   read   — export a skill to a byte-faithful SKILL.md (round-trip out)
+ *   mycelium/skills/resolve  read   — resolve a skill's required_abilities vs the live registry
  *
  * These are OUR FIRST authored schemas — frozen public contracts the day they
  * ship (PRINCIPLES 10, Stable Ability Contracts). Class A discipline is enforced
@@ -49,9 +49,9 @@ add_action(
 		}
 		$reg = new Registrar( 'skills', 'skills', $args );
 
-		// ── skills/list ──────────────────────────────────────────────────────
+		// ── mycelium/skills/list ──────────────────────────────────────────────────────
 		$reg->read(
-			'skills/list',
+			'mycelium/skills/list',
 			array(
 				'label'        => 'List Skills',
 				'description'  => 'List stored Skill documents, optionally filtered by status or search term.',
@@ -72,9 +72,9 @@ add_action(
 			)
 		);
 
-		// ── skills/get ───────────────────────────────────────────────────────
+		// ── mycelium/skills/get ───────────────────────────────────────────────────────
 		$reg->read(
-			'skills/get',
+			'mycelium/skills/get',
 			array(
 				'label'        => 'Get Skill',
 				'description'  => 'Get a single Skill document by id, or by slug.',
@@ -96,9 +96,9 @@ add_action(
 			)
 		);
 
-		// ── skills/create ────────────────────────────────────────────────────
+		// ── mycelium/skills/create ────────────────────────────────────────────────────
 		$reg->write(
-			'skills/create',
+			'mycelium/skills/create',
 			array(
 				'label'        => 'Create Skill',
 				'description'  => 'Create a Skill document from the convergent frontmatter fields. The body is the procedure in prose.',
@@ -147,9 +147,9 @@ add_action(
 			)
 		);
 
-		// ── skills/update ────────────────────────────────────────────────────
+		// ── mycelium/skills/update ────────────────────────────────────────────────────
 		$reg->write(
-			'skills/update',
+			'mycelium/skills/update',
 			array(
 				'label'        => 'Update Skill',
 				'description'  => 'Update an existing Skill document. Creates a revision. Rejects locked (bundled) skills — fork through the Knowledge Layer instead.',
@@ -180,9 +180,9 @@ add_action(
 			)
 		);
 
-		// ── skills/archive ───────────────────────────────────────────────────
+		// ── mycelium/skills/archive ───────────────────────────────────────────────────
 		$reg->delete(
-			'skills/archive',
+			'mycelium/skills/archive',
 			array(
 				'label'        => 'Archive Skill',
 				'description'  => 'Soft-delete a Skill document (status -> archived). Locked (bundled) skills cannot be archived.',
@@ -203,9 +203,9 @@ add_action(
 			)
 		);
 
-		// ── skills/import ────────────────────────────────────────────────────
+		// ── mycelium/skills/import ────────────────────────────────────────────────────
 		$reg->write(
-			'skills/import',
+			'mycelium/skills/import',
 			array(
 				'label'        => 'Import Skill',
 				'description'  => 'Import a raw SKILL.md document (YAML frontmatter + body). Stored under doc_type skill; unresolved required_abilities are flagged, never rejected.',
@@ -236,9 +236,9 @@ add_action(
 			)
 		);
 
-		// ── skills/export ────────────────────────────────────────────────────
+		// ── mycelium/skills/export ────────────────────────────────────────────────────
 		$reg->read(
-			'skills/export',
+			'mycelium/skills/export',
 			array(
 				'label'        => 'Export Skill',
 				'description'  => 'Export a Skill document to a byte-faithful SKILL.md string (frontmatter + body).',
@@ -263,9 +263,9 @@ add_action(
 			)
 		);
 
-		// ── skills/resolve ───────────────────────────────────────────────────
+		// ── mycelium/skills/resolve ───────────────────────────────────────────────────
 		$reg->read(
-			'skills/resolve',
+			'mycelium/skills/resolve',
 			array(
 				'label'        => 'Resolve Skill Required Abilities',
 				'description'  => "Resolve a skill's required_abilities against the live ability registry. Returns the resolved set, the unresolved set, and whether all required abilities are present.",
@@ -323,7 +323,7 @@ if ( ! function_exists( 'mycelium_skill_compose_md' ) ) {
 	 * create-then-export round-trips the authored fields. The body is the `body`
 	 * field (or empty).
 	 *
-	 * @param array $input The skills/create input.
+	 * @param array $input The mycelium/skills/create input.
 	 * @return string Raw SKILL.md.
 	 */
 	function mycelium_skill_compose_md( array $input ) {

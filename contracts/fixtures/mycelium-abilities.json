@@ -13,7 +13,7 @@
   },
   "abilities": [
     {
-      "slug": "agents/archive",
+      "slug": "mycelium/agents/archive",
       "category": "agents",
       "tier": "pro",
       "operation": "delete",
@@ -21,7 +21,7 @@
       "module": "agents"
     },
     {
-      "slug": "agents/create",
+      "slug": "mycelium/agents/create",
       "category": "agents",
       "tier": "pro",
       "operation": "write",
@@ -29,7 +29,7 @@
       "module": "agents"
     },
     {
-      "slug": "agents/get",
+      "slug": "mycelium/agents/get",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -37,7 +37,7 @@
       "module": "agents"
     },
     {
-      "slug": "agents/list",
+      "slug": "mycelium/agents/list",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -45,7 +45,7 @@
       "module": "agents"
     },
     {
-      "slug": "agents/resolve-scope",
+      "slug": "mycelium/agents/resolve-scope",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -53,7 +53,7 @@
       "module": "agents"
     },
     {
-      "slug": "agents/update",
+      "slug": "mycelium/agents/update",
       "category": "agents",
       "tier": "pro",
       "operation": "write",
@@ -61,7 +61,7 @@
       "module": "agents"
     },
     {
-      "slug": "approvals/grant",
+      "slug": "mycelium/approvals/grant",
       "category": "approvals",
       "tier": "pro",
       "operation": "write",
@@ -69,7 +69,7 @@
       "module": "approvals"
     },
     {
-      "slug": "approvals/list",
+      "slug": "mycelium/approvals/list",
       "category": "approvals",
       "tier": "free",
       "operation": "read",
@@ -77,7 +77,7 @@
       "module": "approvals"
     },
     {
-      "slug": "approvals/respond",
+      "slug": "mycelium/approvals/respond",
       "category": "approvals",
       "tier": "pro",
       "operation": "delete",
@@ -85,7 +85,7 @@
       "module": "approvals"
     },
     {
-      "slug": "approvals/revoke",
+      "slug": "mycelium/approvals/revoke",
       "category": "approvals",
       "tier": "pro",
       "operation": "delete",
@@ -93,7 +93,7 @@
       "module": "approvals"
     },
     {
-      "slug": "chat/close-session",
+      "slug": "mycelium/chat/close-session",
       "category": "chat",
       "tier": "pro",
       "operation": "delete",
@@ -101,7 +101,7 @@
       "module": "chat"
     },
     {
-      "slug": "chat/get-transcript",
+      "slug": "mycelium/chat/get-transcript",
       "category": "chat",
       "tier": "free",
       "operation": "read",
@@ -109,7 +109,7 @@
       "module": "chat"
     },
     {
-      "slug": "chat/send-turn",
+      "slug": "mycelium/chat/send-turn",
       "category": "chat",
       "tier": "pro",
       "operation": "write",
@@ -117,7 +117,7 @@
       "module": "chat"
     },
     {
-      "slug": "chat/start-session",
+      "slug": "mycelium/chat/start-session",
       "category": "chat",
       "tier": "pro",
       "operation": "write",
@@ -125,7 +125,7 @@
       "module": "chat"
     },
     {
-      "slug": "jobs/create",
+      "slug": "mycelium/jobs/create",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -133,7 +133,7 @@
       "module": "jobs"
     },
     {
-      "slug": "jobs/delete",
+      "slug": "mycelium/jobs/delete",
       "category": "jobs",
       "tier": "pro",
       "operation": "delete",
@@ -141,7 +141,7 @@
       "module": "jobs"
     },
     {
-      "slug": "jobs/get",
+      "slug": "mycelium/jobs/get",
       "category": "jobs",
       "tier": "free",
       "operation": "read",
@@ -149,7 +149,7 @@
       "module": "jobs"
     },
     {
-      "slug": "jobs/list",
+      "slug": "mycelium/jobs/list",
       "category": "jobs",
       "tier": "free",
       "operation": "read",
@@ -157,7 +157,7 @@
       "module": "jobs"
     },
     {
-      "slug": "jobs/run-now",
+      "slug": "mycelium/jobs/run-now",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -165,7 +165,7 @@
       "module": "jobs"
     },
     {
-      "slug": "jobs/update",
+      "slug": "mycelium/jobs/update",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -173,7 +173,7 @@
       "module": "jobs"
     },
     {
-      "slug": "skills/archive",
+      "slug": "mycelium/skills/archive",
       "category": "skills",
       "tier": "pro",
       "operation": "delete",
@@ -181,7 +181,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/create",
+      "slug": "mycelium/skills/create",
       "category": "skills",
       "tier": "pro",
       "operation": "write",
@@ -189,7 +189,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/export",
+      "slug": "mycelium/skills/export",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -197,7 +197,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/get",
+      "slug": "mycelium/skills/get",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -205,7 +205,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/import",
+      "slug": "mycelium/skills/import",
       "category": "skills",
       "tier": "pro",
       "operation": "write",
@@ -213,7 +213,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/list",
+      "slug": "mycelium/skills/list",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -221,7 +221,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/resolve",
+      "slug": "mycelium/skills/resolve",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -229,7 +229,7 @@
       "module": "skills"
     },
     {
-      "slug": "skills/update",
+      "slug": "mycelium/skills/update",
       "category": "skills",
       "tier": "pro",
       "operation": "write",

@@ -376,25 +376,25 @@ def main():
 
         # RED: drop one native slug — a missing contract slug FAILs.
         dropped = json.loads(json.dumps(myc_doc))
-        dropped["abilities"] = [a for a in dropped["abilities"] if a["slug"] != "agents/resolve-scope"]
+        dropped["abilities"] = [a for a in dropped["abilities"] if a["slug"] != "mycelium/agents/resolve-scope"]
         rc, out = run("check_abilities.py", dropped, fixture=myc, tmp=tmp)
-        missed = "agents/resolve-scope" in out
+        missed = "mycelium/agents/resolve-scope" in out
         expect("mycelium/removed-slug-fails" + ("" if missed else " [SLUG NOT FLAGGED]"),
                rc, "FAIL", out)
 
         # RED (Stage 7b positive control): drop a NEW approvals/* slug — the 7b
         # contract surface is caught by the drift gate, not just the Stage 6 slugs.
         dropped_approval = json.loads(json.dumps(myc_doc))
-        dropped_approval["abilities"] = [a for a in dropped_approval["abilities"] if a["slug"] != "approvals/grant"]
+        dropped_approval["abilities"] = [a for a in dropped_approval["abilities"] if a["slug"] != "mycelium/approvals/grant"]
         rc, out = run("check_abilities.py", dropped_approval, fixture=myc, tmp=tmp)
-        caught = "approvals/grant" in out
+        caught = "mycelium/approvals/grant" in out
         expect("mycelium/removed-approvals-slug-fails" + ("" if caught else " [SLUG NOT FLAGGED]"),
                rc, "FAIL", out)
 
-        # RED: flip a tier (skills/create write should be 'pro') — a changed tier FAILs.
+        # RED: flip a tier (mycelium/skills/create write should be 'pro') — a changed tier FAILs.
         tier_flip = json.loads(json.dumps(myc_doc))
         for a in tier_flip["abilities"]:
-            if a["slug"] == "skills/create":
+            if a["slug"] == "mycelium/skills/create":
                 a["tier"] = "free"
         rc, out = run("check_abilities.py", tier_flip, fixture=myc, tmp=tmp)
         expect("mycelium/changed-tier-fails", rc, "FAIL", out)
@@ -405,7 +405,7 @@ def main():
             "_runtime": {"mode": "partial", "guards": {}},
             "abilities": [
                 {
-                    "slug": "skills/create",
+                    "slug": "mycelium/skills/create",
                     "category": "skills",
                     "operation": "write",
                     "tier": "pro",

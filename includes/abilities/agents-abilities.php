@@ -6,12 +6,12 @@
  * (Registry First — PRINCIPLES). Six slugs in the Mycelium-native `agents`
  * namespace (ledger Slot 7):
  *
- *   agents/list          read   — list agent documents (filters)
- *   agents/get           read   — get one agent by id or slug
- *   agents/create        write  — create from the Agent contract fields or raw AGENT.md
- *   agents/update        write  — update an existing agent
- *   agents/archive       delete — soft-delete (status -> archived)
- *   agents/resolve-scope read   — resolve allowed minus denied vs the live registry
+ *   mycelium/agents/list          read   — list agent documents (filters)
+ *   mycelium/agents/get           read   — get one agent by id or slug
+ *   mycelium/agents/create        write  — create from the Agent contract fields or raw AGENT.md
+ *   mycelium/agents/update        write  — update an existing agent
+ *   mycelium/agents/archive       delete — soft-delete (status -> archived)
+ *   mycelium/agents/resolve-scope read   — resolve allowed minus denied vs the live registry
  *
  * OUR FIRST authored schemas alongside skills/* — frozen the day they ship
  * (PRINCIPLES 10). Class A discipline, ZERO schema-gate tolerance for new code:
@@ -19,7 +19,7 @@
  * `id` — reusing the kl_documents identifiers, no invented convention;
  * PRINCIPLES 4).
  *
- * agents/resolve-scope is the public face of Agent::resolve_scope() — a read
+ * mycelium/agents/resolve-scope is the public face of Agent::resolve_scope() — a read
  * ability returning the concrete granted set, the effective denials, and any
  * unknown allowed slugs. NO runtime enforcement in this lane (Arc 3 wires the
  * resolved set into the loop); this surfaces the resolution for the cockpit + AI.
@@ -43,9 +43,9 @@ add_action(
 		}
 		$reg = new Registrar( 'agents', 'agents', $args );
 
-		// ── agents/list ──────────────────────────────────────────────────────
+		// ── mycelium/agents/list ──────────────────────────────────────────────────────
 		$reg->read(
-			'agents/list',
+			'mycelium/agents/list',
 			array(
 				'label'        => 'List Agents',
 				'description'  => 'List stored Agent documents, optionally filtered by status or search term.',
@@ -66,9 +66,9 @@ add_action(
 			)
 		);
 
-		// ── agents/get ───────────────────────────────────────────────────────
+		// ── mycelium/agents/get ───────────────────────────────────────────────────────
 		$reg->read(
-			'agents/get',
+			'mycelium/agents/get',
 			array(
 				'label'        => 'Get Agent',
 				'description'  => 'Get a single Agent document by id, or by slug.',
@@ -90,9 +90,9 @@ add_action(
 			)
 		);
 
-		// ── agents/create ────────────────────────────────────────────────────
+		// ── mycelium/agents/create ────────────────────────────────────────────────────
 		$reg->write(
-			'agents/create',
+			'mycelium/agents/create',
 			array(
 				'label'        => 'Create Agent',
 				'description'  => 'Create an Agent document from the Agent contract fields. The role prose is the body. Scope resolves against the live registry at create time.',
@@ -142,9 +142,9 @@ add_action(
 			)
 		);
 
-		// ── agents/update ────────────────────────────────────────────────────
+		// ── mycelium/agents/update ────────────────────────────────────────────────────
 		$reg->write(
-			'agents/update',
+			'mycelium/agents/update',
 			array(
 				'label'        => 'Update Agent',
 				'description'  => 'Update an existing Agent document. Creates a revision. Rejects locked (bundled) agents.',
@@ -174,9 +174,9 @@ add_action(
 			)
 		);
 
-		// ── agents/archive ───────────────────────────────────────────────────
+		// ── mycelium/agents/archive ───────────────────────────────────────────────────
 		$reg->delete(
-			'agents/archive',
+			'mycelium/agents/archive',
 			array(
 				'label'        => 'Archive Agent',
 				'description'  => 'Soft-delete an Agent document (status -> archived). Locked (bundled) agents cannot be archived.',
@@ -197,9 +197,9 @@ add_action(
 			)
 		);
 
-		// ── agents/resolve-scope ─────────────────────────────────────────────
+		// ── mycelium/agents/resolve-scope ─────────────────────────────────────────────
 		$reg->read(
-			'agents/resolve-scope',
+			'mycelium/agents/resolve-scope',
 			array(
 				'label'        => 'Resolve Agent Scope',
 				'description'  => "Resolve an agent's concrete ability scope: (allowed minus denied) against the live registry, with category wildcards expanded and deny winning. Unknown allowed slugs are flagged. No runtime enforcement in this stage.",
@@ -274,7 +274,7 @@ if ( ! function_exists( 'mycelium_agent_compose_md' ) ) {
 	 * Routes through the SAME Frontmatter::serialize() path Agent::export uses, so
 	 * a create-then-export round-trips the authored fields. The role is the body.
 	 *
-	 * @param array $input The agents/create input.
+	 * @param array $input The mycelium/agents/create input.
 	 * @return string Raw AGENT.md.
 	 */
 	function mycelium_agent_compose_md( array $input ) {

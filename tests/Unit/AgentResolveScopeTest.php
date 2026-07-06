@@ -27,8 +27,8 @@ class AgentResolveScopeTest extends TestCase {
 			'media/delete-file',
 			'site-health/status',
 			'cron/list-events',
-			'skills/list',
-			'agents/list',
+			'mycelium/skills/list',
+			'mycelium/agents/list',
 		);
 	}
 

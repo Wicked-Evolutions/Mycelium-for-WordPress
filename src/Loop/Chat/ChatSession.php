@@ -7,7 +7,7 @@
  * (the ability permission_callbacks fire as the logged-in admin — chat composes
  * the engine, it does not act as a service account) and an INTERACTIVE approval
  * posture: a DEFER is a REAL pause the admin answers, persisted as a remembered
- * grant via the 7b machinery (approvals/respond), and the next send-turn resumes.
+ * grant via the 7b machinery (mycelium/approvals/respond), and the next send-turn resumes.
  *
  * This is the deliberate opposite of the JobRunner's non-interactive posture: a
  * job has no human, so a DEFER becomes a DENY; the cockpit HAS a human, so a DEFER
@@ -121,7 +121,7 @@ final class ChatSession {
 	 * Send a turn: run the engine for the session's agent against the objective,
 	 * under the interactive approval posture (DEFER pauses for real). When the run
 	 * pauses, the session is marked paused with the pending action recorded; the
-	 * admin answers via approvals/respond, then send-turn again resumes (the
+	 * admin answers via mycelium/approvals/respond, then send-turn again resumes (the
 	 * remembered allow short-circuits the DEFER on the re-run).
 	 *
 	 * @param int    $session_id The chat-session document id.

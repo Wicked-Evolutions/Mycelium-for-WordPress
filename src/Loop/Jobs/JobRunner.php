@@ -14,7 +14,7 @@
  * (deny-and-record), never an indefinite pause. A job whose agent policy would
  * pause a write simply does not perform that write and records why on its
  * transcript. Reads still flow; a remembered ALLOW (pre-approved out of band by an
- * operator via approvals/grant) still allows — that is the ONLY way a job performs
+ * operator via mycelium/approvals/grant) still allows — that is the ONLY way a job performs
  * a write its policy would otherwise pause. This is the brief's "DEFER =
  * deny-and-record, never an indefinite pause."
  *

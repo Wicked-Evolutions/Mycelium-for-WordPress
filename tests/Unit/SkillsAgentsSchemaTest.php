@@ -42,13 +42,13 @@ class SkillsAgentsSchemaTest extends TestCase {
 		sort( $slugs );
 		$this->assertSame(
 			array(
-				'agents/archive', 'agents/create', 'agents/get', 'agents/list',
-				'agents/resolve-scope', 'agents/update',
-				'approvals/grant', 'approvals/list', 'approvals/respond', 'approvals/revoke',
-				'chat/close-session', 'chat/get-transcript', 'chat/send-turn', 'chat/start-session',
-				'jobs/create', 'jobs/delete', 'jobs/get', 'jobs/list', 'jobs/run-now', 'jobs/update',
-				'skills/archive', 'skills/create', 'skills/export', 'skills/get',
-				'skills/import', 'skills/list', 'skills/resolve', 'skills/update',
+				'mycelium/agents/archive', 'mycelium/agents/create', 'mycelium/agents/get', 'mycelium/agents/list',
+				'mycelium/agents/resolve-scope', 'mycelium/agents/update',
+				'mycelium/approvals/grant', 'mycelium/approvals/list', 'mycelium/approvals/respond', 'mycelium/approvals/revoke',
+				'mycelium/chat/close-session', 'mycelium/chat/get-transcript', 'mycelium/chat/send-turn', 'mycelium/chat/start-session',
+				'mycelium/jobs/create', 'mycelium/jobs/delete', 'mycelium/jobs/get', 'mycelium/jobs/list', 'mycelium/jobs/run-now', 'mycelium/jobs/update',
+				'mycelium/skills/archive', 'mycelium/skills/create', 'mycelium/skills/export', 'mycelium/skills/get',
+				'mycelium/skills/import', 'mycelium/skills/list', 'mycelium/skills/resolve', 'mycelium/skills/update',
 			),
 			$slugs
 		);
