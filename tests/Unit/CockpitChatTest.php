@@ -45,6 +45,10 @@ class CockpitChatTest extends TestCase {
 		$_wp_test_action_callbacks = array();
 		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
 
+		// A default model so the engine's model resolution succeeds (Stage A1 hard-
+		// errors when neither a per-agent nor a global default model is set).
+		\WickedEvolutions\Mycelium\Settings\ModelSettings::set_default_model( 'test/model' );
+
 		$this->sink = new MemorySink();
 		( new ActivityListener( $this->sink ) )->register();
 	}
@@ -151,6 +155,55 @@ class CockpitChatTest extends TestCase {
 		$out = ( new ChatSession() )->start( 'no-such-agent' );
 		$this->assertTrue( is_wp_error( $out ) );
 		$this->assertSame( 'mycelium_chat_agent_not_found', $out->get_error_code() );
+	}
+
+	// ── A1: send_turn surfaces the provider error code + message ────────────────────
+
+	public function test_send_turn_surfaces_the_provider_error_code_and_message() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		// The model call returns a typed provider error; the run ends ERROR and the
+		// chat response must carry the error code + message (dropped before A1).
+		$chat    = new ChatSession( new FakeProvider( array(
+			ProviderResult::from_error( 'mycelium_ai_client_error', 'the upstream model call failed', array( 'status' => 502 ) ),
+		) ) );
+		$session = $chat->start( 'diag' );
+		$turn    = $chat->send_turn( (int) $session->id, 'How is the site?' );
+
+		$this->assertIsArray( $turn );
+		$this->assertSame( TurnResult::ERROR, $turn['outcome'] );
+		$this->assertSame( 'mycelium_ai_client_error', $turn['error_code'] );
+		$this->assertSame( 'the upstream model call failed', $turn['error_message'] );
+	}
+
+	public function test_send_turn_response_has_no_error_keys_on_a_clean_run() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$chat    = new ChatSession( new FakeProvider( array( new ProviderResult( 'All healthy.' ) ) ) );
+		$session = $chat->start( 'diag' );
+		$turn    = $chat->send_turn( (int) $session->id, 'How is the site?' );
+
+		$this->assertSame( TurnResult::COMPLETED, $turn['outcome'] );
+		$this->assertArrayNotHasKey( 'error_code', $turn, 'a clean run carries no error keys.' );
+		$this->assertArrayNotHasKey( 'error_message', $turn );
+	}
+
+	public function test_send_turn_surfaces_the_no_model_error_like_any_provider_error() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+		// Clear the global default configured in setUp — now NO model is resolvable,
+		// and the agent names none: the run hard-errors and send_turn surfaces it.
+		\WickedEvolutions\Mycelium\Settings\ModelSettings::set_default_model( '' );
+
+		$chat    = new ChatSession( new FakeProvider( array( new ProviderResult( 'unreached' ) ) ) );
+		$session = $chat->start( 'diag' );
+		$turn    = $chat->send_turn( (int) $session->id, 'How is the site?' );
+
+		$this->assertSame( TurnResult::ERROR, $turn['outcome'] );
+		$this->assertSame( 'mycelium_no_model_selected', $turn['error_code'] );
 	}
 
 	// ── shared helpers ────────────────────────────────────────────────────────────

@@ -44,6 +44,10 @@ class VisitorAgentTest extends TestCase {
 		$_wp_test_action_callbacks = array();
 		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
 
+		// A default model so the engine's model resolution succeeds (Stage A1 hard-
+		// errors when neither a per-agent nor a global default model is set).
+		\WickedEvolutions\Mycelium\Settings\ModelSettings::set_default_model( 'test/model' );
+
 		$this->sink = new MemorySink();
 		( new ActivityListener( $this->sink ) )->register();
 	}

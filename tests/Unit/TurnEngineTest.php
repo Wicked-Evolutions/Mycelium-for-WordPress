@@ -50,6 +50,11 @@ class TurnEngineTest extends TestCase {
 		$_wp_test_action_callbacks = array();
 		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
 
+		// A default model so the loop's model resolution succeeds. Stage A1 hard-errors
+		// mycelium_no_model_selected when neither a per-agent nor a global default model
+		// is set; here we stand in for an operator having configured a default model.
+		\WickedEvolutions\Mycelium\Settings\ModelSettings::set_default_model( 'test/model' );
+
 		$this->sink = new MemorySink();
 		// The kernel listener — proves the engine's execute path captures the inside
 		// door for free (PRINCIPLES: the registry is the only execution path).
