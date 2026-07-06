@@ -106,8 +106,10 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
 		// ZERO allowlist entries — new code gets none.
 		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// All 28 carry schemas (8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat).
-		$this->assertStringContainsString( 'schemas found: 28', $joined );
+		// All 28 carry an input_schema (8 skills + 6 agents + 4 approvals + 6 jobs +
+		// 4 chat); 11 of those (the reads) also carry an output_schema (Slot 15
+		// enrichment) — 28 + 11 = 39 schemas found across the 28 abilities.
+		$this->assertStringContainsString( 'schemas found: 39', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

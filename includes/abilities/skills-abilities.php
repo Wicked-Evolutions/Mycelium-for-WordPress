@@ -60,8 +60,44 @@ add_action(
 					'properties' => array(
 						'status'   => array( 'type' => 'string', 'description' => 'Filter by status (active, draft, seed, archived, all). Default: active.', 'default' => 'active' ),
 						'search'   => array( 'type' => 'string', 'description' => 'Search title and excerpt.' ),
-						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.' ),
-						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.' ),
+						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.', 'minimum' => 1, 'maximum' => 100, 'default' => 20 ),
+						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.', 'minimum' => 1, 'default' => 1 ),
+					),
+				),
+				// Document::list_documents() SELECTs the summary columns only —
+				// content and metadata are NOT included (mycelium/skills/get returns
+				// the full document). Shape verified against Document.php's
+				// list_documents() (the SELECT + the { items, total, page, per_page }
+				// return) — identical projection to mycelium/agents/list.
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'items'    => array(
+							'type'        => 'array',
+							'items'       => array(
+								'type'       => 'object',
+								'properties' => array(
+									'id'         => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+									'slug'       => array( 'type' => 'string', 'description' => 'Skill slug.' ),
+									'doc_type'   => array( 'type' => 'string', 'description' => 'Always "skill" for this list.' ),
+									'title'      => array( 'type' => 'string' ),
+									'excerpt'    => array( 'type' => 'string', 'description' => 'The skill\'s one-line description.' ),
+									'status'     => array( 'type' => 'string', 'description' => 'active | draft | seed | archived.' ),
+									'source'     => array( 'type' => 'string', 'description' => 'ai | operator | fork, etc.' ),
+									'version'    => array( 'type' => 'integer' ),
+									'locked'     => array( 'type' => 'boolean', 'description' => 'True for bundled starter skills.' ),
+									'author_id'  => array( 'type' => 'integer' ),
+									'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
+									'wp_post_id' => array( 'type' => array( 'integer', 'null' ) ),
+									'created_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+									'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+								),
+							),
+							'description' => 'Skill documents for the current page. content and metadata are NOT included here — use mycelium/skills/get for the full document.',
+						),
+						'total'    => array( 'type' => 'integer', 'description' => 'Total matching documents across all pages.' ),
+						'page'     => array( 'type' => 'integer', 'description' => 'Current page number.' ),
+						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page.' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {
@@ -83,6 +119,33 @@ add_action(
 					'properties' => array(
 						'id'   => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
 						'slug' => array( 'type' => 'string', 'description' => 'Skill slug (the frontmatter name).' ),
+					),
+				),
+				// The full Document row (Document::find() / find_by_slug(), decoded),
+				// cast to array by the callback below — same projection as
+				// mycelium/agents/get and mycelium/jobs/get.
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'         => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'slug'       => array( 'type' => 'string', 'description' => 'Skill slug.' ),
+						'doc_type'   => array( 'type' => 'string', 'description' => 'Always "skill".' ),
+						'title'      => array( 'type' => 'string' ),
+						'content'    => array( 'type' => 'string', 'description' => 'The procedure body (markdown).' ),
+						'excerpt'    => array( 'type' => 'string', 'description' => 'The skill\'s one-line description.' ),
+						'status'     => array( 'type' => 'string', 'description' => 'active | draft | seed | archived.' ),
+						'source'     => array( 'type' => 'string', 'description' => 'ai | operator | fork, etc.' ),
+						'version'    => array( 'type' => 'integer' ),
+						'locked'     => array( 'type' => 'boolean', 'description' => 'True for bundled starter skills (rejects update/archive).' ),
+						'metadata'   => array(
+							'type'        => 'object',
+							'description' => 'The convergent Skill frontmatter fields — name, description, when_to_use, required_abilities, required_permissions, provenance, version, resolved, unresolved_abilities, plus curation fields (use_count, last_used_at, state, pinned) and any optional frontmatter keys (see SkillDocument::build_metadata()). Free-form; not exhaustively typed here.',
+						),
+						'author_id'  => array( 'type' => 'integer' ),
+						'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
+						'wp_post_id' => array( 'type' => array( 'integer', 'null' ) ),
+						'created_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+						'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {
@@ -249,6 +312,13 @@ add_action(
 						'slug' => array( 'type' => 'string', 'description' => 'Skill slug.' ),
 					),
 				),
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'slug'    => array( 'type' => 'string', 'description' => 'The skill slug.' ),
+						'content' => array( 'type' => 'string', 'description' => 'The byte-faithful SKILL.md text (YAML frontmatter + body) — SkillDocument::export().' ),
+					),
+				),
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$doc   = mycelium_skill_find( $input );
@@ -274,6 +344,16 @@ add_action(
 					'properties' => array(
 						'id'   => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
 						'slug' => array( 'type' => 'string', 'description' => 'Skill slug.' ),
+					),
+				),
+				// SkillDocument::resolve_required_abilities()'s return shape verbatim
+				// (SkillDocument.php, the resolve_required_abilities() docblock + return array).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'resolved'     => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Required-ability slugs found in the live registry.' ),
+						'unresolved'   => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Required-ability slugs NOT found in the live registry (never rejected, only flagged).' ),
+						'all_resolved' => array( 'type' => 'boolean', 'description' => 'True when unresolved is empty.' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {

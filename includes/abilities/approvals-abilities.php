@@ -77,6 +77,25 @@ add_action(
 						'agent_slug' => array( 'type' => 'string', 'description' => 'The agent whose remembered decisions to list.' ),
 					),
 				),
+				// GrantStore::grants_for_agent()'s return shape verbatim
+				// (GrantStore.php grants_for_agent() docblock + return array).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'grants' => array(
+							'type'        => 'array',
+							'items'       => array(
+								'type'       => 'object',
+								'properties' => array(
+									'agent_slug' => array( 'type' => 'string' ),
+									'ability'    => array( 'type' => 'string', 'description' => 'Literal ability slug or category/* wildcard the decision covers.' ),
+									'decision'   => array( 'type' => 'string', 'enum' => array( 'allow', 'deny' ) ),
+								),
+							),
+							'description' => 'Remembered approval grants for the requested agent_slug (active only; revoked grants are archived and excluded).',
+						),
+					),
+				),
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$store = new GrantStore();

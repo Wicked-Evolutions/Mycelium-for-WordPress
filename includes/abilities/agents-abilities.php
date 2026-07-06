@@ -55,8 +55,43 @@ add_action(
 					'properties' => array(
 						'status'   => array( 'type' => 'string', 'description' => 'Filter by status (active, draft, seed, archived, all). Default: active.', 'default' => 'active' ),
 						'search'   => array( 'type' => 'string', 'description' => 'Search title and excerpt.' ),
-						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.' ),
-						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.' ),
+						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page (1-100). Default: 20.', 'minimum' => 1, 'maximum' => 100, 'default' => 20 ),
+						'page'     => array( 'type' => 'integer', 'description' => 'Page number. Default: 1.', 'minimum' => 1, 'default' => 1 ),
+					),
+				),
+				// Document::list_documents() SELECTs the summary columns only —
+				// content and metadata are NOT included (mycelium/agents/get returns
+				// the full document). Shape verified against Document.php's list_documents()
+				// (the SELECT + the { items, total, page, per_page } return).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'items'    => array(
+							'type'        => 'array',
+							'items'       => array(
+								'type'       => 'object',
+								'properties' => array(
+									'id'         => array( 'type' => 'integer', 'description' => 'Agent document ID.' ),
+									'slug'       => array( 'type' => 'string', 'description' => 'Agent slug.' ),
+									'doc_type'   => array( 'type' => 'string', 'description' => 'Always "agent" for this list.' ),
+									'title'      => array( 'type' => 'string' ),
+									'excerpt'    => array( 'type' => 'string', 'description' => 'First line of the role prose.' ),
+									'status'     => array( 'type' => 'string', 'description' => 'active | draft | seed | archived.' ),
+									'source'     => array( 'type' => 'string', 'description' => 'ai | operator | fork, etc.' ),
+									'version'    => array( 'type' => 'integer' ),
+									'locked'     => array( 'type' => 'boolean', 'description' => 'True for bundled starter agents.' ),
+									'author_id'  => array( 'type' => 'integer' ),
+									'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
+									'wp_post_id' => array( 'type' => array( 'integer', 'null' ) ),
+									'created_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+									'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+								),
+							),
+							'description' => 'Agent documents for the current page. content and metadata are NOT included here — use mycelium/agents/get for the full document.',
+						),
+						'total'    => array( 'type' => 'integer', 'description' => 'Total matching documents across all pages.' ),
+						'page'     => array( 'type' => 'integer', 'description' => 'Current page number.' ),
+						'per_page' => array( 'type' => 'integer', 'description' => 'Items per page.' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {
@@ -78,6 +113,33 @@ add_action(
 					'properties' => array(
 						'id'   => array( 'type' => 'integer', 'description' => 'Agent document ID.' ),
 						'slug' => array( 'type' => 'string', 'description' => 'Agent slug (the frontmatter name).' ),
+					),
+				),
+				// The full Document row (Document::find() / find_by_slug(), decoded),
+				// cast to array by the callback below — same projection as
+				// mycelium/skills/get and mycelium/jobs/get.
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'         => array( 'type' => 'integer', 'description' => 'Agent document ID.' ),
+						'slug'       => array( 'type' => 'string', 'description' => 'Agent slug.' ),
+						'doc_type'   => array( 'type' => 'string', 'description' => 'Always "agent".' ),
+						'title'      => array( 'type' => 'string' ),
+						'content'    => array( 'type' => 'string', 'description' => 'The role prose (the document body).' ),
+						'excerpt'    => array( 'type' => 'string', 'description' => 'First line of the role prose.' ),
+						'status'     => array( 'type' => 'string', 'description' => 'active | draft | seed | archived.' ),
+						'source'     => array( 'type' => 'string', 'description' => 'ai | operator | fork, etc.' ),
+						'version'    => array( 'type' => 'integer' ),
+						'locked'     => array( 'type' => 'boolean', 'description' => 'True for bundled starter agents (rejects update/archive).' ),
+						'metadata'   => array(
+							'type'        => 'object',
+							'description' => 'The Agent contract fields — name, role, allowed_abilities, denied_abilities, assigned_skills, approval_policy, budget, surfaces, provenance, resolved_scope, unknown_abilities, and optionally model / wp_user_binding (see Agent::build_metadata()). Free-form; not exhaustively typed here.',
+						),
+						'author_id'  => array( 'type' => 'integer' ),
+						'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
+						'wp_post_id' => array( 'type' => array( 'integer', 'null' ) ),
+						'created_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+						'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {
@@ -222,6 +284,16 @@ add_action(
 							'items'       => array( 'type' => 'string' ),
 							'description' => 'Resolve an ad-hoc deny list (deny wins).',
 						),
+					),
+				),
+				// Agent::resolve_scope()'s return shape verbatim (Agent.php, the
+				// resolve_scope() docblock + return array).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'resolved' => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Concrete granted ability slugs (sorted, unique).' ),
+						'unknown'  => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Allowed literal slugs not found in the live registry.' ),
+						'denied'   => array( 'type' => 'array', 'items' => array( 'type' => 'string' ), 'description' => 'Concrete denied ability slugs that took effect against the allow set.' ),
 					),
 				),
 				'callback'     => static function ( $input = null ) {

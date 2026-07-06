@@ -116,6 +116,38 @@ add_action(
 						'session_id' => array( 'type' => 'integer', 'description' => 'The chat-session document id.' ),
 					),
 				),
+				// ChatSession::get_transcript()'s return shape verbatim
+				// (ChatSession.php get_transcript() docblock + return array). `pending`
+				// mirrors TurnResult::$pending's documented shape; `transcript` is null
+				// until a run has persisted one for this session.
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'session'    => array(
+							'type'       => 'object',
+							'properties' => array(
+								'id'             => array( 'type' => 'integer', 'description' => 'The chat-session document ID.' ),
+								'agent_slug'     => array( 'type' => 'string' ),
+								'engine_session' => array( 'type' => 'string', 'description' => 'The stable TurnEngine session id turns run against.' ),
+								'status'         => array( 'type' => 'string', 'enum' => array( 'open', 'paused', 'closed' ) ),
+								'pending'        => array(
+									'type'        => array( 'object', 'null' ),
+									'description' => 'The action awaiting the admin\'s approval when status is paused, else null. Shape: { ability, args, call_id, turn, reason } (TurnResult::$pending) — args is free-form (the call\'s arguments, shape depends on the pending ability).',
+								),
+								'turn_count'     => array( 'type' => 'integer', 'description' => 'Turns recorded so far for this session.' ),
+							),
+						),
+						'transcript' => array(
+							'type'        => array( 'object', 'null' ),
+							'description' => 'The engine-persisted transcript document for this session, or null if no run has persisted one yet.',
+							'properties'  => array(
+								'id'       => array( 'type' => array( 'integer', 'null' ) ),
+								'content'  => array( 'type' => 'string' ),
+								'metadata' => array( 'type' => 'object', 'description' => 'The transcript document\'s metadata (turn summaries + kl_activity linkage) — free-form.' ),
+							),
+						),
+					),
+				),
 				'callback'     => static function ( $input ) {
 					$input = is_array( $input ) ? $input : array();
 					return ( new ChatSession() )->get_transcript( (int) ( $input['session_id'] ?? 0 ) );

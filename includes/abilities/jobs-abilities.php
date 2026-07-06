@@ -57,6 +57,48 @@ add_action(
 						'enabled_only' => array( 'type' => 'boolean', 'description' => 'When true, return only enabled jobs.' ),
 					),
 				),
+				// AgentJob::all()'s per-item shape verbatim (AgentJob.php all() docblock
+				// + normalize()'s field set, plus the id/slug it merges in).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'jobs' => array(
+							'type'        => 'array',
+							'items'       => array(
+								'type'       => 'object',
+								'properties' => array(
+									'id'         => array( 'type' => 'integer', 'description' => 'Agent-job document ID.' ),
+									'slug'       => array( 'type' => 'string' ),
+									'agent_slug' => array( 'type' => 'string', 'description' => 'The stored agent that runs.' ),
+									'objective'  => array( 'type' => 'string' ),
+									'schedule'   => array(
+										'type'       => 'object',
+										'properties' => array(
+											'interval' => array( 'type' => 'string', 'enum' => array( 'hourly', 'twicedaily', 'daily', 'weekly' ) ),
+										),
+									),
+									'delivery'   => array(
+										'type'       => 'object',
+										'properties' => array(
+											'target'  => array( 'type' => 'string', 'enum' => array( 'knowledge', 'email', 'crm-note', 'webhook' ) ),
+											'options' => array( 'type' => 'object', 'description' => 'Delivery-specific options (e.g. { to } for email, { url } for webhook) — free-form.' ),
+										),
+									),
+									'budget'     => array(
+										'type'        => 'object',
+										'description' => 'Optional per-job budget override; keys present only when set.',
+										'properties'  => array(
+											'max_turns' => array( 'type' => 'integer' ),
+											'max_cost'  => array( 'type' => 'integer' ),
+										),
+									),
+									'enabled'    => array( 'type' => 'boolean' ),
+								),
+							),
+							'description' => 'Stored agent-job definitions (optionally filtered to enabled_only).',
+						),
+					),
+				),
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$jobs  = AgentJob::all();
@@ -84,6 +126,35 @@ add_action(
 					'required'   => array( 'id' ),
 					'properties' => array(
 						'id' => array( 'type' => 'integer', 'description' => 'Agent-job document ID.' ),
+					),
+				),
+				// The full Document row (Document::find(), decoded), cast to array by
+				// the callback below — same projection as mycelium/agents/get and
+				// mycelium/skills/get. metadata carries the AgentJob contract (see
+				// AgentJob::normalize(); typed precisely on mycelium/jobs/list, where
+				// the callback flattens it into named fields instead of a raw row).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'id'         => array( 'type' => 'integer', 'description' => 'Agent-job document ID.' ),
+						'slug'       => array( 'type' => 'string' ),
+						'doc_type'   => array( 'type' => 'string', 'description' => 'Always "agent-job".' ),
+						'title'      => array( 'type' => 'string' ),
+						'content'    => array( 'type' => 'string', 'description' => 'Rendered summary body (AgentJob::render_body()).' ),
+						'excerpt'    => array( 'type' => 'string' ),
+						'status'     => array( 'type' => 'string', 'description' => 'active | archived.' ),
+						'source'     => array( 'type' => 'string', 'description' => 'Always "operator" for jobs.' ),
+						'version'    => array( 'type' => 'integer' ),
+						'locked'     => array( 'type' => 'boolean' ),
+						'metadata'   => array(
+							'type'        => 'object',
+							'description' => 'The agent-job contract — agent_slug, objective, schedule { interval }, delivery { target, options }, budget { max_turns?, max_cost? }, enabled (see AgentJob::normalize()). Free-form; not exhaustively typed here.',
+						),
+						'author_id'  => array( 'type' => 'integer' ),
+						'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
+						'wp_post_id' => array( 'type' => array( 'integer', 'null' ) ),
+						'created_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
+						'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
