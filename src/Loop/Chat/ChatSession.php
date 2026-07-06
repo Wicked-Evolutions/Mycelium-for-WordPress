@@ -316,7 +316,9 @@ final class ChatSession {
 	 * @return ProviderSeam
 	 */
 	private function provider() {
-		return $this->provider instanceof ProviderSeam ? $this->provider : new WpAiClientProvider();
+		// The live provider carries the site-level #28 fallback policy + catalog
+		// (opt-in, OFF by default — zero behavior when unconfigured).
+		return $this->provider instanceof ProviderSeam ? $this->provider : WpAiClientProvider::from_site_settings();
 	}
 
 	/**

@@ -222,7 +222,9 @@ final class JobRunner {
 		if ( $this->provider instanceof ProviderSeam ) {
 			return $this->provider;
 		}
-		return new WpAiClientProvider();
+		// The live provider, wired with the site-level #28 fallback policy + catalog
+		// (opt-in, OFF by default — zero behavior when unconfigured).
+		return WpAiClientProvider::from_site_settings();
 	}
 
 	/**

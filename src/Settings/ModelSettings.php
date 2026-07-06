@@ -30,6 +30,9 @@ final class ModelSettings {
 	/** Option key for the global default model identifier. */
 	const OPTION_DEFAULT_MODEL = 'mycelium_default_model';
 
+	/** Option key for the site-level #28 model-fallback policy. */
+	const OPTION_FALLBACK_POLICY = 'mycelium_fallback_policy';
+
 	/**
 	 * The configured global default model identifier, or '' when none is set.
 	 *
@@ -65,5 +68,46 @@ final class ModelSettings {
 			? sanitize_text_field( (string) $model_id )
 			: trim( (string) $model_id );
 		return (bool) update_option( self::OPTION_DEFAULT_MODEL, $model_id );
+	}
+
+	/**
+	 * The site-level #28 fallback policy (opt-in; default the inert disabled policy).
+	 *
+	 * The A1 resolution order is untouched by this: fallback is what happens when
+	 * the ALREADY-resolved model is unavailable at call time, never a substitute
+	 * for resolution. A per-agent override (agent metadata key `fallback`) layers on
+	 * top of this via FallbackPolicy::merge_agent_override — that AGENT-CONTRACT
+	 * WIRING is a flagged seam (see the B2 PR); this accessor is the site surface.
+	 *
+	 * @return FallbackPolicy
+	 */
+	public static function get_fallback_policy() {
+		if ( ! function_exists( 'get_option' ) ) {
+			return FallbackPolicy::disabled();
+		}
+		$stored = get_option( self::OPTION_FALLBACK_POLICY, array() );
+		return FallbackPolicy::from_array( is_array( $stored ) ? $stored : array() );
+	}
+
+	/**
+	 * Whether the site-level fallback policy is enabled (opt-in).
+	 *
+	 * @return bool
+	 */
+	public static function has_fallback_policy() {
+		return self::get_fallback_policy()->enabled;
+	}
+
+	/**
+	 * Persist the site-level fallback policy (its canonical array shape).
+	 *
+	 * @param FallbackPolicy $policy
+	 * @return bool Whether the option write succeeded.
+	 */
+	public static function set_fallback_policy( FallbackPolicy $policy ) {
+		if ( ! function_exists( 'update_option' ) ) {
+			return false;
+		}
+		return (bool) update_option( self::OPTION_FALLBACK_POLICY, $policy->to_array() );
 	}
 }

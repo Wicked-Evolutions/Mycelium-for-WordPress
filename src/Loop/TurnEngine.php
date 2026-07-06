@@ -259,6 +259,15 @@ final class TurnEngine {
 			if ( is_array( $result->usage ) && ! empty( $result->usage ) ) {
 				$turn_record['usage'] = $result->usage;
 			}
+			// ADDITIVE trace metadata (B2 / #28): the model that ACTUALLY served this
+			// turn, when the provider reports it. Under #28 fallback the served model
+			// can differ from resolved_model (the requested one) — the #28 guardrail
+			// requires the transcript to show what actually served. Recorded ONLY when
+			// the provider surfaces it (non-empty); resolved_model stays the requested
+			// model, unchanged. STRICTLY ADDITIVE — no existing key or branch changes.
+			if ( '' !== (string) $result->served_model ) {
+				$turn_record['served_model'] = (string) $result->served_model;
+			}
 			$trace->record_turn( $turn_record );
 
 			// A pause suspends the run after the turn is recorded (resumable).

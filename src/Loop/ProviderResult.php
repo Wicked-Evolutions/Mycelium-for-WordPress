@@ -50,13 +50,28 @@ final class ProviderResult {
 	public $usage;
 
 	/**
-	 * @param string         $text       Assistant text.
-	 * @param ToolCall[]      $tool_calls Requested tool calls.
-	 * @param \WP_Error|null  $error      Typed error, or null on success.
-	 * @param array|null      $usage      { prompt_tokens, completion_tokens,
-	 *                                     total_tokens } when surfaced, else null.
+	 * @var string The model that ACTUALLY served this turn, when the provider
+	 * reports it (the WordPress AI Client DOES — GenerativeAiResult::getModelMetadata()
+	 * ->getId(); verified static against the cloned SDK). This can DIFFER from the
+	 * requested/resolved model under #28 fallback (e.g. OpenRouter server-side
+	 * failover via the `models` array), which is why it is captured separately from
+	 * the engine's resolved_model. '' when the provider does not surface it (e.g. the
+	 * FakeProvider, or a WP_Error result). The engine records it as an additive trace
+	 * key when non-empty, honoring the #28 guardrail: "the transcript must always
+	 * show the model that actually served the turn."
 	 */
-	public function __construct( $text = '', array $tool_calls = array(), $error = null, $usage = null ) {
+	public $served_model;
+
+	/**
+	 * @param string         $text         Assistant text.
+	 * @param ToolCall[]      $tool_calls   Requested tool calls.
+	 * @param \WP_Error|null  $error        Typed error, or null on success.
+	 * @param array|null      $usage        { prompt_tokens, completion_tokens,
+	 *                                       total_tokens } when surfaced, else null.
+	 * @param string          $served_model The model that actually served, when the
+	 *                                       provider reports it; '' otherwise.
+	 */
+	public function __construct( $text = '', array $tool_calls = array(), $error = null, $usage = null, $served_model = '' ) {
 		$this->text       = (string) $text;
 		$this->tool_calls = array_values( array_filter(
 			$tool_calls,
@@ -64,8 +79,9 @@ final class ProviderResult {
 				return $c instanceof ToolCall;
 			}
 		) );
-		$this->error = ( $error instanceof \WP_Error ) ? $error : null;
-		$this->usage = $this->normalize_usage( $usage );
+		$this->error        = ( $error instanceof \WP_Error ) ? $error : null;
+		$this->usage        = $this->normalize_usage( $usage );
+		$this->served_model = (string) $served_model;
 	}
 
 	/**
