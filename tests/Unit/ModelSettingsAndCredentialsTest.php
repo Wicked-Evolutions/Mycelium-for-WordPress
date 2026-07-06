@@ -69,11 +69,18 @@ class ModelSettingsAndCredentialsTest extends TestCase {
 		$this->assertStringNotContainsString( 'secretkey', $preview['masked'] );
 	}
 
-	public function test_set_credential_writes_the_shared_ai_client_option() {
+	public function test_set_credential_writes_the_connectors_option_not_the_legacy_array() {
+		// Connectors-first (Stage B1, A2 live correction): a write lands in the LIVE
+		// core-Connectors per-provider option the adapters authenticate from, NOT the
+		// pre-0.5 legacy array (which is never written/created).
 		ProviderCredentials::set_credential( 'anthropic', 'sk-ant-xyz' );
-		$stored = get_option( ProviderCredentials::OPTION_PROVIDER_CREDENTIALS, array() );
+
+		$this->assertSame( 'connectors_ai_anthropic_api_key', ProviderCredentials::connectors_option_name( 'anthropic' ) );
+		$this->assertSame( 'sk-ant-xyz', get_option( 'connectors_ai_anthropic_api_key' ) );
+
+		// The legacy array option is left untouched (its const still names the old store).
 		$this->assertSame( 'wp_ai_client_provider_credentials', ProviderCredentials::OPTION_PROVIDER_CREDENTIALS );
-		$this->assertSame( array( 'anthropic' => 'sk-ant-xyz' ), $stored );
+		$this->assertFalse( get_option( ProviderCredentials::OPTION_PROVIDER_CREDENTIALS, false ) );
 	}
 
 	public function test_set_credential_merges_and_empty_removes_only_that_provider() {
