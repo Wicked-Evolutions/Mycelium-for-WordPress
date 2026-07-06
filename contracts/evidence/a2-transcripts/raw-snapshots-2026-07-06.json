@@ -1,0 +1,355 @@
+{
+    "doc_25": {
+        "id": 25,
+        "slug": "chat-ses_1783312411463_9562aff6",
+        "doc_type": "chat-session",
+        "title": "Chat \u2014 a2-live-probe",
+        "content": "# Chat session\n\n- Agent: a2-live-probe\n- Engine session: ses_1783312411463_9562aff6\n",
+        "excerpt": "Cockpit chat session with a2-live-probe",
+        "status": "active",
+        "source": "operator",
+        "version": 8,
+        "locked": false,
+        "metadata": {
+            "agent_slug": "a2-live-probe",
+            "engine_session": "ses_1783312411463_9562aff6",
+            "status": "open",
+            "opened_by": 1,
+            "pending": null,
+            "turn_count": 16
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 04:33:31",
+        "updated_at": "2026-07-06 05:10:44"
+    },
+    "doc_26": {
+        "id": 26,
+        "slug": "transcript-a2-live-probe-ses_1783312411463_9562aff6",
+        "doc_type": "transcript",
+        "title": "a2-live-probe \u2014 How many published posts and how many published pages does this site currently have? Use the content tools available\u2026",
+        "content": "# Transcript\n\n- Agent: a2-live-probe\n- Objective: How many published posts and how many published pages does this site currently have? Use the content tools available to you to check, then answer with the two numbers.\n- Outcome: completed\n\n## Turn 1\n- requested: content/list\n- executed: content/list\n\n## Turn 2\n- requested: content/list\n- executed: content/list\n\n## Turn 3\n- requested: content__list\n- denied: content__list (out_of_scope)\n\n## Turn 4\n- requested: content__list\n- denied: content__list (out_of_scope)\n\n## Turn 5\n- requested: content/list\n- executed: content/list\n\n## Turn 6\n\n",
+        "excerpt": "How many published posts and how many published pages does this site currently have? Use the content tools available\u2026",
+        "status": "active",
+        "source": "ai",
+        "version": 2,
+        "locked": false,
+        "metadata": {
+            "session_id": "ses_1783312411463_9562aff6",
+            "agent_slug": "a2-live-probe",
+            "objective": "How many published posts and how many published pages does this site currently have? Use the content tools available to you to check, then answer with the two numbers.",
+            "outcome": "completed",
+            "turn_count": 6,
+            "turns": [
+                {
+                    "turn": 1,
+                    "model": "wp-ai-client",
+                    "requested": [
+                        "content/list"
+                    ],
+                    "executed": [
+                        "content/list"
+                    ],
+                    "denials": [],
+                    "duration_ms": 8598,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                },
+                {
+                    "turn": 2,
+                    "model": "wp-ai-client",
+                    "requested": [
+                        "content/list"
+                    ],
+                    "executed": [
+                        "content/list"
+                    ],
+                    "denials": [],
+                    "duration_ms": 10482,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                },
+                {
+                    "turn": 3,
+                    "model": "wp-ai-client",
+                    "requested": [
+                        "content__list"
+                    ],
+                    "executed": [],
+                    "denials": [
+                        {
+                            "ability": "content__list",
+                            "reason": "out_of_scope"
+                        }
+                    ],
+                    "duration_ms": 12138,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                },
+                {
+                    "turn": 4,
+                    "model": "wp-ai-client",
+                    "requested": [
+                        "content__list"
+                    ],
+                    "executed": [],
+                    "denials": [
+                        {
+                            "ability": "content__list",
+                            "reason": "out_of_scope"
+                        }
+                    ],
+                    "duration_ms": 8023,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                },
+                {
+                    "turn": 5,
+                    "model": "wp-ai-client",
+                    "requested": [
+                        "content/list"
+                    ],
+                    "executed": [
+                        "content/list"
+                    ],
+                    "denials": [],
+                    "duration_ms": 15870,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                },
+                {
+                    "turn": 6,
+                    "model": "wp-ai-client",
+                    "requested": [],
+                    "executed": [],
+                    "denials": [],
+                    "duration_ms": 22222,
+                    "text": "",
+                    "session_id": "ses_1783312411463_9562aff6"
+                }
+            ],
+            "activity_ids": [
+                786,
+                787
+            ]
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 04:33:45",
+        "updated_at": "2026-07-06 05:10:44"
+    },
+    "doc_28": {
+        "id": 28,
+        "slug": "chat-ses_1783321832890_98e6f29a",
+        "doc_type": "chat-session",
+        "title": "Chat \u2014 a2-live-probe",
+        "content": "# Chat session\n\n- Agent: a2-live-probe\n- Engine session: ses_1783321832890_98e6f29a\n",
+        "excerpt": "Cockpit chat session with a2-live-probe",
+        "status": "active",
+        "source": "operator",
+        "version": 3,
+        "locked": false,
+        "metadata": {
+            "agent_slug": "a2-live-probe",
+            "engine_session": "ses_1783321832890_98e6f29a",
+            "status": "open",
+            "opened_by": 1,
+            "pending": null,
+            "turn_count": 8
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 07:10:32",
+        "updated_at": "2026-07-06 07:14:32"
+    },
+    "doc_29": {
+        "id": 29,
+        "slug": "transcript-a2-live-probe-ses_1783321832890_98e6f29a",
+        "doc_type": "transcript",
+        "title": "a2-live-probe \u2014 Call content/list once with per_page=1 to see the most recent post. Then STOP calling tools and reply with one plain-\u2026",
+        "content": "# Transcript\n\n- Agent: a2-live-probe\n- Objective: Call content/list once with per_page=1 to see the most recent post. Then STOP calling tools and reply with one plain-text sentence stating that post's title. Your final reply must be plain text, not a tool call.\n- Outcome: completed\n\n## Turn 1\n\n",
+        "excerpt": "Call content/list once with per_page=1 to see the most recent post. Then STOP calling tools and reply with one plain-\u2026",
+        "status": "active",
+        "source": "ai",
+        "version": 2,
+        "locked": false,
+        "metadata": {
+            "session_id": "ses_1783321832890_98e6f29a",
+            "agent_slug": "a2-live-probe",
+            "objective": "Call content/list once with per_page=1 to see the most recent post. Then STOP calling tools and reply with one plain-text sentence stating that post's title. Your final reply must be plain text, not a tool call.",
+            "outcome": "completed",
+            "turn_count": 1,
+            "turns": [
+                {
+                    "turn": 1,
+                    "model": "wp-ai-client",
+                    "resolved_model": "openai/gpt-oss-20b:free",
+                    "requested": [],
+                    "executed": [],
+                    "denials": [],
+                    "duration_ms": 14155,
+                    "text": "",
+                    "usage": {
+                        "prompt_tokens": 4542,
+                        "completion_tokens": 95,
+                        "total_tokens": 4637
+                    },
+                    "session_id": "ses_1783321832890_98e6f29a"
+                }
+            ],
+            "activity_ids": []
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 07:12:19",
+        "updated_at": "2026-07-06 07:14:32"
+    },
+    "doc_30": {
+        "id": 30,
+        "slug": "chat-ses_1783322091121_25573e44",
+        "doc_type": "chat-session",
+        "title": "Chat \u2014 a2-approval-probe",
+        "content": "# Chat session\n\n- Agent: a2-approval-probe\n- Engine session: ses_1783322091121_25573e44\n",
+        "excerpt": "Cockpit chat session with a2-approval-probe",
+        "status": "active",
+        "source": "operator",
+        "version": 3,
+        "locked": false,
+        "metadata": {
+            "agent_slug": "a2-approval-probe",
+            "engine_session": "ses_1783322091121_25573e44",
+            "status": "open",
+            "opened_by": 1,
+            "pending": null,
+            "turn_count": 3
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 07:14:51",
+        "updated_at": "2026-07-06 07:16:53"
+    },
+    "doc_31": {
+        "id": 31,
+        "slug": "transcript-a2-approval-probe-ses_1783322091121_25573e44",
+        "doc_type": "transcript",
+        "title": "a2-approval-probe \u2014 Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approva\u2026",
+        "content": "# Transcript\n\n- Agent: a2-approval-probe\n- Objective: Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approval path.' Use content/create with status draft.\n- Outcome: completed\n\n## Turn 1\n- requested: content/create\n- executed: content/create\n\n## Turn 2\nDraft post created: **ID 95** \u2013 <https://dev.abilitiesforai.io/?p=95>\n\n## Final\nDraft post created: **ID 95** \u2013 <https://dev.abilitiesforai.io/?p=95>\n",
+        "excerpt": "Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approva\u2026",
+        "status": "active",
+        "source": "ai",
+        "version": 2,
+        "locked": false,
+        "metadata": {
+            "session_id": "ses_1783322091121_25573e44",
+            "agent_slug": "a2-approval-probe",
+            "objective": "Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approval path.' Use content/create with status draft.",
+            "outcome": "completed",
+            "turn_count": 2,
+            "turns": [
+                {
+                    "turn": 1,
+                    "model": "wp-ai-client",
+                    "resolved_model": "openai/gpt-oss-20b:free",
+                    "requested": [
+                        "content/create"
+                    ],
+                    "executed": [
+                        "content/create"
+                    ],
+                    "denials": [],
+                    "duration_ms": 3860,
+                    "text": "",
+                    "usage": {
+                        "prompt_tokens": 2368,
+                        "completion_tokens": 74,
+                        "total_tokens": 2442
+                    },
+                    "session_id": "ses_1783322091121_25573e44"
+                },
+                {
+                    "turn": 2,
+                    "model": "wp-ai-client",
+                    "resolved_model": "openai/gpt-oss-20b:free",
+                    "requested": [],
+                    "executed": [],
+                    "denials": [],
+                    "duration_ms": 9141,
+                    "text": "Draft post created: **ID 95** \u2013 <https://dev.abilitiesforai.io/?p=95>",
+                    "usage": {
+                        "prompt_tokens": 2425,
+                        "completion_tokens": 244,
+                        "total_tokens": 2669
+                    },
+                    "session_id": "ses_1783322091121_25573e44"
+                }
+            ],
+            "activity_ids": [
+                813
+            ]
+        },
+        "author_id": 1,
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 07:15:23",
+        "updated_at": "2026-07-06 07:16:53"
+    },
+    "revisions_doc_31": [
+        {
+            "id": "45",
+            "document_id": "31",
+            "version": "1",
+            "change_summary": "Initial version",
+            "created_at": "2026-07-06 07:15:23",
+            "metadata": "{\"session_id\":\"ses_1783322091121_25573e44\",\"agent_slug\":\"a2-approval-probe\",\"objective\":\"Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approval path.' Use content\\/create with status draft.\",\"outcome\":\"paused\",\"turn_count\":1,\"turns\":[{\"turn\":1,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/create\"],\"executed\":[],\"denials\":[{\"ability\":\"content\\/create\",\"reason\":\"policy_deferred\",\"detail\":\"ask-on-write: content\\/create\"}],\"duration_ms\":18991,\"text\":\"\",\"usage\":{\"prompt_tokens\":2368,\"completion_tokens\":129,\"total_tokens\":2497},\"session_id\":\"ses_1783322091121_25573e44\"}],\"activity_ids\":[]}"
+        },
+        {
+            "id": "48",
+            "document_id": "31",
+            "version": "1",
+            "change_summary": "Run persisted: completed (2 turns)",
+            "created_at": "2026-07-06 07:16:53",
+            "metadata": "{\"session_id\":\"ses_1783322091121_25573e44\",\"agent_slug\":\"a2-approval-probe\",\"objective\":\"Create a draft post titled 'A2 approval round-trip probe' with the body 'One line to prove the deferred-write approval path.' Use content\\/create with status draft.\",\"outcome\":\"paused\",\"turn_count\":1,\"turns\":[{\"turn\":1,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/create\"],\"executed\":[],\"denials\":[{\"ability\":\"content\\/create\",\"reason\":\"policy_deferred\",\"detail\":\"ask-on-write: content\\/create\"}],\"duration_ms\":18991,\"text\":\"\",\"usage\":{\"prompt_tokens\":2368,\"completion_tokens\":129,\"total_tokens\":2497},\"session_id\":\"ses_1783322091121_25573e44\"}],\"activity_ids\":[]}"
+        }
+    ],
+    "revisions_doc_29": [
+        {
+            "id": "39",
+            "document_id": "29",
+            "version": "1",
+            "change_summary": "Initial version",
+            "created_at": "2026-07-06 07:12:19",
+            "metadata": "{\"session_id\":\"ses_1783321832890_98e6f29a\",\"agent_slug\":\"a2-live-probe\",\"objective\":\"What is the title of the most recently published post on this site? Use the content\\/list tool to check, then answer with just that title.\",\"outcome\":\"completed\",\"turn_count\":7,\"turns\":[{\"turn\":1,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":19008,\"text\":\"\",\"usage\":{\"prompt_tokens\":4525,\"completion_tokens\":97,\"total_tokens\":4622},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":2,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":13110,\"text\":\"\",\"usage\":{\"prompt_tokens\":4578,\"completion_tokens\":430,\"total_tokens\":5008},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":3,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":15911,\"text\":\"\",\"usage\":{\"prompt_tokens\":4621,\"completion_tokens\":457,\"total_tokens\":5078},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":4,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":11748,\"text\":\"\",\"usage\":{\"prompt_tokens\":4674,\"completion_tokens\":131,\"total_tokens\":4805},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":5,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":7575,\"text\":\"\",\"usage\":{\"prompt_tokens\":4729,\"completion_tokens\":125,\"total_tokens\":4854},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":6,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":10848,\"text\":\"\",\"usage\":{\"prompt_tokens\":4771,\"completion_tokens\":268,\"total_tokens\":5039},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":7,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[],\"executed\":[],\"denials\":[],\"duration_ms\":17931,\"text\":\"\",\"usage\":{\"prompt_tokens\":4813,\"completion_tokens\":303,\"total_tokens\":5116},\"session_id\":\"ses_1783321832890_98e6f29a\"}],\"activity_ids\":[794,795,796]}"
+        },
+        {
+            "id": "42",
+            "document_id": "29",
+            "version": "1",
+            "change_summary": "Run persisted: completed (1 turns)",
+            "created_at": "2026-07-06 07:14:32",
+            "metadata": "{\"session_id\":\"ses_1783321832890_98e6f29a\",\"agent_slug\":\"a2-live-probe\",\"objective\":\"What is the title of the most recently published post on this site? Use the content\\/list tool to check, then answer with just that title.\",\"outcome\":\"completed\",\"turn_count\":7,\"turns\":[{\"turn\":1,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":19008,\"text\":\"\",\"usage\":{\"prompt_tokens\":4525,\"completion_tokens\":97,\"total_tokens\":4622},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":2,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":13110,\"text\":\"\",\"usage\":{\"prompt_tokens\":4578,\"completion_tokens\":430,\"total_tokens\":5008},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":3,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":15911,\"text\":\"\",\"usage\":{\"prompt_tokens\":4621,\"completion_tokens\":457,\"total_tokens\":5078},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":4,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content\\/list\"],\"executed\":[\"content\\/list\"],\"denials\":[],\"duration_ms\":11748,\"text\":\"\",\"usage\":{\"prompt_tokens\":4674,\"completion_tokens\":131,\"total_tokens\":4805},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":5,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":7575,\"text\":\"\",\"usage\":{\"prompt_tokens\":4729,\"completion_tokens\":125,\"total_tokens\":4854},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":6,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[\"content__list\"],\"executed\":[],\"denials\":[{\"ability\":\"content__list\",\"reason\":\"out_of_scope\"}],\"duration_ms\":10848,\"text\":\"\",\"usage\":{\"prompt_tokens\":4771,\"completion_tokens\":268,\"total_tokens\":5039},\"session_id\":\"ses_1783321832890_98e6f29a\"},{\"turn\":7,\"model\":\"wp-ai-client\",\"resolved_model\":\"openai\\/gpt-oss-20b:free\",\"requested\":[],\"executed\":[],\"denials\":[],\"duration_ms\":17931,\"text\":\"\",\"usage\":{\"prompt_tokens\":4813,\"completion_tokens\":303,\"total_tokens\":5116},\"session_id\":\"ses_1783321832890_98e6f29a\"}],\"activity_ids\":[794,795,796]}"
+        }
+    ],
+    "grant_32": {
+        "id": "32",
+        "slug": "grant-a2-approval-probe-content-create",
+        "doc_type": "approval-grant",
+        "title": "a2-approval-probe \u2014 allow content/create",
+        "content": "# Remembered approval decision\n\n- Agent: a2-approval-probe\n- Ability: content/create\n- Decision: allow\n- Note: A2 approval round-trip: operator allows the paused content/create draft (pending call_8CF5420E8E1D4873A5AED5C3).\n",
+        "excerpt": "allow: content/create",
+        "status": "active",
+        "source": "operator",
+        "version": "1",
+        "locked": "0",
+        "metadata": "{\"agent_slug\":\"a2-approval-probe\",\"ability\":\"content\\/create\",\"decision\":\"allow\",\"created_by\":1,\"note\":\"A2 approval round-trip: operator allows the paused content\\/create draft (pending call_8CF5420E8E1D4873A5AED5C3).\"}",
+        "author_id": "1",
+        "parent_id": null,
+        "wp_post_id": null,
+        "created_at": "2026-07-06 07:16:26",
+        "updated_at": "2026-07-06 07:16:26"
+    }
+}

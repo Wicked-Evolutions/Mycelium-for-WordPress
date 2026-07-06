@@ -93,8 +93,31 @@ final class TranscriptStore implements TranscriptSink {
 			'metadata' => $metadata,
 		);
 
-		$result = Document::create( $data );
-		return is_object( $result ) ? $result : null;
+		// UPSERT on the stable per-session slug. The slug is deliberately stable
+		// (one transcript document per engine session — chat/get-transcript reads
+		// by it), but Document::create rejects duplicate slugs — so from the
+		// SECOND run of a session onward, create failed and the run's transcript
+		// was silently dropped (transcript_id: null). Found live on the A2 run:
+		// session 25's completed maiden turn persisted nothing. A later run now
+		// updates the same document (a revision snapshots the prior state).
+		$existing = Document::find_by_slug( self::DOC_TYPE, $slug );
+		if ( is_object( $existing ) && isset( $existing->id ) ) {
+			$result = Document::update(
+				(int) $existing->id,
+				array(
+					'title'          => $data['title'],
+					'excerpt'        => $data['excerpt'],
+					'content'        => $data['content'],
+					'status'         => 'active',
+					'metadata'       => $metadata,
+					'change_summary' => 'Run persisted: ' . ( '' !== $metadata['outcome'] ? $metadata['outcome'] : 'unknown' ) . ' (' . $metadata['turn_count'] . ' turns)',
+				)
+			);
+		} else {
+			$result = Document::create( $data );
+		}
+
+		return ( is_object( $result ) && ! is_wp_error( $result ) ) ? $result : null;
 	}
 
 	/**

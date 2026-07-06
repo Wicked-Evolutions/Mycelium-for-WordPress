@@ -152,6 +152,15 @@ final class WpAiClientProvider implements ProviderSeam {
 	 * @return ProviderResult
 	 */
 	private function translate_result( $result ) {
+		// The WP 7.0 glue returns a WP_Error (e.g. code `prompt_client_error`,
+		// message "Unauthorized (401) …") instead of throwing — observed live on
+		// the A2 run. Pass its code/message/data through VERBATIM: collapsing it
+		// to the generic empty-result error below masked a real provider failure
+		// behind "returned no readable result" (the A2 diagnosability finding).
+		if ( is_wp_error( $result ) ) {
+			return new ProviderResult( '', array(), $result );
+		}
+
 		if ( ! is_object( $result ) || ! method_exists( $result, 'getCandidates' ) ) {
 			return ProviderResult::from_error(
 				'mycelium_ai_client_empty',

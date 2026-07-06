@@ -10,6 +10,38 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+## [0.2.0-dev.6] — 2026-07-06
+
+Phase-2 validation-spine dev build for the Stage A2 live acceptance on the
+full-stack test site. Built from `stage/a2-live-validation` (= main @ a590bd6
++ this version stamp).
+
+### Added — Stage A1: engine Layer-0 wiring — model passing + error surfacing (#26)
+
+- **Model resolution (never silent auto-select):** per-agent `model` field ->
+  global default (`mycelium_default_model` via `Settings\ModelSettings`) ->
+  typed `mycelium_no_model_selected` error (409) with no model call attempted.
+  The resolved model rides `PromptSpec` to `WpAiClientProvider`, which
+  expresses it via the AI Client's `using_model_preference()`.
+- **Agent contract `model` field:** optional frontmatter field on the agent
+  document; `agents/create` schema + compose-md passthrough accept it.
+- **Provider-error diagnosability:** the errored turn's trace record now
+  carries `error_code`/`error_message` (+ `status` when present) additively;
+  `chat` send-turn responses carry `error_code`/`error_message` on error runs.
+- **Settings backend slices (screens come later):** `Settings\ModelSettings`
+  (global default model) and `Settings\ProviderCredentials` (masked reads /
+  merge-writes over the shared `wp_ai_client_provider_credentials` store).
+- Adversarially reviewed and signed: gate ordering, loop-stop conditions,
+  error-before-metering, exception safety, and flush-on-exit all proven
+  unchanged (PR #26).
+
+### Added — Stage A0: contract baseline + live canary (#25)
+
+- Frozen pre-rename baseline of the 28 Mycelium-native slugs
+  (`contracts/fixtures/baselines/`); `category_counts` corrected (chat 4 +
+  jobs 6); red-green identity label reads the count from the fixture; A0 live
+  MCP canary evidence recorded (`contracts/evidence/`).
+
 ### Added — Stage 7c (Arc 3 closes): the TurnEngine's surfaces — agent jobs, cockpit chat, visitor-agent shape (issue #23)
 
 The LAST build stage gives the TurnEngine its surfaces. Each COMPOSES the engine —
