@@ -240,6 +240,8 @@
   "category_counts": {
     "agents": 6,
     "approvals": 4,
+    "chat": 4,
+    "jobs": 6,
     "skills": 8
   }
 }
