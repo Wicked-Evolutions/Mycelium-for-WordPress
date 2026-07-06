@@ -10,7 +10,7 @@
  * hooks against the unit stubs, and projects every registered ability into the
  * snapshot shape the contracts harness consumes:
  *
- *   { "_runtime": { "mode": "partial", "guards": {} },
+ *   { "_runtime": { "mode": "partial", "guards": { "multisite": true } },
  *     "abilities": [ { slug, category, operation, tier,
  *                      input_schema, output_schema, meta } ] }
  *
@@ -28,19 +28,27 @@
  * @package WickedEvolutions\Mycelium\Tests
  */
 
+// This dump verifies the MOVED core library in a MULTISITE context so the FULL
+// in-scope contract (all 177 slugs) registers and is checked — the strongest,
+// non-weakening gate: the 9 multisite-conditional slugs are actually emitted and
+// diffed, not skipped. The stubs' is_multisite() returns
+// ! empty( $GLOBALS['_wp_test_is_multisite'] ) (tests/stubs/wordpress-stubs.php),
+// so the network context MUST be declared BEFORE the stubs load — is_multisite()
+// is first called at include time of the multisite ability module below.
+//
+// (This replaces an earlier `if ( ! function_exists( 'is_multisite' ) ) return
+// true;` stub that sat AFTER the require and was dead code: wordpress-stubs.php
+// already defines is_multisite() by the time it ran, so the guard never fired and
+// the emit silently fell back to single-site, dropping those 9 slugs and reddening
+// the Stage 2.1 gate since 2026-06-11 — issue #30.)
+$GLOBALS['_wp_test_is_multisite'] = true;
+
 require_once __DIR__ . '/../stubs/wordpress-stubs.php';
 
 // Registration-time WP functions the moved ability files call OUTSIDE their
 // execute callbacks (i.e. while the file is included or while
 // wp_abilities_api_init fires). Only these run during a dump; callback-time WP
-// functions never execute here. is_multisite() must be true so the multisite
-// module's top-level `if ( ! is_multisite() ) return;` guard does not skip its
-// six abilities — the full in-scope library must be present for the scoped diff.
-if ( ! function_exists( 'is_multisite' ) ) {
-	function is_multisite() {
-		return true;
-	}
-}
+// functions never execute here.
 if ( ! function_exists( '__' ) ) {
 	function __( $text, $domain = 'default' ) {
 		return $text;
@@ -153,7 +161,12 @@ $doc = array(
 	),
 	'_runtime'  => array(
 		'mode'   => 'partial',
-		'guards' => new stdClass(),
+		// This emission ran in a MULTISITE context (see $_wp_test_is_multisite
+		// above). The harness reads this guard: a fixture slug flagged
+		// runtime_conditional=multisite that is ABSENT while this guard is TRUE is
+		// a regressed conditional surface and FAILs — so the 9 multisite slugs
+		// stay genuinely gated, not merely skipped (issue #30).
+		'guards' => array( 'multisite' => true ),
 	),
 	'abilities' => $abilities,
 );
