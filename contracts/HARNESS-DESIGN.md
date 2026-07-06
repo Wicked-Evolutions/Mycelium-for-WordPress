@@ -205,6 +205,43 @@ unless the candidate carries an explicit `_meta.intentional_duplicates: [...]`
 allowlist (the future alias/deprecation policy hook — load-bearing for Slot 7
 vendor coexistence). Applies in all modes.
 
+### check_abilities — slug-level runtime conditionals (#30)
+
+Some abilities register only under a named install-topology context — the moved
+core library registers 9 slugs (6 `multisite/*`, `content/clone-to-site`,
+`diagnostic/network-overview`, `diagnostic/multisite-map`) only when
+`is_multisite()` is true (the `multisite` module file returns early on
+single-site; the content/diagnostic pair sit behind `if ( is_multisite() )`).
+Their CATEGORIES are NOT `detection_guard` categories — content/diagnostic/
+multisite carry always-on slugs too — so the category-level guard mechanism
+cannot express this: the guard has to live on the SLUG.
+
+A fixture ability MAY therefore carry an additive `runtime_conditional` key
+naming the context (the master `afa-abilities.json` flags exactly those 9 with
+`"runtime_conditional": "multisite"`; the frozen slug/category/operation/tier
+surface is untouched — flags are additive). When such a slug is absent from the
+candidate, its expected state resolves against the candidate's
+`_runtime.guards[<context>]` — the SAME guards map the category branch reads,
+keyed by context name instead of category:
+
+- guard reported **false** → `guard_skipped` (context off; the conditional
+  registration was correctly skipped — a single-site emit skipping the multisite
+  surfaces, NAMED in the report, never a silent drop);
+- guard reported **true** but the slug absent → **FAIL** (context on; the
+  conditional surface regressed);
+- context **undeclared** → the slug is **required** (missing/FAIL) — the skip
+  must be earned by an explicit context declaration; strict-safe.
+
+The Stage 2.1 CI emit (`dump-core-library.php`) declares
+`$GLOBALS['_wp_test_is_multisite'] = true` before the stubs load and stamps
+`_runtime.guards.multisite = true`, so all 177 in-scope slugs (the 9 included)
+are emitted and diffed live — the gate is not merely un-reddened, it now
+verifies the multisite surfaces rather than skipping them. (Before #30 the emit
+carried a dead `if ( ! function_exists( 'is_multisite' ) )` stub that never
+fired — the stubs define `is_multisite()` first — so the emit silently fell back
+to single-site and the 9 slugs read as missing, reddening the gate since
+2026-06-11.)
+
 ### check_meta_shape — registration meta placement (#7 F1)
 
 New check + fixture `contracts/fixtures/meta-contracts.json`. The slug fixtures
@@ -237,4 +274,8 @@ child output.
 dir and asserts each new FAIL/PASS path: zero-schema full-stack FAILs;
 guard-true-but-absent FAILs (abilities + categories); duplicate slug FAILs;
 allowlisted duplicate PASSes; top-level `compiled`/`replaces` FAILs; namespaced
-PASSes; mode-absent static PASSes. Stdlib only; run directly or via CI.
+PASSes; mode-absent static PASSes. The #30 slug-level runtime-conditional cases:
+single-site emit (guards.multisite false) skips the 9 flagged slugs NAMEDLY and
+PASSes; a NON-flagged removal still FAILs; a multisite emit (guards.multisite
+true) that drops a flagged slug FAILs; the full multisite set PASSes; the 9
+absent with the context UNDECLARED are required and FAIL (skip is never silent). Stdlib only; run directly or via CI.

@@ -10,6 +10,39 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage 2.1 CI gate green: multisite emit + slug-level runtime conditional (#30)
+
+The "Core ability library move (Stage 2.1) verification" check had been red on
+main since 2026-06-11 (disclosed as inherited in the #27 merge note). Root cause:
+`tests/tools/dump-core-library.php` emitted the registry in a **single-site**
+context, where 9 multisite-conditional slugs never register — 6 `multisite/*`
+(the module file returns early when `! is_multisite()`), plus
+`content/clone-to-site`, `diagnostic/network-overview`, and
+`diagnostic/multisite-map` (each behind `if ( is_multisite() )`). The dump
+*intended* a multisite emit but its `if ( ! function_exists( 'is_multisite' ) )
+{ return true; }` stub was dead code: `tests/stubs/wordpress-stubs.php` defines
+`is_multisite()` first (reading `$GLOBALS['_wp_test_is_multisite']`), so the stub
+never fired and the emit silently fell back to single-site, dropping the 9 slugs.
+
+- **Multisite emit (the gate now verifies, not skips):** the dump declares
+  `$GLOBALS['_wp_test_is_multisite'] = true` before the stubs load and stamps
+  `_runtime.guards.multisite = true`, so all 177 in-scope slugs — the 9 included
+  — are emitted and diffed live. Strongest, non-weakening fix.
+- **Slug-level runtime-conditional flag (named, never silent):** the 9 slugs are
+  flagged `"runtime_conditional": "multisite"` in the frozen master
+  `afa-abilities.json` (additive metadata only — slug/category/operation/tier
+  untouched). `check_abilities.py` resolves a flagged-and-absent slug against the
+  candidate's `_runtime.guards[<context>]`: context **false** → `guard_skipped`
+  (named notice); context **true** but absent → **FAIL** (regressed surface);
+  context **undeclared** → **required** (FAIL — the skip must be earned by an
+  explicit declaration). The 9 categories (content/diagnostic/multisite) are not
+  `detection_guard` categories — they carry always-on slugs — so the guard lives
+  on the slug, mirroring the category-level guard at slug granularity.
+- **Red-green proofs (`contracts/tests/redgreen.py`):** single-site emit skips
+  the 9 namedly and PASSes; a NON-flagged removal still FAILs; a multisite emit
+  dropping a flagged slug FAILs; the full multisite set PASSes; the 9 absent with
+  the context undeclared are required and FAIL. `run-all.py` self-check green.
+
 ## [0.2.0-dev.6] — 2026-07-06
 
 Phase-2 validation-spine dev build for the Stage A2 live acceptance on the

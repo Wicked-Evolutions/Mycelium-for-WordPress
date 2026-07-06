@@ -19,6 +19,24 @@ guard_skipped rather than missing — the design's "assert the guard status
 explicitly rather than silently skipping". When categories.json cannot be
 located the check degrades to requiring every slug (no category is treated as
 conditional), which is the strict-safe default.
+
+Slug-level runtime conditionals (issue #30): some abilities register only under
+a named install-topology context (e.g. is_multisite()) whose CATEGORY is NOT a
+detection_guard category — content/diagnostic/multisite all carry always-on
+slugs too, so the guard cannot live on the category. A fixture ability MAY
+therefore carry an additive `runtime_conditional` key naming that context (e.g.
+"multisite"). When such a slug is absent from the candidate, its expected state
+is resolved against the candidate's `_runtime.guards[<context>]` — the same
+guards map the category branch reads, just keyed by context name:
+  - guard reported FALSE -> guard_skipped (the context is off; the conditional
+    registration was correctly skipped — a single-site emit skipping the
+    multisite surfaces, NAMED, never a silent drop);
+  - guard reported TRUE but the slug absent -> FAIL (the context is on; the
+    surface regressed);
+  - context undeclared -> the slug is required (strict-safe: the emit must
+    declare the context to earn the skip).
+This is the same explicit-guard discipline as the category-level mechanism, at
+slug granularity.
 """
 import os
 import sys
@@ -104,6 +122,7 @@ def main():
     for slug, fa in sorted(fix.items()):
         if slug not in cand:
             cat = fa.get("category")
+            cond = fa.get("runtime_conditional")
             if cat in guarded and cat not in cand_categories:
                 # In a runtime snapshot, a guard the probe reports TRUE must not
                 # leave its surfaces absent — that is the full-stack false-PASS
@@ -114,6 +133,29 @@ def main():
                         f"abilities are absent from the candidate)")
                 else:
                     guard_skipped.append(f"{slug} (category '{cat}' guard not satisfied in candidate)")
+            elif cond is not None:
+                # Slug-level runtime-context conditional (e.g. is_multisite();
+                # issue #30). The category is NOT a detection_guard category, so
+                # the guard lives on the slug and resolves against the candidate's
+                # declared _runtime.guards[cond]. A declared-active-but-absent
+                # context is a regression in any mode; a declared-inactive context
+                # is a legitimate, named skip; an undeclared context cannot earn a
+                # silent skip and is required (strict-safe).
+                state = guards.get(cond)
+                if state is False:
+                    guard_skipped.append(
+                        f"{slug} (runtime_conditional '{cond}' inactive in "
+                        f"candidate — conditional registration correctly skipped)")
+                elif state is True:
+                    failed.append(
+                        f"{slug} (runtime_conditional '{cond}' reported ACTIVE in "
+                        f"candidate but the ability is absent — conditional surface "
+                        f"regressed)")
+                else:
+                    missing.append(
+                        f"{slug} (category={cat}, op={fa.get('operation')}; "
+                        f"runtime_conditional '{cond}' but candidate declares no "
+                        f"'{cond}' guard state — cannot confirm skip)")
             else:
                 missing.append(f"{slug} (category={fa.get('category')}, op={fa.get('operation')})")
             continue

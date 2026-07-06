@@ -422,6 +422,92 @@ def main():
         rc, out = run("check_schemas.py", bad_schema, fixture=myc, tmp=tmp)
         expect("mycelium/array-without-items-fails", rc, "FAIL", out)
 
+        # ---- Issue #30: slug-level runtime-context conditional (multisite) ----
+        # The 9 multisite-conditional core slugs register only under is_multisite().
+        # Their categories (content/diagnostic/multisite) are NOT detection_guard
+        # categories — they carry always-on slugs too — so the guard lives on the
+        # SLUG (fixture key runtime_conditional="multisite") and resolves against
+        # the candidate's _runtime.guards["multisite"]. These cases prove the gate
+        # is not weakened: a single-site emit skips the 9 NAMEDLY (not silently),
+        # a multisite emit that drops one FAILs, and a non-flagged removal always
+        # FAILs. `afa` now carries the runtime_conditional flag on exactly the 9.
+        MS = {"content/clone-to-site", "diagnostic/multisite-map",
+              "diagnostic/network-overview", "multisite/create-site",
+              "multisite/delete-site", "multisite/get-network-settings",
+              "multisite/get-site", "multisite/list-sites", "multisite/update-site"}
+        # Sanity: the fixture flags exactly these 9 and nothing else.
+        flagged = {a["slug"] for a in afa_doc["abilities"]
+                   if a.get("runtime_conditional") == "multisite"}
+        expect("multisite/fixture-flags-exactly-the-9" +
+               ("" if flagged == MS else f" [flagged={sorted(flagged)}]"),
+               0 if flagged == MS else 1, "PASS", "")
+        full_no_ms = [a for a in full if a["slug"] not in MS]
+
+        # (i) GREEN: single-site emit (guards.multisite FALSE) with the 9 absent ->
+        # each is guard_skipped (a VISIBLE notice), never missing. PASS.
+        rc, out = run("check_abilities.py",
+                      {"_runtime": {"mode": "partial",
+                                    "guards": {"multisite": False}},
+                       "abilities": full_no_ms},
+                      fixture=afa, tmp=tmp)
+        named_skip = ("runtime_conditional 'multisite' inactive" in out
+                      and "GUARD-SKIPPED" in out and "multisite/list-sites" in out)
+        expect("multisite/single-site-skips-namedly (i)" +
+               ("" if named_skip else " [MISSING NAMED SKIP NOTICE]"),
+               rc, "PASS", out)
+
+        # (ii) RED: a NON-flagged, always-on slug removed still FAILs — the gate
+        # did not go blind to ordinary drift. (multisite guard TRUE so the 9 are
+        # all present; the ONLY change is the non-conditional removal.)
+        non_conditional = next(a["slug"] for a in afa_doc["abilities"]
+                               if a["category"] == "content" and a["slug"] not in MS)
+        plain_gone = [a for a in full if a["slug"] != non_conditional]
+        rc, out = run("check_abilities.py",
+                      {"_runtime": {"mode": "partial",
+                                    "guards": {"multisite": True}},
+                       "abilities": plain_gone},
+                      fixture=afa, tmp=tmp)
+        flagged_named = non_conditional in out
+        expect("multisite/non-flagged-missing-fails (ii)" +
+               ("" if flagged_named else " [SLUG NOT NAMED]"),
+               rc, "FAIL", out)
+
+        # (iii) RED: multisite-context emit (guards.multisite TRUE) that DROPS a
+        # flagged slug -> guard-active-but-absent FAIL. The conditional surface is
+        # genuinely gated: a regression in the moved multisite module is caught.
+        ms_regressed = [a for a in full if a["slug"] != "multisite/list-sites"]
+        rc, out = run("check_abilities.py",
+                      {"_runtime": {"mode": "partial",
+                                    "guards": {"multisite": True}},
+                       "abilities": ms_regressed},
+                      fixture=afa, tmp=tmp)
+        regressed_named = ("multisite/list-sites" in out
+                           and "reported ACTIVE" in out)
+        expect("multisite/active-but-absent-fails (iii)" +
+               ("" if regressed_named else " [REGRESSION NOT NAMED]"),
+               rc, "FAIL", out)
+
+        # (iv) GREEN positive control: multisite emit with the FULL set present
+        # (all 9 among them) PASSes — the 9 are verified live, not just skippable.
+        rc, out = run("check_abilities.py",
+                      {"_runtime": {"mode": "partial",
+                                    "guards": {"multisite": True}},
+                       "abilities": full},
+                      fixture=afa, tmp=tmp)
+        expect("multisite/full-present-passes (iv)", rc, "PASS", out)
+
+        # (v) RED strict-safe: the 9 absent with NO multisite guard declared ->
+        # they are REQUIRED (missing/FAIL). The skip must be earned by an explicit
+        # context declaration; an undeclared context is never a silent drop.
+        rc, out = run("check_abilities.py",
+                      {"_runtime": {"mode": "partial", "guards": {}},
+                       "abilities": full_no_ms},
+                      fixture=afa, tmp=tmp)
+        strict = "cannot confirm skip" in out
+        expect("multisite/undeclared-context-required (v)" +
+               ("" if strict else " [NOT STRICT-SAFE]"),
+               rc, "FAIL", out)
+
     failures = [r for r in results if not r[0]]
     print("\n" + "=" * 60)
     print(f"red-green cases: {len(results)} run, {len(failures)} unexpected")
