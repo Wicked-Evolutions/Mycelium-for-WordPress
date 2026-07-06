@@ -10,6 +10,19 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Changed — Stage C1: Mycelium-native abilities renamed to the `mycelium/*` vendor namespace (ledger Slot 17 / plan D-A)
+
+The 28 unreleased Mycelium-native ability slugs (agents 6, skills 8, chat 4,
+jobs 6, approvals 4) are now 3-segment `mycelium/*` names — `agents/list` ->
+`mycelium/agents/list`, and likewise for the skills, chat, jobs, and approvals
+categories. `knowledge/*` is NOT renamed (shipped Abilities for AI surface in
+the frozen contract fixture); the 1,498 shipped vendor/core slugs are
+untouched; no `memory/*` abilities exist. Categories, modules, OAuth scope
+derivation (category-keyed), and the permission-module gate are unchanged —
+verified by the committed precise-diff gate (`contracts/tests/precise_diff_c1.py`)
+against the frozen Stage A0 pre-rename baseline, and adversarially reviewed.
+Generic `agents/*` remains free for WordPress core's agents-api naming.
+
 ### Fixed — Stage 2.1 CI gate green: multisite emit + slug-level runtime conditional (#30)
 
 The "Core ability library move (Stage 2.1) verification" check had been red on
