@@ -30,6 +30,7 @@ use WickedEvolutions\Mycelium\Loop\FakeProvider;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\GrantStore;
+use WickedEvolutions\Mycelium\Loop\CostBudgetMeter;
 use WickedEvolutions\Mycelium\Loop\Chat\ChatSession;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
@@ -206,7 +207,95 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( 'mycelium_no_model_selected', $turn['error_code'] );
 	}
 
+	// ── #29: the agent's declared budget is wired into the chat run ─────────────────
+
+	/**
+	 * An agent declaring budget.max_turns=2 stops the chat run at exactly 2 turns
+	 * with the max_turns outcome. Before the fix, ChatSession built its TurnContext
+	 * with NO budget keys, so the run used CostBudgetMeter's default cap (8) and this
+	 * looping script would take 8 turns — the turn_count assertion is the red-green.
+	 */
+	public function test_chat_run_enforces_the_agents_declared_max_turns() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'capped', array( 'diagnostic/*' ), 'auto', array( 'max_turns' => 2 ) );
+
+		// The model keeps asking for the read tool — only the budget can stop it.
+		$chat    = new ChatSession( new FakeProvider( $this->looping_tool_script( 10 ) ) );
+		$session = $chat->start( 'capped' );
+		$turn    = $chat->send_turn( (int) $session->id, 'loop forever' );
+
+		$this->assertSame( TurnResult::MAX_TURNS, $turn['outcome'], 'the agent budget.max_turns=2 stopped the chat run.' );
+		$read = $chat->get_transcript( (int) $session->id );
+		$this->assertSame( 2, $read['session']['turn_count'], 'the run took exactly max_turns (2) turns, not the default cap.' );
+	}
+
+	/**
+	 * Additive-behavior guard: an agent that declares NO budget still stops at the
+	 * default cap (8) exactly as before — the fix changes nothing for undeclared
+	 * budgets.
+	 */
+	public function test_chat_run_without_a_declared_budget_uses_the_default_cap() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'uncapped', array( 'diagnostic/*' ), 'auto' ); // no budget declared.
+
+		$chat    = new ChatSession( new FakeProvider( $this->looping_tool_script( 20 ) ) );
+		$session = $chat->start( 'uncapped' );
+		$turn    = $chat->send_turn( (int) $session->id, 'loop forever' );
+
+		$this->assertSame( TurnResult::MAX_TURNS, $turn['outcome'] );
+		$read = $chat->get_transcript( (int) $session->id );
+		$this->assertSame(
+			CostBudgetMeter::DEFAULT_MAX_TURNS,
+			$read['session']['turn_count'],
+			'an agent with no declared budget still stops at the default cap.'
+		);
+	}
+
+	/**
+	 * The declared budget.max_cost is wired too (the same pair JobRunner forwards).
+	 * Each turn surfaces 600 real tokens; a 1000-token budget trips on the 2nd turn
+	 * with the max_cost outcome — under the default turn cap, so cost is what stops it.
+	 */
+	public function test_chat_run_enforces_the_agents_declared_max_cost() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'costcapped', array( 'diagnostic/*' ), 'auto', array( 'max_cost' => 1000 ) );
+
+		$forever = array();
+		for ( $i = 0; $i < 10; $i++ ) {
+			$forever[] = new ProviderResult(
+				'again',
+				array( new ToolCall( 'diagnostic/site-overview' ) ),
+				null,
+				array( 'prompt_tokens' => 400, 'completion_tokens' => 200, 'total_tokens' => 600 )
+			);
+		}
+		$chat    = new ChatSession( new FakeProvider( $forever ) );
+		$session = $chat->start( 'costcapped' );
+		$turn    = $chat->send_turn( (int) $session->id, 'spend' );
+
+		$this->assertSame( TurnResult::MAX_COST, $turn['outcome'], 'the agent budget.max_cost=1000 stopped the chat run on cost.' );
+	}
+
 	// ── shared helpers ────────────────────────────────────────────────────────────
+
+	/**
+	 * A FakeProvider script of $n turns that each request the same read tool (no
+	 * usage surfaced) — a run that never completes on its own, so only the budget can
+	 * end it.
+	 *
+	 * @param int $n
+	 * @return ProviderResult[]
+	 */
+	private function looping_tool_script( $n ) {
+		$forever = array();
+		for ( $i = 0; $i < (int) $n; $i++ ) {
+			$forever[] = new ProviderResult( 'again', array( new ToolCall( 'diagnostic/site-overview' ) ) );
+		}
+		return $forever;
+	}
 
 	private function register_read( $name, $category, $result = array( 'ok' => true ) ) {
 		( new Registrar( $category, $category ) )->read( $name, array(
@@ -228,9 +317,19 @@ class CockpitChatTest extends TestCase {
 		) );
 	}
 
-	private function store_agent( $slug, array $allowed, $policy ) {
+	private function store_agent( $slug, array $allowed, $policy, array $budget = array() ) {
+		$fm = "---\nname: {$slug}\nrole: r\nallowed_abilities: [" . implode( ', ', $allowed ) . "]\napproval_policy: {$policy}\n";
+		// The declared budget lands on the Agent contract as flat frontmatter keys
+		// (Agent::build_budget maps max_turns / max_cost into metadata.budget).
+		if ( isset( $budget['max_turns'] ) ) {
+			$fm .= 'max_turns: ' . (int) $budget['max_turns'] . "\n";
+		}
+		if ( isset( $budget['max_cost'] ) ) {
+			$fm .= 'max_cost: ' . (int) $budget['max_cost'] . "\n";
+		}
+		$fm .= "---\nrole prose";
 		$data = Agent::import(
-			"---\nname: {$slug}\nrole: r\nallowed_abilities: [" . implode( ', ', $allowed ) . "]\napproval_policy: {$policy}\n---\nrole prose",
+			$fm,
 			array_keys( wp_get_abilities() ),
 			array( 'slug' => $slug )
 		);
