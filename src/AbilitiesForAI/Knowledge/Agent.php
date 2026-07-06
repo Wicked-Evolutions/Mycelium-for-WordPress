@@ -40,6 +40,8 @@
 
 namespace WickedEvolutions\AbilitiesForAI\Knowledge;
 
+use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
+
 defined( 'ABSPATH' ) || exit;
 
 class Agent {
@@ -61,8 +63,11 @@ class Agent {
 	 * PURE function (issue #17 acceptance). Semantics:
 	 *   1. Expand `allowed_abilities`: a literal slug stays itself (flagged
 	 *      `unknown` if not in $known_slugs); a `category/*` wildcard expands to
-	 *      every known slug whose first path segment equals `category`; a bare
-	 *      `*` expands to ALL known slugs.
+	 *      every known slug whose REGISTERED category equals `category` OR whose
+	 *      slug is prefixed `category/` (the shared ScopeMatcher rule — see #35;
+	 *      the category clause is what resolves the three-segment natives such as
+	 *      `mycelium/agents/list` from an `agents/*` wildcard); a bare `*` expands
+	 *      to ALL known slugs.
 	 *   2. Expand `denied_abilities` the same way (literal or wildcard). A denied
 	 *      literal slug that is unknown is still honoured as a deny (deny is a
 	 *      constraint, not a grant — an unknown deny narrows nothing but is not an
@@ -72,16 +77,25 @@ class Agent {
 	 *      points at a slug the registry does not know — surfaced, never silently
 	 *      kept in the resolved set).
 	 *
+	 * The optional $categories argument is the category source for the wildcard
+	 * rule's category clause. Omit it (or pass null) and wildcards match by slug
+	 * PREFIX only — the DOCUMENTED degraded mode (never a throw). The engine + the
+	 * live abilities read it from the registry so native wildcards resolve; pure
+	 * unit callers may pass an explicit slug→category map.
+	 *
 	 * @param array    $allowed     allowed_abilities patterns (slugs + wildcards).
 	 * @param array    $denied      denied_abilities patterns (slugs + wildcards).
 	 * @param string[] $known_slugs Live-registry ability slugs.
+	 * @param callable|array|null $categories Category source for wildcard clause (i):
+	 *        a slug→category map, a resolver callable fn(slug):category, or null for
+	 *        prefix-only degraded matching. See ScopeMatcher::matches().
 	 * @return array {
 	 *     @type string[] resolved  Concrete granted ability slugs (sorted, unique).
 	 *     @type string[] unknown   Allowed literal slugs not in the registry.
 	 *     @type string[] denied    Concrete denied ability slugs that took effect.
 	 * }
 	 */
-	public static function resolve_scope( array $allowed, array $denied, array $known_slugs ) {
+	public static function resolve_scope( array $allowed, array $denied, array $known_slugs, $categories = null ) {
 		$known = array_values( array_unique( array_map( 'strval', $known_slugs ) ) );
 		$known_index = array_fill_keys( $known, true );
 
@@ -93,7 +107,7 @@ class Agent {
 			if ( '' === $pattern ) {
 				continue;
 			}
-			$matched = self::expand_pattern( $pattern, $known, $known_index );
+			$matched = self::expand_pattern( $pattern, $known, $known_index, $categories );
 			if ( null === $matched ) {
 				// A literal slug not in the registry: flag unknown, do not grant.
 				$unknown[] = $pattern;
@@ -110,7 +124,7 @@ class Agent {
 			if ( '' === $pattern ) {
 				continue;
 			}
-			$matched = self::expand_pattern( $pattern, $known, $known_index );
+			$matched = self::expand_pattern( $pattern, $known, $known_index, $categories );
 			if ( null === $matched ) {
 				// Unknown literal deny matches nothing in the registry — still honour
 				// it as a deny against the allow set (in case allow contained that
@@ -153,25 +167,35 @@ class Agent {
 	/**
 	 * Expand one allow/deny pattern against the known-slug set.
 	 *
-	 * @param string   $pattern     A literal slug, a `category/*` wildcard, or `*`.
-	 * @param string[] $known       Known slugs (ordered).
-	 * @param array    $known_index slug => true index.
+	 * Bare `*` and the literal/unknown signalling are this function's own set
+	 * semantics; the `category/*` wildcard's per-slug decision is delegated to the
+	 * shared ScopeMatcher (issue #35) so all three matcher call sites agree — a
+	 * wildcard matches a known slug by REGISTERED CATEGORY or by slug PREFIX (see
+	 * ScopeMatcher::matches()). When $categories is null the category clause is
+	 * skipped and matching is prefix-only (degraded mode, byte-identical to the
+	 * pre-#35 behaviour).
+	 *
+	 * @param string                    $pattern     A literal slug, a `category/*` wildcard, or `*`.
+	 * @param string[]                  $known       Known slugs (ordered).
+	 * @param array                     $known_index slug => true index.
+	 * @param callable|array|null $categories  Category source for the wildcard rule
+	 *                                                (map | callable | null). See resolve_scope().
 	 * @return string[]|null Matched slugs, or null when the pattern is a LITERAL
 	 *                       slug that is not in the registry (caller flags unknown).
 	 */
-	private static function expand_pattern( $pattern, array $known, array $known_index ) {
+	private static function expand_pattern( $pattern, array $known, array $known_index, $categories = null ) {
 		// Bare `*` — every known slug.
 		if ( '*' === $pattern ) {
 			return $known;
 		}
 
-		// Category wildcard `category/*`.
+		// Category wildcard `category/*` — the shared matcher decides membership
+		// (registered category OR slug prefix); we keep the set-building + the
+		// "empty match is NOT unknown" semantics here.
 		if ( '/*' === substr( $pattern, -2 ) ) {
-			$category = substr( $pattern, 0, -2 );
-			$prefix   = $category . '/';
-			$out      = array();
+			$out = array();
 			foreach ( $known as $slug ) {
-				if ( 0 === strpos( $slug, $prefix ) ) {
+				if ( ScopeMatcher::matches( $pattern, $slug, $categories ) ) {
 					$out[] = $slug;
 				}
 			}
@@ -197,9 +221,13 @@ class Agent {
 	 * @param string   $raw         Raw AGENT.md text.
 	 * @param string[] $known_slugs Live-registry ability slugs.
 	 * @param array    $overrides   Optional slug/title/provenance/status/source.
+	 * @param callable|array|null $categories Category source for wildcard resolution
+	 *        (map | callable | null). null = prefix-only degraded mode. The live
+	 *        agent-management abilities pass a live-registry resolver so a stored
+	 *        agent's resolved_scope matches what the engine resolves at run time.
 	 * @return array Data array for Document::create() (doc_type preset to 'agent').
 	 */
-	public static function import( $raw, array $known_slugs = array(), array $overrides = array() ) {
+	public static function import( $raw, array $known_slugs = array(), array $overrides = array(), $categories = null ) {
 		$parsed = Frontmatter::parse( $raw );
 		$fm     = $parsed['frontmatter'];
 		$body   = $parsed['body'];
@@ -214,7 +242,7 @@ class Agent {
 			$title = $slug;
 		}
 
-		$metadata = self::build_metadata( $fm, $known_slugs, $overrides );
+		$metadata = self::build_metadata( $fm, $known_slugs, $overrides, $categories );
 
 		return array(
 			'doc_type' => self::DOC_TYPE,
@@ -250,9 +278,11 @@ class Agent {
 	 * @param array    $fm          Parsed frontmatter.
 	 * @param string[] $known_slugs Live-registry ability slugs.
 	 * @param array    $overrides   Optional provenance/status overrides.
+	 * @param callable|array|null $categories Category source for wildcard resolution
+	 *        (map | callable | null). See import().
 	 * @return array
 	 */
-	private static function build_metadata( array $fm, array $known_slugs, array $overrides ) {
+	private static function build_metadata( array $fm, array $known_slugs, array $overrides, $categories = null ) {
 		$provenance = $overrides['provenance']
 			?? ( isset( $fm['provenance'] ) ? (string) $fm['provenance'] : 'user' );
 		if ( ! in_array( $provenance, self::PROVENANCE, true ) ) {
@@ -266,7 +296,7 @@ class Agent {
 
 		$allowed = self::as_list( $fm['allowed_abilities'] ?? array() );
 		$denied  = self::as_list( $fm['denied_abilities'] ?? array() );
-		$scope   = self::resolve_scope( $allowed, $denied, $known_slugs );
+		$scope   = self::resolve_scope( $allowed, $denied, $known_slugs, $categories );
 
 		$surfaces = self::as_list( $fm['surfaces'] ?? array() );
 		$surfaces = array_values( array_filter(

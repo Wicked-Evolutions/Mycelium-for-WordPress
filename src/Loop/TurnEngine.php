@@ -64,10 +64,14 @@ final class TurnEngine {
 		$trace      = new TurnTrace( $ctx->sink, $ctx->session_id );
 
 		// Resolved scope: deny-wins, wildcards expanded against the live registry.
+		// The live category resolver (issue #35) lets `category/*` wildcards resolve
+		// by REGISTERED category, so the three-segment natives (`mycelium/agents/*`)
+		// are reachable from an `agents/*` grant — not just by slug prefix.
 		$scope = Agent::resolve_scope(
 			$this->as_list( $agent['allowed_abilities'] ?? array() ),
 			$this->as_list( $agent['denied_abilities'] ?? array() ),
-			$ctx->known_slugs
+			$ctx->known_slugs,
+			ScopeMatcher::live_category_resolver()
 		);
 		$resolved_scope = $scope['resolved'];
 

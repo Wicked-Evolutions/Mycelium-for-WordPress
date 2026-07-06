@@ -55,6 +55,29 @@ final class PreconditionStore {
 	const DOC_TYPE = 'precondition-rule';
 
 	/**
+	 * Category source for the shared ScopeMatcher (issue #35). A rule's `target`
+	 * or `prerequisite` `category/*` pattern matches a call whose REGISTERED
+	 * category is `category` OR whose slug is prefixed `category/`. Defaults to a
+	 * live-registry resolver so a rule targeting `agents/*` gates the three-segment
+	 * natives; degrades to prefix-only when no registry is present — never a fatal.
+	 *
+	 * @var callable|array
+	 */
+	private $category_resolver;
+
+	/**
+	 * @param callable|array|null $category_resolver Optional injected category
+	 *        source (a resolver callable fn(slug):category, or a slug→category
+	 *        map). Defaults to ScopeMatcher::live_category_resolver() — the seam
+	 *        the ENGINE path uses to always supply categories.
+	 */
+	public function __construct( $category_resolver = null ) {
+		$this->category_resolver = null !== $category_resolver
+			? $category_resolver
+			: ScopeMatcher::live_category_resolver();
+	}
+
+	/**
 	 * Whether precondition rules can be read on this host.
 	 *
 	 * @return bool
@@ -205,20 +228,16 @@ final class PreconditionStore {
 	/**
 	 * Whether a rule pattern (literal or `category/*`) matches an ability slug.
 	 *
+	 * Delegates to the shared ScopeMatcher (issue #35): a `category/*` wildcard
+	 * matches by REGISTERED CATEGORY (via $this->category_resolver) OR by slug
+	 * PREFIX. Superset-only; degrades to prefix-only without a registry.
+	 *
 	 * @param string $pattern
 	 * @param string $ability
 	 * @return bool
 	 */
 	private function pattern_matches( $pattern, $ability ) {
-		$pattern = (string) $pattern;
-		if ( '' === $pattern ) {
-			return false;
-		}
-		if ( '/*' === substr( $pattern, -2 ) ) {
-			$prefix = substr( $pattern, 0, -2 ) . '/';
-			return 0 === strpos( $ability, $prefix );
-		}
-		return $pattern === $ability;
+		return ScopeMatcher::matches( $pattern, $ability, $this->category_resolver );
 	}
 
 	/**

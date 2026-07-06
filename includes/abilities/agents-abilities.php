@@ -32,6 +32,7 @@ defined( 'ABSPATH' ) || exit;
 use WickedEvolutions\Mycelium\Core\Registrar;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
+use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
 
 add_action(
 	'wp_abilities_api_init',
@@ -132,7 +133,10 @@ add_action(
 				),
 				'callback'     => static function ( $input ) {
 					$raw  = mycelium_agent_compose_md( (array) $input );
-					$data = Agent::import( $raw, mycelium_registry_ability_slugs() );
+					// Live category resolver (issue #35) so the stored resolved_scope
+					// matches what the engine resolves at run time — native `agents/*`
+					// wildcards resolve by registered category, not just slug prefix.
+					$data = Agent::import( $raw, mycelium_registry_ability_slugs(), array(), ScopeMatcher::live_category_resolver() );
 					$res  = Document::create( $data );
 					if ( is_wp_error( $res ) ) {
 						return $res;
@@ -227,7 +231,7 @@ add_action(
 					if ( isset( $input['allowed_abilities'] ) || isset( $input['denied_abilities'] ) ) {
 						$allowed = isset( $input['allowed_abilities'] ) && is_array( $input['allowed_abilities'] ) ? $input['allowed_abilities'] : array();
 						$denied  = isset( $input['denied_abilities'] ) && is_array( $input['denied_abilities'] ) ? $input['denied_abilities'] : array();
-						return Agent::resolve_scope( $allowed, $denied, mycelium_registry_ability_slugs() );
+						return Agent::resolve_scope( $allowed, $denied, mycelium_registry_ability_slugs(), ScopeMatcher::live_category_resolver() );
 					}
 
 					// Otherwise resolve a stored agent's allowed/denied from metadata.
@@ -238,7 +242,7 @@ add_action(
 					$metadata = is_array( $doc->metadata ?? null ) ? $doc->metadata : array();
 					$allowed  = isset( $metadata['allowed_abilities'] ) && is_array( $metadata['allowed_abilities'] ) ? $metadata['allowed_abilities'] : array();
 					$denied   = isset( $metadata['denied_abilities'] ) && is_array( $metadata['denied_abilities'] ) ? $metadata['denied_abilities'] : array();
-					return Agent::resolve_scope( $allowed, $denied, mycelium_registry_ability_slugs() );
+					return Agent::resolve_scope( $allowed, $denied, mycelium_registry_ability_slugs(), ScopeMatcher::live_category_resolver() );
 				},
 			)
 		);

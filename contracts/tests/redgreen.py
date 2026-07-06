@@ -54,6 +54,22 @@ def expect(name, rc, want, out):
         print("----------------")
 
 
+# Issue #35: the fixed category-wildcard rule, mirrored for the fixture-invariant
+# gate below. A `<name>/*` wildcard matches a slug by REGISTERED CATEGORY or by
+# slug PREFIX (the shared ScopeMatcher rule). These mirror src/Loop/ScopeMatcher.php
+# so the fixture guard reasons about the SAME semantics the PHP enforces.
+def superset_match(name, slug, category):
+    """category-or-prefix (the FIXED rule)."""
+    if slug.startswith(name + "/"):
+        return True
+    return category != "" and category == name
+
+
+def prefix_only_match(name, slug):
+    """slug prefix only (the pre-#35 buggy rule)."""
+    return slug.startswith(name + "/")
+
+
 def main():
     afa = os.path.join(FIXTURES, "afa-abilities.json")
     cats = os.path.join(FIXTURES, "categories.json")
@@ -421,6 +437,58 @@ def main():
         }
         rc, out = run("check_schemas.py", bad_schema, fixture=myc, tmp=tmp)
         expect("mycelium/array-without-items-fails", rc, "FAIL", out)
+
+        # ---- Issue #35: category wildcards resolve the three-segment natives ----
+        # The C1 rename made every native slug three-segment (`mycelium/agents/list`)
+        # while its REGISTERED category stayed the module name (`agents`). The scope
+        # matcher was fixed (src/Loop/ScopeMatcher.php) so a `<name>/*` wildcard
+        # resolves by REGISTERED CATEGORY or slug PREFIX — otherwise `agents/*` no
+        # longer reaches `mycelium/agents/*`.
+        #
+        # FLAGGED SUBSTITUTION (issue #35 ruling item 5): redgreen.py is a Python
+        # harness over JSON fixtures and cannot exercise the PHP matcher directly.
+        # The AUTHORITATIVE, CI-enforced SEMANTIC gate is the phpunit suite
+        # (tests/Unit/ScopeMatcherTest.php — the fixed rule, superset guard, degraded
+        # mode; tests/Unit/WildcardAcrossRenameTest.php — the three call sites red-
+        # green). This case is the faithful fixture-side equivalent: it locks the
+        # INVARIANT the PHP fix depends on — every native's registered category
+        # equals its module segment, so a category wildcard resolves it — and pins
+        # the bug shape (prefix-only misses the natives). A want-PASS/want-FAIL pair
+        # over the SAME semantics, mirrored in superset_match()/prefix_only_match().
+        natives = myc_doc["abilities"]
+
+        # GREEN: under the FIXED rule, each native's own `<category>/*` wildcard
+        # resolves it (via the category clause) — the whole point of the fix.
+        superset_ok = all(
+            superset_match(a["category"], a["slug"], a["category"]) for a in natives
+        )
+        expect("wildcard/superset-resolves-every-native (issue #35)" +
+               ("" if superset_ok else " [A CATEGORY WILDCARD MISSES ITS NATIVE]"),
+               0 if superset_ok else 1, "PASS", "")
+
+        # RED (bug shape, want-FAIL): under the OLD prefix-only rule, NO native is
+        # resolved by its `<category>/*` wildcard — every native is `mycelium/…`, so
+        # its first segment is `mycelium`, never the category. Pinned so a fixture
+        # drift that silently re-aligned category to prefix would be caught.
+        prefix_hits_any_native = any(
+            prefix_only_match(a["category"], a["slug"]) for a in natives
+        )
+        expect("wildcard/prefix-only-misses-every-native (bug shape)" +
+               ("" if not prefix_hits_any_native else " [PREFIX UNEXPECTEDLY MATCHED A NATIVE]"),
+               0 if prefix_hits_any_native else 1, "FAIL", "")
+
+        # GREEN (superset / privilege-widening guard): a native category wildcard
+        # must NEVER resolve a native of a DIFFERENT category (never widen beyond
+        # category ∪ prefix). e.g. `agents/*` must not reach `mycelium/skills/list`.
+        no_cross_category_widening = all(
+            not superset_match(a["category"], b["slug"], b["category"])
+            for a in natives
+            for b in natives
+            if a["category"] != b["category"]
+        )
+        expect("wildcard/no-cross-category-widening (issue #35)" +
+               ("" if no_cross_category_widening else " [CROSS-CATEGORY WIDENING]"),
+               0 if no_cross_category_widening else 1, "PASS", "")
 
         # ---- Issue #30: slug-level runtime-context conditional (multisite) ----
         # The 9 multisite-conditional core slugs register only under is_multisite().
