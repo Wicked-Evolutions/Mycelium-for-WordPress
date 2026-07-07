@@ -475,6 +475,16 @@ add_action(
 		 *       // ... drive a Core\Registrar for the crm module.
 		 *   } );
 		 *
+		 * Canonical vocabulary (agents-api, Stage C2): the `mycelium_register_*` /
+		 * `mycelium_boot_admin` hooks are plugin-bootstrap infrastructure — they have
+		 * NO agents-api canonical target (agents-api's `wp_agents_api_init` is an
+		 * agent-registration window; Mycelium registers agents via kl_documents
+		 * storage, not a hook). They are unreleased (NOT in the frozen
+		 * contracts/fixtures/hooks-and-options.json surface) but have nothing to mirror
+		 * to, so they are held unchanged. The canonical loop-event hook
+		 * (`agents_api_loop_event`) is ABSENT here — the typed lifecycle emitter is
+		 * Stage C4. See NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+		 *
 		 * @param \WickedEvolutions\Mycelium\Core\ModuleRegistry $registry
 		 */
 		do_action( 'mycelium_register_abilities', mycelium_module_registry() );
