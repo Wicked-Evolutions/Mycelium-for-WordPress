@@ -121,6 +121,31 @@ if ( ! function_exists( 'delete_option' ) ) {
 	}
 }
 
+// Transient store (in-memory; TTL not enforced in unit mode — a delete or a
+// setUp() reset is the way to expire). Backs the ModelCatalog cache tests.
+$_wp_transient_store = array();
+
+if ( ! function_exists( 'get_transient' ) ) {
+	function get_transient( $key ) {
+		global $_wp_transient_store;
+		return array_key_exists( $key, $_wp_transient_store ) ? $_wp_transient_store[ $key ] : false;
+	}
+}
+if ( ! function_exists( 'set_transient' ) ) {
+	function set_transient( $key, $value, $expiration = 0 ) {
+		global $_wp_transient_store;
+		$_wp_transient_store[ $key ] = $value;
+		return true;
+	}
+}
+if ( ! function_exists( 'delete_transient' ) ) {
+	function delete_transient( $key ) {
+		global $_wp_transient_store;
+		unset( $_wp_transient_store[ $key ] );
+		return true;
+	}
+}
+
 // Multisite stubs. Default single-site ($_wp_test_is_multisite falsy); a test
 // can flip $GLOBALS['_wp_test_is_multisite'] = true to exercise the network path.
 // Network options share the same in-memory store under a `site:` prefix so the

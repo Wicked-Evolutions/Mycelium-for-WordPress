@@ -10,6 +10,56 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage B2 backend: model catalog + capability flags + #28 fallback routing (services)
+
+The model-picker SERVICE layer and the #28 fallback router, behind the B1 settings
+surface (this lane registers NO abilities and ships NO screens). Fallback routing is
+opt-in and OFF by default — this adds zero behavior until an operator enables it.
+
+- **`Providers\ModelCatalog` + `ModelCatalogResult`** — fetches + normalizes the
+  provider model list THROUGH the AI-client registry (the Slot-23 overlay-corrected
+  OpenRouter directory included). Each entry: `id`, `label`, `provider_id`,
+  `tool_capable` (derived from the `functionDeclarations` supported-option — the
+  Slot-23 C-shape), `capability_source` (`metadata` | `overlay`), `context_length`
+  (null on the live path — the SDK's `ModelMetadata` does not surface it), `is_free`,
+  and a `reason` string. A KNOWN text-only model returns `tool_capable=false` WITH a
+  reason ("flagged unusable-for-agents"). Transient-cached with a TTL + a manual
+  `refresh()`; DEGRADES TYPED (empty list + `\WP_Error`) when the registry is absent
+  — never fatal. The raw-row source is injectable, so normalization/cache/degrade are
+  unit-tested without the SDK.
+- **`Settings\FallbackPolicy` + `ModelSettings` site storage (#28)** — an ordered,
+  opt-in candidate list (default OFF) stored site-level (`mycelium_fallback_policy`).
+  `candidate_models()` enforces the binding guardrails IN CODE: the tool-capability
+  floor holds on tools-bearing runs (a candidate the catalog cannot confirm
+  tool_capable is dropped — UNKNOWN counts as not-capable, the floor never relaxes on
+  faith); no silent free→paid (a free selection drops paid candidates unless the
+  explicit flag is set). The A1 resolution order is untouched — fallback is only what
+  happens when the ALREADY-resolved model is unavailable.
+- **#28 mechanic (a) — OpenRouter-native server-side failover** — when the resolved
+  model is an OpenRouter model and a (guardrail-filtered) fallback list is configured,
+  `WpAiClientProvider` passes the ordered `models` array as a custom option; the
+  OpenAI-compatible base serializes it straight into the request body, so OpenRouter
+  fails over server-side in one request. Verified against php-ai-client
+  (`AbstractOpenAiCompatibleTextGenerationModel` custom-option passthrough).
+- **Overlay companion (required for mechanic (a))** — the Slot-23 metadata directory
+  now also advertises the `customOptions` supported-option for tool-capable OpenRouter
+  models. Without it, setting the `models` custom option makes the AI Client's model
+  discovery find ZERO candidates (a `customOptions` RequiredOption is checked by
+  `ModelRequirements::areMetBy`), reproducing the exact A2 "No models found" failure.
+  Metadata-accurate (OpenAI-compatible models pass custom options through) and INERT
+  for the existing path (nothing requires it unless a fallback list is set). Needs a
+  WordPress 7.0 live re-validation (the overlay is live-proven; this is additive on
+  the seam).
+- **`served_model` trace key (#28 guardrail)** — the model that ACTUALLY served a turn
+  (from `GenerativeAiResult::getModelMetadata()->getId()`, which can differ from the
+  requested model under fallback) is captured on `ProviderResult` and recorded as a
+  STRICTLY ADDITIVE turn-trace key (guarded by non-empty; `resolved_model` unchanged).
+  Whether it reflects OpenRouter's failover model is a flagged live-verification item.
+- **Seams flagged for later stitches:** the per-agent `fallback` override
+  (`FallbackPolicy::merge_agent_override` is the documented merge; the Agent-contract
+  wiring is NOT done here — it belongs to the enrichment lane that owns `Agent.php`);
+  and the three settings abilities (B1 surface).
+
 ### Added — Stage B1-backend: provider settings abilities over the Connectors store
 
 Two Mycelium-native abilities let an operator (or an AI client) read and set

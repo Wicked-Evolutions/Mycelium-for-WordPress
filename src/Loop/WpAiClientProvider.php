@@ -49,6 +49,10 @@
 
 namespace WickedEvolutions\Mycelium\Loop;
 
+use WickedEvolutions\Mycelium\Settings\FallbackPolicy;
+use WickedEvolutions\Mycelium\Settings\ModelSettings;
+use WickedEvolutions\Mycelium\Providers\ModelCatalog;
+
 defined( 'ABSPATH' ) || exit;
 
 final class WpAiClientProvider implements ProviderSeam {
@@ -56,15 +60,63 @@ final class WpAiClientProvider implements ProviderSeam {
 	/** The function-name prefix the AI Client uses for ability calls. */
 	const ABILITY_FN_PREFIX = 'wpab__';
 
+	/**
+	 * The SDK ModelConfig class — the ONLY builder surface that carries an
+	 * OpenRouter-native `models` fallback array into the request body, via a custom
+	 * option (verified static against php-ai-client: setCustomOption() is passed
+	 * straight through to the request params in
+	 * AbstractOpenAiCompatibleTextGenerationModel::prepareGenerationConfigParams,
+	 * so customOptions['models'] => request body `models`). Referenced by string so
+	 * this file never hard-depends on the SDK (absent on WordPress 6.9 / in tests).
+	 */
+	const MODEL_CONFIG_CLASS = '\\WordPress\\AiClient\\Providers\\Models\\DTO\\ModelConfig';
+
+	/** Provider ids that support the OpenRouter-native `models` fallback array. */
+	const OPENROUTER_PROVIDER_ID = 'openrouter';
+
 	/** @var string Reported model id. */
 	private $model_id;
 
+	/** @var FallbackPolicy|null The #28 fallback policy, when fallback is wired. */
+	private $fallback;
+
+	/** @var ModelCatalog|null Capability data for the fallback guardrails. */
+	private $catalog;
+
 	/**
-	 * @param string $model_id Optional model id label (informational only; the AI
-	 *                         Client selects a provider/model from capability).
+	 * @param string             $model_id Optional model id label (informational
+	 *                                     only; the AI Client selects a
+	 *                                     provider/model from capability).
+	 * @param FallbackPolicy|null $fallback The #28 fallback policy. When null (the
+	 *                                     default), NO fallback arrangement is made
+	 *                                     and the provider behaves exactly as before.
+	 * @param ModelCatalog|null   $catalog  Capability data the fallback guardrails
+	 *                                     read (tool floor, free->paid). When null,
+	 *                                     no fallback `models` array is set (mechanic
+	 *                                     (a) is inert without capability data).
 	 */
-	public function __construct( $model_id = 'wp-ai-client' ) {
+	public function __construct( $model_id = 'wp-ai-client', $fallback = null, $catalog = null ) {
 		$this->model_id = (string) $model_id;
+		$this->fallback = ( $fallback instanceof FallbackPolicy ) ? $fallback : null;
+		$this->catalog  = ( $catalog instanceof ModelCatalog ) ? $catalog : null;
+	}
+
+	/**
+	 * The production provider, wired with the SITE-LEVEL #28 fallback policy + the
+	 * live model catalog. Fallback is OFF by default (opt-in), so this adds ZERO
+	 * behavior when unconfigured: fallback_models() short-circuits before touching
+	 * the catalog when the policy is disabled — no registry/transient hit.
+	 *
+	 * PER-AGENT override activation is deliberately NOT wired here (it would read the
+	 * agent contract, whose enrichment lane owns Agent.php): the site policy is the
+	 * activation surface for this lane; FallbackPolicy::merge_agent_override is the
+	 * documented seam a later stitch calls once the per-agent field is wired. FLAGGED.
+	 *
+	 * @param string $model_id
+	 * @return self
+	 */
+	public static function from_site_settings( $model_id = 'wp-ai-client' ) {
+		return new self( $model_id, ModelSettings::get_fallback_policy(), new ModelCatalog() );
 	}
 
 	/**
@@ -121,6 +173,20 @@ final class WpAiClientProvider implements ProviderSeam {
 			// a later refinement (the engine's message shape already supports it).
 			$builder = $builder->with_text( $this->flatten_messages( $spec->messages ) );
 
+			// #28 mechanic (a) — OpenRouter-native server-side failover. When the
+			// resolved model is an OpenRouter model and a fallback list is configured
+			// (guardrail-filtered), pass the ordered `models` array as a custom option:
+			// the OpenAI-compatible base serializes any custom option straight into
+			// the request body, so `models` reaches OpenRouter, which fails over
+			// server-side in ONE request. Zero engine change; scoped to OpenRouter.
+			$fallback_models = $this->fallback_models( $spec );
+			if ( count( $fallback_models ) > 1 && class_exists( self::MODEL_CONFIG_CLASS ) ) {
+				$config_class = self::MODEL_CONFIG_CLASS;
+				$config       = new $config_class();
+				$config->setCustomOption( 'models', $fallback_models );
+				$builder = $builder->using_model_config( $config );
+			}
+
 			$result = $builder->generate_text_result();
 		} catch ( \Throwable $e ) {
 			// Any SDK-side failure becomes a typed error — never a fatal escaping
@@ -169,9 +235,11 @@ final class WpAiClientProvider implements ProviderSeam {
 			);
 		}
 
+		$served = $this->served_model_of( $result );
+
 		$candidates = $result->getCandidates();
 		if ( empty( $candidates ) ) {
-			return new ProviderResult( '', array() );
+			return new ProviderResult( '', array(), null, null, $served );
 		}
 
 		$message = $candidates[0]->getMessage();
@@ -203,7 +271,77 @@ final class WpAiClientProvider implements ProviderSeam {
 			}
 		}
 
-		return new ProviderResult( $text, $tool_calls, null, $this->usage_of( $result ) );
+		return new ProviderResult( $text, $tool_calls, null, $this->usage_of( $result ), $served );
+	}
+
+	/**
+	 * The model that ACTUALLY served, when the SDK result reports it.
+	 *
+	 * VERIFIED-STATIC: GenerativeAiResult::getModelMetadata() (php-ai-client
+	 * src/Results/DTO/GenerativeAiResult.php:162) returns a ModelMetadata whose
+	 * getId() (ModelMetadata.php:93) is the model the result is attributed to. The
+	 * engine records this separately from the resolved model so a #28 fallback (the
+	 * served model differing from the requested one) is visible in the transcript.
+	 *
+	 * FLAG (needs live verification): whether getModelMetadata()->getId() reflects
+	 * OpenRouter's server-side FAILOVER model (mechanic (a)) — i.e. the model
+	 * OpenRouter's response `model` field names when it fails over — depends on how
+	 * the OpenRouter adapter builds ModelMetadata from the response. The adapter is
+	 * not in this lane's vendor, so this captures the SDK's best available signal;
+	 * the failover-attribution fidelity is confirmed on a WordPress 7.0 live run.
+	 *
+	 * @param mixed $result A GenerativeAiResult.
+	 * @return string The served model id, or '' when not surfaced.
+	 */
+	private function served_model_of( $result ) {
+		if ( ! is_object( $result ) || ! method_exists( $result, 'getModelMetadata' ) ) {
+			return '';
+		}
+		$meta = $result->getModelMetadata();
+		if ( ! is_object( $meta ) || ! method_exists( $meta, 'getId' ) ) {
+			return '';
+		}
+		return (string) $meta->getId();
+	}
+
+	/**
+	 * The guardrail-filtered ordered fallback list for a run, or [] when mechanic
+	 * (a) does not apply. Applies ONLY when: a fallback policy + a catalog are wired,
+	 * the policy is enabled, the resolved model is an OpenRouter model (per the
+	 * catalog), and — after the FallbackPolicy guardrails (tool floor, free->paid) —
+	 * more than one candidate survives. Absent any of these, [] => no `models` array
+	 * is set and the provider behaves exactly as before.
+	 *
+	 * The guardrails themselves (tool-capability floor when abilities are attached;
+	 * no silent free->paid) are enforced inside FallbackPolicy::candidate_models();
+	 * this method only supplies it the run's shape (resolved model, tools-attached?)
+	 * and the capability data.
+	 *
+	 * @param PromptSpec $spec
+	 * @return string[] Ordered model ids (resolved first), or [].
+	 */
+	private function fallback_models( PromptSpec $spec ) {
+		if ( null === $this->fallback || null === $this->catalog || ! $this->fallback->enabled ) {
+			return array();
+		}
+
+		$resolved = (string) $spec->model;
+		if ( '' === $resolved ) {
+			return array();
+		}
+
+		$catalog = $this->catalog->get();
+
+		// Mechanic (a) is OpenRouter-only (the `models` array is an OpenRouter API
+		// feature). When the catalog cannot confirm the resolved model is an
+		// OpenRouter model, make no fallback arrangement.
+		if ( self::OPENROUTER_PROVIDER_ID !== $catalog->provider_for( $resolved ) ) {
+			return array();
+		}
+
+		$requires_tools = ! empty( $spec->allowed_abilities );
+
+		return $this->fallback->candidate_models( $resolved, $requires_tools, $catalog );
 	}
 
 	/**

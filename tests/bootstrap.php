@@ -60,4 +60,5 @@ if ( $wp_tests_dir ) {
 } else {
 	// ── Unit mode: stubs only, no WordPress ───────────────────────────────────
 	require_once __DIR__ . '/stubs/wordpress-stubs.php';
+	require_once __DIR__ . '/stubs/ai-client-stubs.php';
 }
