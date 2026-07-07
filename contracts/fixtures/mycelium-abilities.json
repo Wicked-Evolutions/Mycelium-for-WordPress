@@ -4,12 +4,12 @@
     "surface": "mycelium-native",
     "version": "stageB1",
     "extraction_date": "2026-06-11",
-    "method": "Emitted-registry projection: skills-abilities.php + agents-abilities.php + approvals-abilities.php + jobs-abilities.php + chat-abilities.php + provider-settings-abilities.php booted through the kernel Core\\Registrar (tests/tools/dump-skills-agents.php), op-type + tier read from the emitted meta.annotations + meta.tier. These are Mycelium’s OWN authored contracts (issues #17 + #21 + #23 + the Stage B1 provider-settings surface), separate from the frozen alpha fixtures (afa/afp/adapter). The fixture is the contract: the scoped CI diff requires every slug present with matching category/operation/tier.",
-    "total_call_sites": 30,
-    "distinct_slugs": 30,
+    "method": "Emitted-registry projection: skills-abilities.php + agents-abilities.php + approvals-abilities.php + jobs-abilities.php + chat-abilities.php + provider-settings-abilities.php + model-settings-abilities.php booted through the kernel Core\\Registrar (tests/tools/dump-skills-agents.php), op-type + tier read from the emitted meta.annotations + meta.tier. These are Mycelium’s OWN authored contracts (issues #17 + #21 + #23 + the Stage B1 provider-settings surface + the Stage B2 stitch model-settings surface), separate from the frozen alpha fixtures (afa/afp/adapter). The fixture is the contract: the scoped CI diff requires every slug present with matching category/operation/tier.",
+    "total_call_sites": 33,
+    "distinct_slugs": 33,
     "duplicate_slugs": {},
     "ambiguities": [],
-    "note": "Mycelium-native management surface for Skills + Agents + Approvals + Jobs + Chat as first-class stored assets, plus the Stage B1 Settings provider-credentials surface. doc_type skill/agent over the existing kl_documents model, approval-grant for remembered approval decisions, agent-job/job-result for scheduled autonomous runs, and chat-session for the cockpit chat door (no new tables); the settings/* pair reads/writes provider API keys over the core-Connectors store (connectors_ai_{id}_api_key) and registers into the EXISTING always-active `settings` module/category (includes/modules.php) — reused, not a new manifest. All these namespaces are always-active core categories (detection null) — not detection-guarded, so all slugs are unconditionally required."
+    "note": "Mycelium-native management surface for Skills + Agents + Approvals + Jobs + Chat as first-class stored assets, plus the Stage B1 Settings provider-credentials surface and the Stage B2 stitch model-settings surface. doc_type skill/agent over the existing kl_documents model, approval-grant for remembered approval decisions, agent-job/job-result for scheduled autonomous runs, and chat-session for the cockpit chat door (no new tables); the settings/get-provider-config + settings/set-provider-key pair reads/writes provider API keys over the core-Connectors store (connectors_ai_{id}_api_key); settings/get-models reads the normalized B2 ModelCatalog (capability data + a reason for any tool-incapable model, degrading to a typed error rather than fabricating entries); settings/set-default-model writes the global default model (ModelSettings); settings/set-agent-model writes one agent's per-agent model override (and optionally a per-agent #28 fallback candidate override) via the SAME Document::update() metadata-merge mechanics mycelium/agents/update uses. All five settings/* abilities register into the EXISTING always-active `settings` module/category (includes/modules.php) — reused, not a new manifest. All these namespaces are always-active core categories (detection null) — not detection-guarded, so all slugs are unconditionally required."
   },
   "abilities": [
     {
@@ -173,10 +173,34 @@
       "module": "jobs"
     },
     {
+      "slug": "mycelium/settings/get-models",
+      "category": "settings",
+      "tier": "free",
+      "operation": "read",
+      "registration": "registrar",
+      "module": "settings"
+    },
+    {
       "slug": "mycelium/settings/get-provider-config",
       "category": "settings",
       "tier": "free",
       "operation": "read",
+      "registration": "registrar",
+      "module": "settings"
+    },
+    {
+      "slug": "mycelium/settings/set-agent-model",
+      "category": "settings",
+      "tier": "pro",
+      "operation": "write",
+      "registration": "registrar",
+      "module": "settings"
+    },
+    {
+      "slug": "mycelium/settings/set-default-model",
+      "category": "settings",
+      "tier": "pro",
+      "operation": "write",
       "registration": "registrar",
       "module": "settings"
     },
@@ -258,7 +282,7 @@
     "approvals": 4,
     "chat": 4,
     "jobs": 6,
-    "settings": 2,
+    "settings": 5,
     "skills": 8
   }
 }

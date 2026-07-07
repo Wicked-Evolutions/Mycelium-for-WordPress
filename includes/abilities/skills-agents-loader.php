@@ -57,5 +57,11 @@ if ( ! function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 		// the core-Connectors store). Registers into the existing always-active
 		// `settings` module/category (includes/modules.php); no new manifest.
 		require_once $dir . 'provider-settings-abilities.php';
+		// Stage B2 stitch — the MODEL PICKER + DEFAULT + per-agent-model surface
+		// (get-models / set-default-model / set-agent-model) over the B2 model
+		// services (ModelCatalog, ModelSettings, FallbackPolicy). Same reused
+		// `settings` module/category; requires agents-abilities.php's
+		// mycelium_agent_find() to already be defined (required above).
+		require_once $dir . 'model-settings-abilities.php';
 	}
 }

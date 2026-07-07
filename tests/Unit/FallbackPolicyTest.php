@@ -103,6 +103,49 @@ class FallbackPolicyTest extends TestCase {
 		$this->assertSame( 'mycelium_fallback_policy', ModelSettings::OPTION_FALLBACK_POLICY );
 	}
 
+	// ── Idempotent writes report success truthfully (train item 4 — the #36
+	//    read-back pattern applied to ModelSettings::set_fallback_policy()). Real
+	//    WordPress returns FALSE from update_option() when the submitted value is
+	//    byte-identical to what is already stored; that is a no-op, not a failure. ──
+
+	public function test_idempotent_reset_of_the_same_fallback_policy_reports_success() {
+		$policy = new FallbackPolicy( true, array( 'sibling:free' ), false );
+		$this->assertTrue( ModelSettings::set_fallback_policy( $policy ) );
+
+		// Re-setting the SAME policy: update_option() returns false (real WP: the
+		// submitted value already equals what's stored — a no-op) — the store
+		// already matches intent, so this must be reported as success.
+		$this->assertTrue( ModelSettings::set_fallback_policy( $policy ) );
+		$this->assertSame( $policy->to_array(), get_option( ModelSettings::OPTION_FALLBACK_POLICY ) );
+	}
+
+	public function test_clearing_an_already_disabled_fallback_policy_reports_success() {
+		// Fresh site: no policy ever configured. Writing the disabled() policy is
+		// itself a no-op relative to the documented default, and once written,
+		// re-writing it again must still succeed — the store already matches the
+		// "disabled" intent either way.
+		$this->assertFalse( ModelSettings::has_fallback_policy() );
+		$this->assertTrue( ModelSettings::set_fallback_policy( FallbackPolicy::disabled() ) );
+		$this->assertFalse( ModelSettings::has_fallback_policy() );
+		// Re-clear: still a no-op success.
+		$this->assertTrue( ModelSettings::set_fallback_policy( FallbackPolicy::disabled() ) );
+		$this->assertFalse( ModelSettings::has_fallback_policy() );
+	}
+
+	public function test_fallback_policy_store_matches_intent_after_idempotent_writes() {
+		$enabled = new FallbackPolicy( true, array( 'a', 'b' ), true );
+		ModelSettings::set_fallback_policy( $enabled );
+		$ok = ModelSettings::set_fallback_policy( $enabled ); // no-op re-set
+		$this->assertTrue( $ok );
+		$this->assertSame( $enabled->to_array(), get_option( ModelSettings::OPTION_FALLBACK_POLICY ) );
+
+		$disabled = FallbackPolicy::disabled();
+		ModelSettings::set_fallback_policy( $disabled );
+		$ok = ModelSettings::set_fallback_policy( $disabled ); // no-op re-set
+		$this->assertTrue( $ok );
+		$this->assertSame( $disabled->to_array(), get_option( ModelSettings::OPTION_FALLBACK_POLICY ) );
+	}
+
 	// ── Guardrail: disabled + resolution order ───────────────────────────────────────
 
 	public function test_disabled_policy_yields_no_candidates() {

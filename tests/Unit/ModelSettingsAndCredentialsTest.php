@@ -46,6 +46,43 @@ class ModelSettingsAndCredentialsTest extends TestCase {
 		$this->assertFalse( ModelSettings::has_default_model() );
 	}
 
+	// ── Idempotent writes / clears report success truthfully (train item 4 —
+	//    the #36 read-back pattern applied to ModelSettings::set_default_model()).
+	//    Real WordPress returns FALSE from update_option() when the submitted
+	//    value is unchanged; that is a no-op, not a failure. ─────────────────────
+
+	public function test_idempotent_reset_of_the_same_default_model_reports_success() {
+		$this->assertTrue( ModelSettings::set_default_model( 'openai/gpt-4o' ) );
+
+		// Re-setting the SAME value: update_option() returns false (real WP: the
+		// submitted value already equals what's stored — a no-op) — the store
+		// already matches intent, so this must be reported as success.
+		$this->assertTrue( ModelSettings::set_default_model( 'openai/gpt-4o' ) );
+		$this->assertSame( 'openai/gpt-4o', get_option( ModelSettings::OPTION_DEFAULT_MODEL ), 'store matches intent.' );
+	}
+
+	public function test_clearing_an_already_unset_default_model_reports_success() {
+		// Fresh site: no default ever configured. Setting '' again is still a
+		// no-op update_option() call (the option may not even exist yet) — never
+		// a failure, because the store already matches the "no default" intent.
+		$this->assertFalse( ModelSettings::has_default_model() );
+		$this->assertTrue( ModelSettings::set_default_model( '' ) );
+		$this->assertFalse( ModelSettings::has_default_model() );
+	}
+
+	public function test_default_model_store_matches_intent_after_idempotent_writes() {
+		// Explicit store-matches-intent assertion, spanning both a re-set and a
+		// re-clear so the no-op-false path is proven on both directions.
+		ModelSettings::set_default_model( 'openai/gpt-4o' );
+		ModelSettings::set_default_model( 'openai/gpt-4o' ); // no-op re-set
+		$this->assertSame( 'openai/gpt-4o', get_option( ModelSettings::OPTION_DEFAULT_MODEL ) );
+
+		ModelSettings::set_default_model( '' );
+		$ok = ModelSettings::set_default_model( '' ); // no-op re-clear
+		$this->assertTrue( $ok );
+		$this->assertSame( '', get_option( ModelSettings::OPTION_DEFAULT_MODEL ) );
+	}
+
 	// ── ProviderCredentials (B2) ────────────────────────────────────────────────────
 
 	public function test_credential_absent_until_set() {

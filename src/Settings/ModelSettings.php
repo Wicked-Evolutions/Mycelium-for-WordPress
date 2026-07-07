@@ -57,8 +57,16 @@ final class ModelSettings {
 	/**
 	 * Set (or clear, with an empty string) the global default model identifier.
 	 *
+	 * ── Success is "the store matches intent," not "update_option() said true" ───
+	 * Real WordPress returns FALSE from `update_option()` when the submitted value
+	 * is byte-identical to what is already stored (a no-op, not a failure). That is
+	 * reported here as success, because the store already matches what was asked
+	 * of it (the #36 read-back pattern — see ProviderCredentials::set_credential).
+	 * Only a genuine mismatch between the store and the submitted intent is
+	 * reported as failure.
+	 *
 	 * @param string $model_id A model identifier, or '' to clear the default.
-	 * @return bool Whether the option write succeeded.
+	 * @return bool Whether the write succeeded (the store now matches intent).
 	 */
 	public static function set_default_model( $model_id ) {
 		if ( ! function_exists( 'update_option' ) ) {
@@ -67,7 +75,17 @@ final class ModelSettings {
 		$model_id = function_exists( 'sanitize_text_field' )
 			? sanitize_text_field( (string) $model_id )
 			: trim( (string) $model_id );
-		return (bool) update_option( self::OPTION_DEFAULT_MODEL, $model_id );
+
+		if ( update_option( self::OPTION_DEFAULT_MODEL, $model_id ) ) {
+			return true;
+		}
+
+		// update_option() returned false. Real WP does this both when the write
+		// failed AND when the submitted value already equalled the stored value
+		// (a no-op). Distinguish by re-reading the store: success is whatever the
+		// store now actually holds matching what was asked — never a report of
+		// success when the store does NOT match intent.
+		return self::get_default_model() === $model_id;
 	}
 
 	/**
@@ -101,13 +119,31 @@ final class ModelSettings {
 	/**
 	 * Persist the site-level fallback policy (its canonical array shape).
 	 *
+	 * ── Success is "the store matches intent," not "update_option() said true" ───
+	 * Same #36 read-back pattern as set_default_model() / ProviderCredentials::
+	 * set_credential(): real WordPress returns FALSE from `update_option()` when
+	 * the submitted value is byte-identical to what is already stored (a no-op).
+	 * FallbackPolicy::to_array() is a deterministic canonical shape (from_array()
+	 * normalizes candidates identically on the way back in), so a re-read's
+	 * to_array() reliably matches the submitted policy's to_array() when the
+	 * store already holds it.
+	 *
 	 * @param FallbackPolicy $policy
-	 * @return bool Whether the option write succeeded.
+	 * @return bool Whether the write succeeded (the store now matches intent).
 	 */
 	public static function set_fallback_policy( FallbackPolicy $policy ) {
 		if ( ! function_exists( 'update_option' ) ) {
 			return false;
 		}
-		return (bool) update_option( self::OPTION_FALLBACK_POLICY, $policy->to_array() );
+		$value = $policy->to_array();
+
+		if ( update_option( self::OPTION_FALLBACK_POLICY, $value ) ) {
+			return true;
+		}
+
+		// update_option() returned false — re-read and compare canonical shapes;
+		// success is whatever the store now actually holds matching what was
+		// asked, never a report of success when the store does NOT match intent.
+		return self::get_fallback_policy()->to_array() === $value;
 	}
 }
