@@ -30,6 +30,15 @@
  * BudgetMeter) are where 7b/7c plug in — this lane builds the seams, not their
  * features (no approvals UI, no cost budgets, no jobs, no chat surface).
  *
+ * ── Canonical vocabulary (agents-api, Slot 16 / Stage C2) ─────────────────────
+ * TurnEngine is Mycelium's WP_Agent_Conversation_Loop. MAP §4 says "conform to its
+ * SEMANTICS," not rename — a class rename forks by the Slot-22 conform-vs-consume
+ * depth, so the name is held and the mapping is recorded instead. The model-call
+ * seam (ProviderSeam) is the canonical "turn runner"; the wp_get_ability() execute
+ * path is the "tool executor"; "ability" is Mycelium's deliberate name for the
+ * canonical "tool" (the WordPress Abilities API is the execution substrate). Full
+ * table: NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *

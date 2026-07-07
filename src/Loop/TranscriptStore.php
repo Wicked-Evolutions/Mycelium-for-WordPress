@@ -19,6 +19,11 @@
  * complete a run — a transcript that cannot be stored is reported in the result,
  * not fatal.
  *
+ * Canonical vocabulary (agents-api, Stage C2): the WP_Agent_Conversation_Store.
+ * "transcript" is already canonical (Transcript/Session); the DOC_TYPE VALUE
+ * `'transcript'` is a stored + slug key (read by mycelium/chat/get-transcript), so
+ * it is frozen — the mapping is note-only (NOTE — C2 Vocabulary Symbol Map).
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *

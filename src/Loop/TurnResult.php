@@ -17,6 +17,11 @@
  *   provider_unavailable  the provider could not run (typed error in $error).
  *   error                 the provider returned a typed error mid-run.
  *
+ * Canonical vocabulary (agents-api, Stage C2): $pending is the WP_Agent_Pending_Action;
+ * the outcome constants are RECORDED keys (transcript `outcome` + send_turn response),
+ * and 'paused'/'completed' already match the canonical lifecycle terms — so they are
+ * never renamed (constraint 4). Mapping in NOTE — C2 Vocabulary Symbol Map.
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *
