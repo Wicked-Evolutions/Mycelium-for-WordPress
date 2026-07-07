@@ -29,14 +29,16 @@ class SkillsAgentsSchemaTest extends TestCase {
 		return 0 === $rc && ! empty( $out );
 	}
 
-	public function test_thirty_native_abilities_emit() {
+	public function test_thirty_three_native_abilities_emit() {
 		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
 		$data = json_decode( (string) $json, true );
 
 		$this->assertIsArray( $data );
-		// Stage 7c adds jobs/* (6) + chat/* (4); Stage B1 adds settings/* (2):
-		// 8 skills/* + 6 agents/* + 4 approvals/* + 6 jobs/* + 4 chat/* + 2 settings/* = 30.
-		$this->assertCount( 30, $data['abilities'] ?? array(), '8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat + 2 settings = 30.' );
+		// Stage 7c adds jobs/* (6) + chat/* (4); Stage B1 adds settings/* (2);
+		// the Stage B2 stitch adds 3 more settings/* (get-models,
+		// set-default-model, set-agent-model):
+		// 8 skills/* + 6 agents/* + 4 approvals/* + 6 jobs/* + 4 chat/* + 5 settings/* = 33.
+		$this->assertCount( 33, $data['abilities'] ?? array(), '8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat + 5 settings = 33.' );
 
 		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
 		sort( $slugs );
@@ -47,7 +49,8 @@ class SkillsAgentsSchemaTest extends TestCase {
 				'mycelium/approvals/grant', 'mycelium/approvals/list', 'mycelium/approvals/respond', 'mycelium/approvals/revoke',
 				'mycelium/chat/close-session', 'mycelium/chat/get-transcript', 'mycelium/chat/send-turn', 'mycelium/chat/start-session',
 				'mycelium/jobs/create', 'mycelium/jobs/delete', 'mycelium/jobs/get', 'mycelium/jobs/list', 'mycelium/jobs/run-now', 'mycelium/jobs/update',
-				'mycelium/settings/get-provider-config', 'mycelium/settings/set-provider-key',
+				'mycelium/settings/get-models', 'mycelium/settings/get-provider-config',
+				'mycelium/settings/set-agent-model', 'mycelium/settings/set-default-model', 'mycelium/settings/set-provider-key',
 				'mycelium/skills/archive', 'mycelium/skills/create', 'mycelium/skills/export', 'mycelium/skills/get',
 				'mycelium/skills/import', 'mycelium/skills/list', 'mycelium/skills/resolve', 'mycelium/skills/update',
 			),
@@ -107,12 +110,15 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
 		// ZERO allowlist entries — new code gets none.
 		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// 43 schemas across 30 abilities: 28 native input_schemas (8 skills +
-		// 6 agents + 4 approvals + 6 jobs + 4 chat) + 11 read output_schemas
-		// (Slot 15 enrichment) + 4 settings schemas (2 abilities × input AND
-		// output, born enriched) — 28 + 11 + 4 = 43. (Arithmetic pre-verified
-		// by the external reviewer's scratch-merge of the full train.)
-		$this->assertStringContainsString( 'schemas found: 43', $joined );
+		// 49 schemas across 33 abilities: 28 native input_schemas (8 skills + 6
+		// agents + 4 approvals + 6 jobs + 4 chat) + 11 read output_schemas (Slot
+		// 15 enrichment) + 4 B1 settings schemas (2 abilities x input AND output,
+		// born enriched) = 43 (arithmetic pre-verified by the external reviewer's
+		// scratch-merge of the full train), PLUS the Stage B2 stitch's 3 more
+		// settings/* abilities (get-models, set-default-model, set-agent-model),
+		// each ALSO born enriched with full input AND output schemas: +3 inputs
+		// +3 outputs = +6. 43 + 6 = 49.
+		$this->assertStringContainsString( 'schemas found: 49', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

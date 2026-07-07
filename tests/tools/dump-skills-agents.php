@@ -41,6 +41,12 @@ require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/SkillDocument.php';
 require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Agent.php';
 // Stage B1 — the provider credentials service the settings abilities reference.
 require_once MYCELIUM_PATH . 'src/Settings/ProviderCredentials.php';
+// Stage B2 stitch — the model services the get-models/set-default-model/
+// set-agent-model abilities reference.
+require_once MYCELIUM_PATH . 'src/Providers/ModelCatalogResult.php';
+require_once MYCELIUM_PATH . 'src/Providers/ModelCatalog.php';
+require_once MYCELIUM_PATH . 'src/Settings/FallbackPolicy.php';
+require_once MYCELIUM_PATH . 'src/Settings/ModelSettings.php';
 
 global $_wp_registered_abilities;
 $_wp_registered_abilities = array();
@@ -62,6 +68,11 @@ require_once MYCELIUM_PATH . 'includes/abilities/chat-abilities.php';
 // category). Registers into the existing always-active `settings` module
 // (includes/modules.php); the dump projects its emission into the fixture.
 require_once MYCELIUM_PATH . 'includes/abilities/provider-settings-abilities.php';
+// Stage B2 stitch — the MODEL PICKER + DEFAULT + per-agent-model surface (3
+// more slugs in the `settings` category): get-models, set-default-model,
+// set-agent-model. Requires agents-abilities.php's mycelium_agent_find() to
+// already be defined (required above).
+require_once MYCELIUM_PATH . 'includes/abilities/model-settings-abilities.php';
 
 do_action( 'wp_abilities_api_init' );
 
