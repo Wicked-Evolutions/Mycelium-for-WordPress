@@ -702,6 +702,15 @@ final class TurnEngine {
 	/**
 	 * Render a tool result/denial back into a message the model reads next turn.
 	 *
+	 * Canonical vocabulary (agents-api, Stage C2): the run's messages use the
+	 * normalized message envelope — {role, content} with the canonical role set
+	 * (user | assistant | tool). Those roles are already aligned and are fed verbatim
+	 * to the provider (behavior-bearing → never renamed). This tool-result envelope
+	 * embeds {ability, call_id} INSIDE the content JSON rather than as top-level
+	 * tool_call_id/name fields; the model READS that text, so normalizing the inner
+	 * shape is a behavior change deferred to a conform-depth stage, NOT a C2 rename.
+	 * See NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+	 *
 	 * @param ToolCall $call
 	 * @param array    $payload
 	 * @return string
