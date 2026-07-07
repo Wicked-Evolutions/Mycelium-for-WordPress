@@ -94,7 +94,7 @@ final class TranscriptStore implements TranscriptSink {
 		);
 
 		// UPSERT on the stable per-session slug. The slug is deliberately stable
-		// (one transcript document per engine session — chat/get-transcript reads
+		// (one transcript document per engine session — mycelium/chat/get-transcript reads
 		// by it), but Document::create rejects duplicate slugs — so from the
 		// SECOND run of a session onward, create failed and the run's transcript
 		// was silently dropped (transcript_id: null). Found live on the A2 run:

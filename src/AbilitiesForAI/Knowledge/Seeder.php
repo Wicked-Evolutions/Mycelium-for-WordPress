@@ -131,10 +131,15 @@ class Seeder {
 				continue;
 			}
 			// Import in the convergent Agent format; provenance forced to bundled.
+			// Live category resolver (issue #35) so a bundled agent's stored
+			// resolved_scope resolves `category/*` wildcards by registered category
+			// (the natives + any category-that-differs-from-its-prefix), matching
+			// what the engine resolves at run time.
 			$data = \WickedEvolutions\AbilitiesForAI\Knowledge\Agent::import(
 				$raw,
 				$known,
-				array( 'slug' => $slug, 'provenance' => 'bundled' )
+				array( 'slug' => $slug, 'provenance' => 'bundled' ),
+				\WickedEvolutions\Mycelium\Loop\ScopeMatcher::live_category_resolver()
 			);
 			self::seed_doc( $data );
 		}

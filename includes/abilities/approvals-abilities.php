@@ -7,14 +7,14 @@
  * abilities (Registry First — PRINCIPLES). Four slugs in the Mycelium-native
  * `approvals` namespace:
  *
- *   approvals/list    read   — list remembered approval grants (per agent, or all)
- *   approvals/grant   write  — remember an allow/deny for an agent + ability pattern
- *   approvals/respond delete — answer a pending/deferred action in EITHER direction
+ *   mycelium/approvals/list    read   — list remembered approval grants (per agent, or all)
+ *   mycelium/approvals/grant   write  — remember an allow/deny for an agent + ability pattern
+ *   mycelium/approvals/respond delete — answer a pending/deferred action in EITHER direction
  *                              (allow it so the resumed run proceeds, or deny it so
  *                              future turns are blocked)
- *   approvals/revoke  delete — forget a remembered decision (soft-delete the grant)
+ *   mycelium/approvals/revoke  delete — forget a remembered decision (soft-delete the grant)
  *
- * ── F1 decision (issue #22): approvals/respond stays UNIFIED ──────────────────
+ * ── F1 decision (issue #22): mycelium/approvals/respond stays UNIFIED ──────────────────
  * The 7b review flagged that `respond` is a bidirectional verb (it accepts both
  * `allow` and `deny`) registered at the destructive (`delete`) tier. The decision
  * for 7c is to KEEP IT UNIFIED rather than split it into respond-allow (write) /
@@ -64,9 +64,9 @@ add_action(
 		}
 		$reg = new Registrar( 'approvals', 'approvals', $args );
 
-		// ── approvals/list ───────────────────────────────────────────────────
+		// ── mycelium/approvals/list ───────────────────────────────────────────────────
 		$reg->read(
-			'approvals/list',
+			'mycelium/approvals/list',
 			array(
 				'label'        => 'List Approval Grants',
 				'description'  => 'List remembered approval decisions (allow/deny) for an agent.',
@@ -77,6 +77,25 @@ add_action(
 						'agent_slug' => array( 'type' => 'string', 'description' => 'The agent whose remembered decisions to list.' ),
 					),
 				),
+				// GrantStore::grants_for_agent()'s return shape verbatim
+				// (GrantStore.php grants_for_agent() docblock + return array).
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'grants' => array(
+							'type'        => 'array',
+							'items'       => array(
+								'type'       => 'object',
+								'properties' => array(
+									'agent_slug' => array( 'type' => 'string' ),
+									'ability'    => array( 'type' => 'string', 'description' => 'Literal ability slug or category/* wildcard the decision covers.' ),
+									'decision'   => array( 'type' => 'string', 'enum' => array( 'allow', 'deny' ) ),
+								),
+							),
+							'description' => 'Remembered approval grants for the requested agent_slug (active only; revoked grants are archived and excluded).',
+						),
+					),
+				),
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$store = new GrantStore();
@@ -85,9 +104,9 @@ add_action(
 			)
 		);
 
-		// ── approvals/grant ──────────────────────────────────────────────────
+		// ── mycelium/approvals/grant ──────────────────────────────────────────────────
 		$reg->write(
-			'approvals/grant',
+			'mycelium/approvals/grant',
 			array(
 				'label'        => 'Grant Approval',
 				'description'  => 'Remember an allow or deny decision for an agent + ability pattern (literal slug or category/* wildcard). A remembered allow short-circuits the approval pause on future turns; a remembered deny is enforced. Deny wins over allow.',
@@ -127,14 +146,14 @@ add_action(
 			)
 		);
 
-		// ── approvals/respond ──────────────────────────────────────────────────
+		// ── mycelium/approvals/respond ──────────────────────────────────────────────────
 		// Respond to a deferred/pending action: a `deny` records (or flips to) a
 		// remembered deny; an `allow` records a remembered allow so the resumed run
 		// proceeds. Same store as grant — `respond` is the operator's verb when
 		// answering a specific pause (the engine's TurnResult.pending names the
 		// ability + agent to pass here).
 		$reg->delete(
-			'approvals/respond',
+			'mycelium/approvals/respond',
 			array(
 				'label'        => 'Respond to a Pending Approval',
 				'description'  => "Answer a paused action: allow it (so re-running the agent's session proceeds) or deny it (enforced on future turns). Pass the agent_slug + ability from the run's pending action.",
@@ -170,9 +189,9 @@ add_action(
 			)
 		);
 
-		// ── approvals/revoke ───────────────────────────────────────────────────
+		// ── mycelium/approvals/revoke ───────────────────────────────────────────────────
 		$reg->delete(
-			'approvals/revoke',
+			'mycelium/approvals/revoke',
 			array(
 				'label'        => 'Revoke Approval Grant',
 				'description'  => 'Forget a remembered decision for an agent + ability pattern (soft-deletes the grant; the gate falls back to the agent\'s approval_policy).',

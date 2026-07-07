@@ -10,12 +10,12 @@
  *     transcript reads back;
  *   - the interactive approval posture + remembered-grant resume: a write DEFERs
  *     (the session pauses with a pending action), the admin answers via the
- *     reused approvals/respond (a remembered allow), then the next send-turn
+ *     reused mycelium/approvals/respond (a remembered allow), then the next send-turn
  *     RESUMES and the write executes (the run completes);
  *   - the chat surface uses the SAME stable engine session across turns (so the
  *     transcript is the session's record and a paused run resumes against it).
  *
- * The approval answer REUSES approvals/respond (GrantStore) — there is no
+ * The approval answer REUSES mycelium/approvals/respond (GrantStore) — there is no
  * chat/respond-approval; this test asserts the reuse path resolves a chat pause.
  *
  * @package WickedEvolutions\Mycelium\Tests\Unit
@@ -79,7 +79,7 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( ChatSession::STATUS_OPEN, $read['session']['status'] );
 	}
 
-	// ── interactive pause + remembered-grant resume (reusing approvals/respond) ───
+	// ── interactive pause + remembered-grant resume (reusing mycelium/approvals/respond) ───
 
 	public function test_defer_pauses_then_approvals_respond_resumes_the_chat() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
@@ -102,7 +102,7 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( ChatSession::STATUS_PAUSED, $read['session']['status'] );
 		$this->assertSame( 'content/update', $read['session']['pending']['ability'] );
 
-		// The admin answers via the REUSED approvals/respond path: a remembered allow
+		// The admin answers via the REUSED mycelium/approvals/respond path: a remembered allow
 		// for the agent + ability from the pending action.
 		( new GrantStore() )->grant( 'editor', $turn1['pending']['ability'], GrantStore::ALLOW );
 

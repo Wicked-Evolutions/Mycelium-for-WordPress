@@ -42,13 +42,13 @@ class SkillsAgentsSchemaTest extends TestCase {
 		sort( $slugs );
 		$this->assertSame(
 			array(
-				'agents/archive', 'agents/create', 'agents/get', 'agents/list',
-				'agents/resolve-scope', 'agents/update',
-				'approvals/grant', 'approvals/list', 'approvals/respond', 'approvals/revoke',
-				'chat/close-session', 'chat/get-transcript', 'chat/send-turn', 'chat/start-session',
-				'jobs/create', 'jobs/delete', 'jobs/get', 'jobs/list', 'jobs/run-now', 'jobs/update',
-				'skills/archive', 'skills/create', 'skills/export', 'skills/get',
-				'skills/import', 'skills/list', 'skills/resolve', 'skills/update',
+				'mycelium/agents/archive', 'mycelium/agents/create', 'mycelium/agents/get', 'mycelium/agents/list',
+				'mycelium/agents/resolve-scope', 'mycelium/agents/update',
+				'mycelium/approvals/grant', 'mycelium/approvals/list', 'mycelium/approvals/respond', 'mycelium/approvals/revoke',
+				'mycelium/chat/close-session', 'mycelium/chat/get-transcript', 'mycelium/chat/send-turn', 'mycelium/chat/start-session',
+				'mycelium/jobs/create', 'mycelium/jobs/delete', 'mycelium/jobs/get', 'mycelium/jobs/list', 'mycelium/jobs/run-now', 'mycelium/jobs/update',
+				'mycelium/skills/archive', 'mycelium/skills/create', 'mycelium/skills/export', 'mycelium/skills/get',
+				'mycelium/skills/import', 'mycelium/skills/list', 'mycelium/skills/resolve', 'mycelium/skills/update',
 			),
 			$slugs
 		);
@@ -106,8 +106,10 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
 		// ZERO allowlist entries — new code gets none.
 		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// All 28 carry schemas (8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat).
-		$this->assertStringContainsString( 'schemas found: 28', $joined );
+		// All 28 carry an input_schema (8 skills + 6 agents + 4 approvals + 6 jobs +
+		// 4 chat); 11 of those (the reads) also carry an output_schema (Slot 15
+		// enrichment) — 28 + 11 = 39 schemas found across the 28 abilities.
+		$this->assertStringContainsString( 'schemas found: 39', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

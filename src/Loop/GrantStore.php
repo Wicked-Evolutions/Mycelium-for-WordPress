@@ -25,9 +25,13 @@
  *   4. Every field is a plain scalar/string — round-trip-safe through the metadata
  *      JSON column (verified by the Document model's encode/decode).
  *
- * Matching semantics mirror the scope resolver: a grant's `ability` is a literal
- * slug or a `category/*` wildcard; DENY WINS over ALLOW when both match. Grants
- * are scoped to one agent (by `agent_slug`); a `*` agent scope is intentionally
+ * Matching semantics mirror the scope resolver through the shared ScopeMatcher
+ * (issue #35): a grant's `ability` is a literal slug or a `category/*` wildcard.
+ * A `category/*` wildcard matches a call whose REGISTERED category is `category`
+ * OR whose slug is prefixed `category/` — so a remembered `agents/*` decision
+ * resolves the three-segment natives (`mycelium/agents/*`), degrading to
+ * prefix-only when no registry is present. DENY WINS over ALLOW when both match.
+ * Grants are scoped to one agent (by `agent_slug`); a `*` agent scope is intentionally
  * NOT supported (a grant is always for a named agent — no privileged-agent
  * concept, consistent with the multiple-site posture's no-privileged-entity rule).
  *
@@ -54,6 +58,30 @@ final class GrantStore {
 
 	const ALLOW = 'allow';
 	const DENY  = 'deny';
+
+	/**
+	 * Category source for the shared ScopeMatcher (issue #35). A `category/*`
+	 * grant pattern matches a call whose REGISTERED category is `category` OR whose
+	 * slug is prefixed `category/`. Defaults to a live-registry resolver so a
+	 * remembered `agents/*` deny resolves the three-segment natives (e.g.
+	 * `mycelium/agents/update`) at run time; degrades to prefix-only when the
+	 * registry is absent (a pure-unit context) — never a fatal.
+	 *
+	 * @var callable|array
+	 */
+	private $category_resolver;
+
+	/**
+	 * @param callable|array|null $category_resolver Optional injected category
+	 *        source (a resolver callable fn(slug):category, or a slug→category
+	 *        map). Defaults to ScopeMatcher::live_category_resolver() — the seam
+	 *        the ENGINE path uses to always supply categories.
+	 */
+	public function __construct( $category_resolver = null ) {
+		$this->category_resolver = null !== $category_resolver
+			? $category_resolver
+			: ScopeMatcher::live_category_resolver();
+	}
 
 	/**
 	 * Whether remembered grants can be read/written on this host.
@@ -215,20 +243,18 @@ final class GrantStore {
 	/**
 	 * Whether a grant pattern (literal or `category/*`) matches an ability slug.
 	 *
+	 * Delegates to the shared ScopeMatcher (issue #35): a `category/*` wildcard
+	 * matches by REGISTERED CATEGORY (via $this->category_resolver) OR by slug
+	 * PREFIX. Superset-only — every pre-#35 prefix match still matches; the
+	 * category clause additionally resolves the three-segment natives. With no
+	 * registry (degraded mode) matching is prefix-only.
+	 *
 	 * @param string $pattern Grant ability pattern.
 	 * @param string $ability Requested ability slug.
 	 * @return bool
 	 */
 	private function pattern_matches( $pattern, $ability ) {
-		$pattern = (string) $pattern;
-		if ( '' === $pattern ) {
-			return false;
-		}
-		if ( '/*' === substr( $pattern, -2 ) ) {
-			$prefix = substr( $pattern, 0, -2 ) . '/';
-			return 0 === strpos( $ability, $prefix );
-		}
-		return $pattern === $ability;
+		return ScopeMatcher::matches( $pattern, $ability, $this->category_resolver );
 	}
 
 	/**

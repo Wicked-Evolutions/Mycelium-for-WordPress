@@ -7,23 +7,23 @@
  * (Registry First — PRINCIPLES). Four slugs in the Mycelium-native `chat`
  * namespace:
  *
- *   chat/start-session  write  — open a chat session bound to an agent
- *   chat/send-turn      write  — run one turn for the session (interactive posture:
+ *   mycelium/chat/start-session  write  — open a chat session bound to an agent
+ *   mycelium/chat/send-turn      write  — run one turn for the session (interactive posture:
  *                                a DEFER pauses for real; resume by sending again
  *                                after approving)
- *   chat/get-transcript read   — read the session + its accumulated transcript
- *   chat/close-session  delete — close a session (no further turns)
+ *   mycelium/chat/get-transcript read   — read the session + its accumulated transcript
+ *   mycelium/chat/close-session  delete — close a session (no further turns)
  *
- * ── The approval answer REUSES approvals/respond (NOT a new chat/respond) ─────
- * The brief offered "chat/respond-approval OR reuse approvals/respond — judge,
- * don't duplicate." DECISION: REUSE approvals/respond. A chat/respond-approval
- * would be a byte-identical duplicate of approvals/respond (both write a remembered
+ * ── The approval answer REUSES mycelium/approvals/respond (NOT a new chat/respond) ─────
+ * The brief offered "chat/respond-approval OR reuse mycelium/approvals/respond — judge,
+ * don't duplicate." DECISION: REUSE mycelium/approvals/respond. A chat/respond-approval
+ * would be a byte-identical duplicate of mycelium/approvals/respond (both write a remembered
  * allow/deny grant for an agent + ability, both operator-gated on manage_options),
  * doubling the frozen ability surface (PRINCIPLES 10) for zero gain. The cockpit
- * answers a paused chat turn by calling approvals/respond with the agent_slug +
- * ability from the run's `pending` action, then calls chat/send-turn again — the
+ * answers a paused chat turn by calling mycelium/approvals/respond with the agent_slug +
+ * ability from the run's `pending` action, then calls mycelium/chat/send-turn again — the
  * remembered allow short-circuits the DEFER and the run resumes (the 7b
- * resumable-pause mechanism, unchanged). chat/get-transcript surfaces the pending
+ * resumable-pause mechanism, unchanged). mycelium/chat/get-transcript surfaces the pending
  * action the admin must answer.
  *
  * The engine runs under THE ADMIN'S identity (the ability permission_callbacks
@@ -55,9 +55,9 @@ add_action(
 		}
 		$reg = new Registrar( 'chat', 'chat', $args );
 
-		// ── chat/start-session ───────────────────────────────────────────────
+		// ── mycelium/chat/start-session ───────────────────────────────────────────────
 		$reg->write(
-			'chat/start-session',
+			'mycelium/chat/start-session',
 			array(
 				'label'        => 'Start Chat Session',
 				'description'  => 'Open a cockpit chat session bound to an agent. Returns the session id and the stable engine session the turns run against.',
@@ -79,12 +79,12 @@ add_action(
 			)
 		);
 
-		// ── chat/send-turn ───────────────────────────────────────────────────
+		// ── mycelium/chat/send-turn ───────────────────────────────────────────────────
 		$reg->write(
-			'chat/send-turn',
+			'mycelium/chat/send-turn',
 			array(
 				'label'        => 'Send Chat Turn',
-				'description'  => "Run one engine turn for a chat session against an objective, under the interactive approval posture (a deferred write pauses for the admin to approve). When the run pauses, the `pending` action is returned; answer it with approvals/respond, then call this again to resume.",
+				'description'  => "Run one engine turn for a chat session against an objective, under the interactive approval posture (a deferred write pauses for the admin to approve). When the run pauses, the `pending` action is returned; answer it with mycelium/approvals/respond, then call this again to resume.",
 				'input_schema' => array(
 					'type'       => 'object',
 					'required'   => array( 'session_id', 'objective' ),
@@ -103,9 +103,9 @@ add_action(
 			)
 		);
 
-		// ── chat/get-transcript ──────────────────────────────────────────────
+		// ── mycelium/chat/get-transcript ──────────────────────────────────────────────
 		$reg->read(
-			'chat/get-transcript',
+			'mycelium/chat/get-transcript',
 			array(
 				'label'        => 'Get Chat Transcript',
 				'description'  => 'Read a chat session and its accumulated transcript (turn-by-turn record, plus any pending approval action the admin must answer).',
@@ -116,6 +116,38 @@ add_action(
 						'session_id' => array( 'type' => 'integer', 'description' => 'The chat-session document id.' ),
 					),
 				),
+				// ChatSession::get_transcript()'s return shape verbatim
+				// (ChatSession.php get_transcript() docblock + return array). `pending`
+				// mirrors TurnResult::$pending's documented shape; `transcript` is null
+				// until a run has persisted one for this session.
+				'output_schema' => array(
+					'type'       => 'object',
+					'properties' => array(
+						'session'    => array(
+							'type'       => 'object',
+							'properties' => array(
+								'id'             => array( 'type' => 'integer', 'description' => 'The chat-session document ID.' ),
+								'agent_slug'     => array( 'type' => 'string' ),
+								'engine_session' => array( 'type' => 'string', 'description' => 'The stable TurnEngine session id turns run against.' ),
+								'status'         => array( 'type' => 'string', 'enum' => array( 'open', 'paused', 'closed' ) ),
+								'pending'        => array(
+									'type'        => array( 'object', 'null' ),
+									'description' => 'The action awaiting the admin\'s approval when status is paused, else null. Shape: { ability, args, call_id, turn, reason } (TurnResult::$pending) — args is free-form (the call\'s arguments, shape depends on the pending ability).',
+								),
+								'turn_count'     => array( 'type' => 'integer', 'description' => 'Turns recorded so far for this session.' ),
+							),
+						),
+						'transcript' => array(
+							'type'        => array( 'object', 'null' ),
+							'description' => 'The engine-persisted transcript document for this session, or null if no run has persisted one yet.',
+							'properties'  => array(
+								'id'       => array( 'type' => array( 'integer', 'null' ) ),
+								'content'  => array( 'type' => 'string' ),
+								'metadata' => array( 'type' => 'object', 'description' => 'The transcript document\'s metadata (turn summaries + kl_activity linkage) — free-form.' ),
+							),
+						),
+					),
+				),
 				'callback'     => static function ( $input ) {
 					$input = is_array( $input ) ? $input : array();
 					return ( new ChatSession() )->get_transcript( (int) ( $input['session_id'] ?? 0 ) );
@@ -123,9 +155,9 @@ add_action(
 			)
 		);
 
-		// ── chat/close-session ───────────────────────────────────────────────
+		// ── mycelium/chat/close-session ───────────────────────────────────────────────
 		$reg->delete(
-			'chat/close-session',
+			'mycelium/chat/close-session',
 			array(
 				'label'        => 'Close Chat Session',
 				'description'  => 'Close a chat session (status -> closed). No further turns can be sent.',

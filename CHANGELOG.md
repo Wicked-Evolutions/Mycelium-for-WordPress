@@ -10,6 +10,54 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Fixed — Stage C1 follow-up: category wildcards resolve the three-segment natives (#35)
+
+The C1 rename (below) exposed a latent bug in three independent, byte-identical
+copies of the scope wildcard matcher: a `<name>/*` category wildcard was
+implemented as a pure slug-PREFIX test, so once the natives became three-segment
+(`mycelium/agents/list`, whose first segment is now `mycelium`) an `agents/*`
+wildcard — meaning "every ability in the AGENTS category" — stopped resolving
+them. Landed ON the C1 branch so the rename and its repair merge atomically; no
+commit ever ships broken native wildcards.
+
+- **One shared matcher** (`WickedEvolutions\Mycelium\Loop\ScopeMatcher`) replaces
+  the three copies — `Agent::resolve_scope` (scope wildcards), `GrantStore`
+  (remembered allow/deny), and `PreconditionStore` (rule targets). The duplication
+  was why the bug existed three times.
+- **Superset-only semantics:** `<name>/*` matches a slug when its REGISTERED
+  category equals `<name>` (the authoritative signal — `WP_Ability::get_category()`)
+  OR the slug is prefixed `<name>/`. Strictly additive: every pre-fix match still
+  matches (vendor `fluent-crm/*`, shipped `content/*` are byte-identical), and it
+  never resolves more than (category ∪ prefix). DENY-WINS and
+  empty-match-is-not-unknown are unchanged.
+- **Degraded mode (documented, never fatal):** with no registry (a pure-unit
+  context), matching falls back to prefix-only. The ENGINE path always supplies
+  categories via a live-registry resolver, so runtime scope is never degraded.
+- **Note — broader-than-natives category matches:** because the registered
+  category is authoritative, a wildcard whose category differs from its slug prefix
+  now resolves by category too — e.g. `filesystem/*` resolves `theme/update-asset`
+  (registered category `filesystem`), `settings/*` resolves `suite/get-status`
+  (category `settings`). This is the ruled semantics, within (category ∪ prefix),
+  not a widening beyond it.
+- **Permanent gates:** phpunit `ScopeMatcherTest` (the fixed rule + superset guard
+  + degraded mode) and `WildcardAcrossRenameTest` (the three call sites, red-green
+  across the rename); a fixture-invariant case in `contracts/tests/redgreen.py`
+  (the precise-diff gate proved the rename NAMES — this proves the wildcard
+  SEMANTICS hold over the renamed fixture).
+
+### Changed — Stage C1: Mycelium-native abilities renamed to the `mycelium/*` vendor namespace (ledger Slot 17 / plan D-A)
+
+The 28 unreleased Mycelium-native ability slugs (agents 6, skills 8, chat 4,
+jobs 6, approvals 4) are now 3-segment `mycelium/*` names — `agents/list` ->
+`mycelium/agents/list`, and likewise for the skills, chat, jobs, and approvals
+categories. `knowledge/*` is NOT renamed (shipped Abilities for AI surface in
+the frozen contract fixture); the 1,498 shipped vendor/core slugs are
+untouched; no `memory/*` abilities exist. Categories, modules, OAuth scope
+derivation (category-keyed), and the permission-module gate are unchanged —
+verified by the committed precise-diff gate (`contracts/tests/precise_diff_c1.py`)
+against the frozen Stage A0 pre-rename baseline, and adversarially reviewed.
+Generic `agents/*` remains free for WordPress core's agents-api naming.
+
 ### Fixed — Stage 2.1 CI gate green: multisite emit + slug-level runtime conditional (#30)
 
 The "Core ability library move (Stage 2.1) verification" check had been red on
