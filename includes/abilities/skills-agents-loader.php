@@ -53,5 +53,9 @@ if ( ! function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 		// Stage 7c — the TurnEngine surfaces: scheduled jobs + the cockpit chat door.
 		require_once $dir . 'jobs-abilities.php';
 		require_once $dir . 'chat-abilities.php';
+		// Stage B1 — the provider CREDENTIALS surface (get/set provider key over
+		// the core-Connectors store). Registers into the existing always-active
+		// `settings` module/category (includes/modules.php); no new manifest.
+		require_once $dir . 'provider-settings-abilities.php';
 	}
 }

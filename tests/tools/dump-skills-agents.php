@@ -39,6 +39,8 @@ require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Document.php';
 require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Frontmatter.php';
 require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/SkillDocument.php';
 require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Agent.php';
+// Stage B1 — the provider credentials service the settings abilities reference.
+require_once MYCELIUM_PATH . 'src/Settings/ProviderCredentials.php';
 
 global $_wp_registered_abilities;
 $_wp_registered_abilities = array();
@@ -56,6 +58,10 @@ require_once MYCELIUM_PATH . 'includes/abilities/approvals-abilities.php';
 // files register cleanly with just their own require here.
 require_once MYCELIUM_PATH . 'includes/abilities/jobs-abilities.php';
 require_once MYCELIUM_PATH . 'includes/abilities/chat-abilities.php';
+// Stage B1 — the provider CREDENTIALS surface (2 slugs in the `settings`
+// category). Registers into the existing always-active `settings` module
+// (includes/modules.php); the dump projects its emission into the fixture.
+require_once MYCELIUM_PATH . 'includes/abilities/provider-settings-abilities.php';
 
 do_action( 'wp_abilities_api_init' );
 

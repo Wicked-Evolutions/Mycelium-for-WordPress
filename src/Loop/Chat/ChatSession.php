@@ -226,7 +226,10 @@ final class ChatSession {
 				'id'             => (int) $session->id,
 				'agent_slug'     => $agent_slug,
 				'engine_session' => $engine_session,
-				'status'         => (string) ( $meta['status'] ?? '' ),
+				// STATUS_OPEN fallback (J's merge-train item 2): the Slot-15 enriched
+				// output_schema enforces the status enum, so a corrupt/legacy session
+				// doc with no status must degrade on read, not fail validation.
+				'status'         => (string) ( $meta['status'] ?? self::STATUS_OPEN ),
 				'pending'        => $meta['pending'] ?? null,
 				'turn_count'     => (int) ( $meta['turn_count'] ?? 0 ),
 			),

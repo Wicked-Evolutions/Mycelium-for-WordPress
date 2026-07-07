@@ -10,6 +10,35 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Added — Stage B1-backend: provider settings abilities over the Connectors store
+
+Two Mycelium-native abilities let an operator (or an AI client) read and set
+provider API keys in the SAME store the provider adapters authenticate from —
+the CREDENTIALS surface (ledger Slot 18; the model-list/picker surface lands
+separately). No screens in this slice.
+
+- **`mycelium/settings/get-provider-config`** (read, free) — per-provider config
+  state: `provider_id`, `display_name`, `configured` (bool), `masked_preview`
+  (`****last4`, never the full key), `key_source`, and `credentials_url`. Optional
+  `provider_id` filter; otherwise every known provider. Full input AND output
+  schemas (born enriched — ledger Slot 15 (b)).
+- **`mycelium/settings/set-provider-key`** (write, pro) — `{provider_id, api_key}`
+  validated against the AI-client registry / connectors, written to
+  `connectors_ai_{provider_id}_api_key`. An empty `api_key` CLEARS the key. Returns
+  the same per-provider config shape; NEVER echoes the submitted key.
+- **`ProviderCredentials` made Connectors-first (A2 live correction to Slot 18).**
+  On WordPress 7.0 + AI plugin ≥ 1.1 the live store is core Connectors
+  (`connectors_ai_{id}_api_key`), not the pre-0.5 array option
+  `wp_ai_client_provider_credentials`. The service now WRITES the connectors option
+  and READS connectors-first, with the legacy array kept ONLY as a documented
+  read-compat fallback (never created). Redaction discipline preserved: readers
+  report presence/shape only; the full key is never returned.
+- **No new module manifest — the existing `settings` module is reused.** The
+  abilities register into the always-active, already-gated `settings`
+  module/category (`includes/modules.php`); the Slot 5 PermissionStore gates them
+  read/write like the native siblings. A second manifest would overwrite the core
+  one (last-wins) or break the shipped module count — reuse is the drift-free path.
+
 ### Fixed — Stage C1 follow-up: category wildcards resolve the three-segment natives (#35)
 
 The C1 rename (below) exposed a latent bug in three independent, byte-identical
