@@ -212,7 +212,7 @@ add_action(
 						'fallback_models' => array(
 							'type'        => 'array',
 							'items'       => array( 'type' => 'string' ),
-							'description' => "Optional per-agent #28 fallback CANDIDATE override (stored under the agent's `fallback` metadata key, the FallbackPolicy::merge_agent_override contract shape). Candidates are validated as strings (trimmed, deduped, empties dropped) — the runtime tool-floor and free->paid guardrails still apply in FallbackPolicy at call time; this ability only stores the candidate list, never bypasses them. Omit to leave any existing per-agent override untouched; an empty array stores an empty candidate list (no per-agent candidates, site policy's other flags still apply).",
+							'description' => "Optional per-agent #28 fallback CANDIDATE override (stored under the agent's `fallback` metadata key, the FallbackPolicy::merge_agent_override contract shape). Candidates are validated as strings (trimmed, deduped, empties dropped) — NOTE: stored forward-looking. No run consumes the per-agent override yet - the site-level FallbackPolicy alone governs runtime behavior until the wiring lane lands (mycelium#39). This ability only stores the candidate list, never bypasses guardrails. Omit to leave any existing per-agent override untouched; an empty array stores an empty candidate list (no per-agent candidates, site policy's other flags still apply).",
 						),
 					),
 				),
@@ -224,6 +224,10 @@ add_action(
 						'resolved'        => array(
 							'type'        => array( 'string', 'null' ),
 							'description' => 'The effective model after this change: the per-agent model when set, else the global default model when configured, else null (no model resolves — the A1 hard-error would trigger at run time).',
+						),
+						'fallback_active' => array(
+							'type'        => 'boolean',
+							'description' => 'Whether stored per-agent candidates influence runs today; flips true when #39 lands.',
 						),
 						'fallback_models' => array(
 							'type'        => 'array',
@@ -293,7 +297,10 @@ add_action(
 					$out = array(
 						'agent_id' => $agent_id,
 						'model'    => $stored_model,
-						'resolved' => $resolved,
+						'resolved'        => $resolved,
+						// Machine-readable inertness truth (J's pre-merge item): no run consumes
+						// the per-agent override yet; flips true when mycelium#39 wires it.
+						'fallback_active' => false,
 					);
 
 					if ( $fallback_included ) {

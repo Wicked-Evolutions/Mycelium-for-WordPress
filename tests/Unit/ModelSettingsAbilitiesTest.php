@@ -219,6 +219,9 @@ class ModelSettingsAbilitiesTest extends TestCase {
 		$this->assertSame( (int) $agent->id, $result['agent_id'] );
 		$this->assertSame( 'openai/gpt-4o', $result['model'] );
 		$this->assertSame( 'openai/gpt-4o', $result['resolved'], 'the per-agent model resolves first.' );
+		// J's pre-merge item: machine-readable inertness truth in every response —
+		// stored per-agent candidates influence no run until mycelium#39 wires them.
+		$this->assertFalse( $result['fallback_active'], 'fallback_active is false until #39 lands.' );
 
 		// The store really holds it.
 		$stored = Document::find( (int) $agent->id );
