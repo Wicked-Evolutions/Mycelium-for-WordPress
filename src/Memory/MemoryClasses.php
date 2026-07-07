@@ -29,6 +29,13 @@
  * the Knowledge tables/classes are absent (a host before migration, or a sibling
  * owning the surface) — reading never errors and never writes.
  *
+ * Canonical vocabulary (agents-api, Stage C2): this is the WP_Agent_Memory_Store read
+ * surface. The memory-CLASS axis (episodic | semantic | observations | site_state) is
+ * ORTHOGONAL to the canonical authority-tier (low | medium | high | canonical) and
+ * source-type (user_asserted | agent_inferred | …) axes — those are a read-only
+ * ranking annotation added ON TOP in Stage C7, not a C2 rename. Recorded divergence:
+ * NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+ *
  * @package WickedEvolutions\Mycelium\Memory
  */
 

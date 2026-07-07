@@ -24,6 +24,14 @@
  * 7a does not yet provide, so in 7a it does not execute. This is the conservative
  * posture the brief mandates.
  *
+ * ── Canonical vocabulary (agents-api, Stage C2) — a recorded COLLISION ─────────
+ * ALLOW | DENY | DEFER are the mediation DECISION (an output). They are NOT the
+ * canonical action policy `direct | preview | forbidden`, which classifies an ACTION
+ * (an input rule). These are two distinct agents-api concepts, so the names are NOT
+ * forced onto each other (PLAN constraint 5) — recorded unresolved-by-design. The
+ * values are also stored in approval-grant documents (GrantStore), a second reason to
+ * hold them. See NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *
