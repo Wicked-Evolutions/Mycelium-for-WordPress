@@ -8,6 +8,11 @@
  * behaviour — the engine decides whether the call is in scope and whether it
  * executes.
  *
+ * Canonical vocabulary (agents-api, Stage C2): a "tool call" (call_id is canonical).
+ * `$ability` keeps Mycelium's deliberate "ability" naming (the WordPress Abilities
+ * API is the execution substrate) rather than the canonical "tool" — a recorded
+ * divergence (NOTE — C2 Vocabulary Symbol Map).
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *

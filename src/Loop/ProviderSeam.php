@@ -18,6 +18,11 @@
  * engine's responsibility (it owns the scope check and the registry execute
  * path). The provider only reports what the model REQUESTED.
  *
+ * Canonical vocabulary (agents-api, Stage C2): this seam is the "turn runner" /
+ * provider — one turn maps to text + requested tool calls. The name ProviderSeam is
+ * held (a class rename forks by the Slot-22 depth); the mapping is recorded in
+ * NOTE — C2 Vocabulary Symbol Map (Mycelium → agents-api).
+ *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later
  *
