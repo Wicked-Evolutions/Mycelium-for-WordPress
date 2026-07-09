@@ -19,8 +19,9 @@
  *   delivery     { target: string, options: object } — where the result lands
  *                (knowledge | email | crm-note | webhook); knowledge is the default
  *                and always available.
- *   budget       { max_turns?: int, max_cost?: int } — optional per-job override of
- *                the agent's budget (clamped by CostBudgetMeter the same way).
+	 *   budget       { max_turns?: int, max_cost?: int, max_tool_calls?: int,
+	 *                max_wall_seconds?: int|float } — optional per-job override of
+	 *                the agent's budget (clamped by CostBudgetMeter the same way).
  *   enabled      bool — a disabled job is stored + scheduled-aware but does not run.
  *
  * Every field is a plain scalar/array that round-trips through the Document
@@ -86,6 +87,12 @@ final class AgentJob {
 		}
 		if ( isset( $src['max_cost'] ) && '' !== (string) $src['max_cost'] && null !== $src['max_cost'] ) {
 			$budget['max_cost'] = (int) round( (float) $src['max_cost'] );
+		}
+		if ( isset( $src['max_tool_calls'] ) && '' !== (string) $src['max_tool_calls'] && null !== $src['max_tool_calls'] ) {
+			$budget['max_tool_calls'] = (int) $src['max_tool_calls'];
+		}
+		if ( isset( $src['max_wall_seconds'] ) && '' !== (string) $src['max_wall_seconds'] && null !== $src['max_wall_seconds'] ) {
+			$budget['max_wall_seconds'] = $src['max_wall_seconds'] + 0;
 		}
 
 		return array(

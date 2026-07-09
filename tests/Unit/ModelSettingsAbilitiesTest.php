@@ -21,6 +21,7 @@
  */
 
 use PHPUnit\Framework\TestCase;
+use WickedEvolutions\Mycelium\Settings\FallbackPolicy;
 use WickedEvolutions\Mycelium\Settings\ModelSettings;
 use WickedEvolutions\Mycelium\Providers\ModelCatalog;
 use WickedEvolutions\Mycelium\Providers\ModelCatalogResult;
@@ -219,9 +220,9 @@ class ModelSettingsAbilitiesTest extends TestCase {
 		$this->assertSame( (int) $agent->id, $result['agent_id'] );
 		$this->assertSame( 'openai/gpt-4o', $result['model'] );
 		$this->assertSame( 'openai/gpt-4o', $result['resolved'], 'the per-agent model resolves first.' );
-		// J's pre-merge item: machine-readable inertness truth in every response —
-		// stored per-agent candidates influence no run until mycelium#39 wires them.
-		$this->assertFalse( $result['fallback_active'], 'fallback_active is false until #39 lands.' );
+		// No stored fallback override, and the site fallback policy is disabled by
+		// default; the wiring exists, but there is no active runtime influence.
+		$this->assertFalse( $result['fallback_active'] );
 
 		// The store really holds it.
 		$stored = Document::find( (int) $agent->id );
@@ -303,11 +304,31 @@ class ModelSettingsAbilitiesTest extends TestCase {
 
 		$this->assertFalse( is_wp_error( $result ) );
 		$this->assertSame( array( 'sibling:free', 'paid-tools' ), $result['fallback_models'] );
+		$this->assertFalse( $result['fallback_active'], 'site fallback disabled means stored candidates are inert.' );
 
 		// The store really holds it under the documented `fallback` metadata key,
 		// in the FallbackPolicy::merge_agent_override contract shape.
 		$stored = Document::find( (int) $agent->id );
 		$this->assertSame( array( 'sibling:free', 'paid-tools' ), $stored->metadata['fallback']['candidates'] );
+	}
+
+	public function test_set_agent_model_fallback_active_requires_enabled_site_policy() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->boot_abilities();
+		ModelSettings::set_fallback_policy( new FallbackPolicy( true, array( 'site-fallback' ), false ) );
+		$agent = $this->store_agent( 'fallback-active' );
+
+		$result = myc_test_execute_ability(
+			self::SET_AGENT_MODEL,
+			array(
+				'agent_id'        => (int) $agent->id,
+				'model_id'        => 'primary:free',
+				'fallback_models' => array( 'sibling:free' ),
+			)
+		);
+
+		$this->assertFalse( is_wp_error( $result ) );
+		$this->assertTrue( $result['fallback_active'] );
 	}
 
 	public function test_set_agent_model_without_fallback_models_leaves_output_key_absent() {

@@ -65,6 +65,12 @@ if ( ! function_exists( 'esc_html' ) ) {
 	}
 }
 
+if ( ! function_exists( '__' ) ) {
+	function __( $text, $domain = 'default' ) {
+		return (string) $text;
+	}
+}
+
 if ( ! function_exists( 'wp_parse_args' ) ) {
 	function wp_parse_args( $args, $defaults = array() ) {
 		return array_merge( (array) $defaults, (array) $args );
@@ -267,6 +273,10 @@ if ( ! class_exists( 'Myc_Test_Ability' ) ) {
 		}
 		public function get_input_schema() {
 			return $this->args['input_schema'] ?? array();
+		}
+		public function check_permissions( $input = null ) {
+			$callback = $this->args['permission_callback'] ?? null;
+			return is_callable( $callback ) ? $callback( $input ) : true;
 		}
 		/**
 		 * Mirror WP_Ability::execute(): fire wp_before_execute_ability, run the

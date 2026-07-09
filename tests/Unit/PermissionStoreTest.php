@@ -21,8 +21,9 @@ use WickedEvolutions\Mycelium\Core\PermissionStore;
 class PermissionStoreTest extends TestCase {
 
 	protected function setUp(): void {
-		global $_wp_options_store;
-		$_wp_options_store = array();
+		global $_wp_options_store, $_wp_registered_abilities;
+		$_wp_options_store       = array();
+		$_wp_registered_abilities = array();
 		unset( $GLOBALS['_wp_test_is_multisite'] );
 	}
 
@@ -215,6 +216,56 @@ class PermissionStoreTest extends TestCase {
 
 		$patched = $store->patch_permissions( $existing, $input );
 		$this->assertSame( false, $patched['_overrides']['fluent-crm/send-mail'] );
+	}
+
+	public function test_patch_maps_native_mycelium_slug_by_registered_category() {
+		$r = $this->build_registry();
+		$r->register( new Module( 'skills', array( 'categories' => array( 'skills' ), 'detection' => null ) ) );
+		$store    = new PermissionStore( $r );
+		$existing = $store->default_permissions();
+
+		wp_register_ability(
+			'mycelium/skills/create',
+			array(
+				'category'            => 'skills',
+				'execute_callback'    => static function () {},
+				'permission_callback' => static function () {
+					return true;
+				},
+				'meta'                => array(),
+			)
+		);
+
+		$input = array(
+			'skills'     => array( 'read' => '1', 'write' => '1' ),
+			'_overrides' => array( 'mycelium/skills/create' => '0' ),
+		);
+
+		$patched = $store->patch_permissions( $existing, $input );
+		$this->assertSame( false, $patched['_overrides']['mycelium/skills/create'] );
+
+		update_option( PermissionStore::OPTION, $patched );
+		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills/create', 'skills', 'write' ) );
+	}
+
+	public function test_patch_drops_existing_native_override_when_live_ability_map_is_absent() {
+		$r = $this->build_registry();
+		$r->register( new Module( 'skills', array( 'categories' => array( 'skills' ), 'detection' => null ) ) );
+		$store = new PermissionStore( $r );
+
+		$existing = $store->default_permissions();
+		$existing['_overrides'] = array(
+			'mycelium/skills/create' => false,
+			'content/update-post'    => false,
+		);
+
+		$patched = $store->patch_permissions(
+			$existing,
+			array( 'skills' => array( 'read' => '1', 'write' => '1' ) )
+		);
+
+		$this->assertArrayNotHasKey( 'mycelium/skills/create', $patched['_overrides'] ?? array() );
+		$this->assertSame( false, $patched['_overrides']['content/update-post'] );
 	}
 
 	// ── Unknown module is never silently write-enabled ────────────────────────

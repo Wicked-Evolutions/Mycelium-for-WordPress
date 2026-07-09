@@ -182,8 +182,9 @@ function abilities_kl_detect_caller_origin() {
  * domains in a single call (e.g. fluent/get-user-360, diagnostic/site-overview).
  *
  * Hybrid detection:
- *   1. Explicit annotation: if the ability's meta has a 'compiled' key, use it.
- *      Abilities annotated with meta.compiled => true/false get deterministic
+ *   1. Explicit annotation: if the ability's Mycelium extension meta has a
+ *      'compiled' key, use it. Abilities annotated with
+ *      meta.wicked_evolutions.compiled => true/false get deterministic
  *      classification regardless of response shape.
  *   2. Heuristic fallback: if no annotation, inspect the response structure.
  *      Response is considered compiled if it is an associative array/object
@@ -203,12 +204,9 @@ function abilities_kl_detect_caller_origin() {
 function abilities_kl_detect_is_compiled( $ability_name, $result ) {
 	// Priority 1: explicit annotation on the ability registration.
 	if ( function_exists( 'wp_get_ability' ) ) {
-		$ability = wp_get_ability( $ability_name );
-		if ( $ability && method_exists( $ability, 'get_meta' ) ) {
-			$meta = $ability->get_meta();
-			if ( is_array( $meta ) && array_key_exists( 'compiled', $meta ) ) {
-				return (bool) $meta['compiled'];
-			}
+		$meta = abilities_kl_get_wicked_evolutions_meta( $ability_name );
+		if ( array_key_exists( 'compiled', $meta ) ) {
+			return (bool) $meta['compiled'];
 		}
 	}
 
@@ -249,11 +247,11 @@ function abilities_kl_detect_is_compiled( $ability_name, $result ) {
 }
 
 /**
- * Read the ability's meta.replaces annotation, if set.
+ * Read the ability's Mycelium extension meta.replaces annotation, if set.
  *
  * Abilities can declare which wp-admin screen they replace via
- * meta.replaces => 'wp-admin/users.php' (or similar). Powers the
- * "admin panel is now optional" intelligence in the dashboard.
+ * meta.wicked_evolutions.replaces => 'wp-admin/users.php' (or similar).
+ * Powers the "admin panel is now optional" intelligence in the dashboard.
  *
  * Returns null if the annotation is absent, or if wp_get_ability is
  * unavailable (e.g. on very early hooks before registration).
@@ -265,12 +263,8 @@ function abilities_kl_get_replaced_surface( $ability_name ) {
 	if ( ! function_exists( 'wp_get_ability' ) ) {
 		return null;
 	}
-	$ability = wp_get_ability( $ability_name );
-	if ( ! $ability || ! method_exists( $ability, 'get_meta' ) ) {
-		return null;
-	}
-	$meta = $ability->get_meta();
-	if ( ! is_array( $meta ) || ! array_key_exists( 'replaces', $meta ) ) {
+	$meta = abilities_kl_get_wicked_evolutions_meta( $ability_name );
+	if ( ! array_key_exists( 'replaces', $meta ) ) {
 		return null;
 	}
 	// null/empty string stays null; actual string is stored as-is.
@@ -279,4 +273,29 @@ function abilities_kl_get_replaced_surface( $ability_name ) {
 		return null;
 	}
 	return is_string( $replaces ) ? $replaces : null;
+}
+
+/**
+ * Read the Mycelium namespaced registration-meta extension bucket.
+ *
+ * The governed keys compiled/replaces moved from top-level meta to
+ * meta['wicked_evolutions'] (issue #7 F1). This legacy helper follows the same
+ * rule as the kernel ActivityListener and deliberately ignores top-level keys.
+ *
+ * @param string $ability_name
+ * @return array
+ */
+function abilities_kl_get_wicked_evolutions_meta( $ability_name ) {
+	if ( ! function_exists( 'wp_get_ability' ) ) {
+		return array();
+	}
+	$ability = wp_get_ability( $ability_name );
+	if ( ! $ability || ! method_exists( $ability, 'get_meta' ) ) {
+		return array();
+	}
+	$meta = $ability->get_meta();
+	if ( ! is_array( $meta ) || ! isset( $meta['wicked_evolutions'] ) || ! is_array( $meta['wicked_evolutions'] ) ) {
+		return array();
+	}
+	return $meta['wicked_evolutions'];
 }

@@ -29,7 +29,7 @@ class SkillsAgentsSchemaTest extends TestCase {
 		return 0 === $rc && ! empty( $out );
 	}
 
-	public function test_thirty_three_native_abilities_emit() {
+	public function test_thirty_five_native_abilities_emit() {
 		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
 		$data = json_decode( (string) $json, true );
 
@@ -37,13 +37,15 @@ class SkillsAgentsSchemaTest extends TestCase {
 		// Stage 7c adds jobs/* (6) + chat/* (4); Stage B1 adds settings/* (2);
 		// the Stage B2 stitch adds 3 more settings/* (get-models,
 		// set-default-model, set-agent-model):
-		// 8 skills/* + 6 agents/* + 4 approvals/* + 6 jobs/* + 4 chat/* + 5 settings/* = 33.
-		$this->assertCount( 33, $data['abilities'] ?? array(), '8 skills + 6 agents + 4 approvals + 6 jobs + 4 chat + 5 settings = 33.' );
+		// Stage C7 adds abilities/* (2):
+		// 8 skills/* + 6 agents/* + 2 abilities/* + 4 approvals/* + 6 jobs/* + 4 chat/* + 5 settings/* = 35.
+		$this->assertCount( 35, $data['abilities'] ?? array(), '8 skills + 6 agents + 2 abilities + 4 approvals + 6 jobs + 4 chat + 5 settings = 35.' );
 
 		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
 		sort( $slugs );
 		$this->assertSame(
 			array(
+				'mycelium/abilities/call', 'mycelium/abilities/search',
 				'mycelium/agents/archive', 'mycelium/agents/create', 'mycelium/agents/get', 'mycelium/agents/list',
 				'mycelium/agents/resolve-scope', 'mycelium/agents/update',
 				'mycelium/approvals/grant', 'mycelium/approvals/list', 'mycelium/approvals/respond', 'mycelium/approvals/revoke',
@@ -110,15 +112,17 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertStringContainsString( 'RESULT: PASS', $joined );
 		// ZERO allowlist entries — new code gets none.
 		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// 49 schemas across 33 abilities: 28 native input_schemas (8 skills + 6
+		// 53 schemas across 35 abilities: 28 native input_schemas (8 skills + 6
 		// agents + 4 approvals + 6 jobs + 4 chat) + 11 read output_schemas (Slot
 		// 15 enrichment) + 4 B1 settings schemas (2 abilities x input AND output,
 		// born enriched) = 43 (arithmetic pre-verified by the external reviewer's
 		// scratch-merge of the full train), PLUS the Stage B2 stitch's 3 more
 		// settings/* abilities (get-models, set-default-model, set-agent-model),
 		// each ALSO born enriched with full input AND output schemas: +3 inputs
-		// +3 outputs = +6. 43 + 6 = 49.
-		$this->assertStringContainsString( 'schemas found: 49', $joined );
+		// +3 outputs = +6. 43 + 6 = 49. Stage C7 adds abilities/search and
+		// abilities/call, both born enriched with input AND output schemas: +4.
+		// 49 + 4 = 53.
+		$this->assertStringContainsString( 'schemas found: 53', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

@@ -15,8 +15,12 @@
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\Mycelium\Loop\WpAiClientProvider;
 use WickedEvolutions\Mycelium\Loop\PromptSpec;
+use WickedEvolutions\Mycelium\Loop\Chat\ChatSession;
+use WickedEvolutions\Mycelium\Loop\Jobs\JobRunner;
 use WickedEvolutions\Mycelium\Settings\FallbackPolicy;
+use WickedEvolutions\Mycelium\Settings\ModelSettings;
 use WickedEvolutions\Mycelium\Providers\ModelCatalog;
+use WickedEvolutions\Mycelium\Providers\ModelCatalogResult;
 
 /**
  * A spy standing in for the WordPress AI Client's Prompt_Builder. Records the model
@@ -82,7 +86,8 @@ if ( ! function_exists( 'wp_ai_client_prompt' ) ) {
 class WpAiClientProviderModelTest extends TestCase {
 
 	protected function setUp(): void {
-		global $_wp_transient_store;
+		global $_wp_options_store, $_wp_transient_store;
+		$_wp_options_store                     = array();
 		$_wp_transient_store                   = array();
 		WpAiClientSpyBuilder::$captured        = array( 'model_preference' => null, 'model_called' => false, 'model_config' => null, 'model_config_called' => false );
 		WpAiClientSpyBuilder::$result_override = null;
@@ -252,6 +257,120 @@ class WpAiClientProviderModelTest extends TestCase {
 		$this->assertFalse( WpAiClientSpyBuilder::$captured['model_config_called'] );
 	}
 
+	public function test_from_site_settings_merges_agent_fallback_override_into_runtime_policy() {
+		ModelSettings::set_fallback_policy( new FallbackPolicy( true, array( 'paid-tools' ), false ) );
+		$result = ModelCatalogResult::ok( ModelCatalog::normalize_rows( array(
+			array( 'provider_id' => 'openrouter', 'id' => 'primary:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'sibling:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'paid-tools', 'supported_options' => array( 'functionDeclarations' ), 'is_free' => false ),
+		) ) );
+		set_transient( ModelCatalog::TRANSIENT_KEY, $result->to_cache_array(), 3600 );
+
+		$agent = array(
+			'fallback' => array(
+				'candidates' => array( 'sibling:free' ),
+			),
+		);
+
+		$provider = WpAiClientProvider::from_site_settings( 'wp-ai-client', $agent );
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$this->assertTrue( WpAiClientSpyBuilder::$captured['model_config_called'], 'the merged per-agent candidates influence the provider request.' );
+		$custom = WpAiClientSpyBuilder::$captured['model_config']->getCustomOptions();
+		$this->assertSame(
+			array( 'primary:free', 'sibling:free' ),
+			$custom['models'],
+			'the agent candidate list wins over the site candidates while site guardrails still filter.'
+		);
+	}
+
+	public function test_agent_fallback_metadata_cannot_enable_disabled_site_fallback_or_free_to_paid() {
+		ModelSettings::set_fallback_policy( new FallbackPolicy( false, array(), false ) );
+		$result = ModelCatalogResult::ok( ModelCatalog::normalize_rows( array(
+			array( 'provider_id' => 'openrouter', 'id' => 'primary:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'paid-tools', 'supported_options' => array( 'functionDeclarations' ), 'is_free' => false ),
+		) ) );
+		set_transient( ModelCatalog::TRANSIENT_KEY, $result->to_cache_array(), 3600 );
+
+		$agent = array(
+			'fallback' => array(
+				'enabled'            => true,
+				'allow_free_to_paid' => true,
+				'candidates'         => array( 'paid-tools' ),
+			),
+		);
+
+		$provider = WpAiClientProvider::from_site_settings( 'wp-ai-client', $agent );
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$this->assertFalse(
+			WpAiClientSpyBuilder::$captured['model_config_called'],
+			'agent metadata may override candidates only; it must not enable fallback or allow free->paid.'
+		);
+	}
+
+	public function test_agent_fallback_metadata_cannot_allow_free_to_paid_when_site_disallows_it() {
+		ModelSettings::set_fallback_policy( new FallbackPolicy( true, array(), false ) );
+		$result = ModelCatalogResult::ok( ModelCatalog::normalize_rows( array(
+			array( 'provider_id' => 'openrouter', 'id' => 'primary:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'paid-tools', 'supported_options' => array( 'functionDeclarations' ), 'is_free' => false ),
+		) ) );
+		set_transient( ModelCatalog::TRANSIENT_KEY, $result->to_cache_array(), 3600 );
+
+		$agent = array(
+			'fallback' => array(
+				'allow_free_to_paid' => true,
+				'candidates'         => array( 'paid-tools' ),
+			),
+		);
+
+		$provider = WpAiClientProvider::from_site_settings( 'wp-ai-client', $agent );
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$this->assertFalse(
+			WpAiClientSpyBuilder::$captured['model_config_called'],
+			'agent metadata cannot relax the site-level free->paid guardrail.'
+		);
+	}
+
+	public function test_agent_fallback_models_alias_is_not_a_runtime_contract() {
+		ModelSettings::set_fallback_policy( new FallbackPolicy( true, array(), false ) );
+		$result = ModelCatalogResult::ok( ModelCatalog::normalize_rows( array(
+			array( 'provider_id' => 'openrouter', 'id' => 'primary:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'sibling:free', 'supported_options' => array( 'functionDeclarations' ) ),
+		) ) );
+		set_transient( ModelCatalog::TRANSIENT_KEY, $result->to_cache_array(), 3600 );
+
+		$provider = WpAiClientProvider::from_site_settings(
+			'wp-ai-client',
+			array( 'fallback' => array( 'models' => array( 'sibling:free' ) ) )
+		);
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$this->assertFalse(
+			WpAiClientSpyBuilder::$captured['model_config_called'],
+			'agent metadata only recognizes fallback.candidates; fallback.models would be lossy through AGENT.md.'
+		);
+	}
+
+	public function test_chat_session_live_provider_path_passes_agent_fallback_override() {
+		$provider = $this->live_surface_provider( new ChatSession(), array( 'fallback' => array( 'candidates' => array( 'sibling:free' ) ) ) );
+
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$custom = WpAiClientSpyBuilder::$captured['model_config']->getCustomOptions();
+		$this->assertSame( array( 'primary:free', 'sibling:free' ), $custom['models'] );
+	}
+
+	public function test_job_runner_live_provider_path_passes_agent_fallback_override() {
+		$provider = $this->live_surface_provider( new JobRunner(), array( 'fallback' => array( 'candidates' => array( 'sibling:free' ) ) ) );
+
+		$provider->generate( $this->spec( 'primary:free', array( 'content/get' ) ) );
+
+		$custom = WpAiClientSpyBuilder::$captured['model_config']->getCustomOptions();
+		$this->assertSame( array( 'primary:free', 'sibling:free' ), $custom['models'] );
+	}
+
 	// ── B2 / #28: served_model capture (the model that ACTUALLY served) ────────────────
 
 	public function test_served_model_is_captured_from_the_result_metadata() {
@@ -307,5 +426,33 @@ class WpAiClientProviderModelTest extends TestCase {
 		$provider = new WpAiClientProvider();
 		$result   = $provider->generate( $this->spec( 'primary:free' ) );
 		$this->assertSame( '', $result->served_model );
+	}
+
+	/**
+	 * Invoke the un-injected live-provider path on chat/job surfaces.
+	 *
+	 * The public methods need kl_documents fixtures; this pins the small provider
+	 * factory seam they share without turning a provider-routing assertion into a
+	 * chat/jobs storage integration test.
+	 *
+	 * @param object $surface ChatSession or JobRunner.
+	 * @param array  $agent
+	 * @return WpAiClientProvider
+	 */
+	private function live_surface_provider( $surface, array $agent ) {
+		ModelSettings::set_fallback_policy( new FallbackPolicy( true, array( 'paid-tools' ), false ) );
+		$result = ModelCatalogResult::ok( ModelCatalog::normalize_rows( array(
+			array( 'provider_id' => 'openrouter', 'id' => 'primary:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'sibling:free', 'supported_options' => array( 'functionDeclarations' ) ),
+			array( 'provider_id' => 'openrouter', 'id' => 'paid-tools', 'supported_options' => array( 'functionDeclarations' ), 'is_free' => false ),
+		) ) );
+		set_transient( ModelCatalog::TRANSIENT_KEY, $result->to_cache_array(), 3600 );
+
+		$provider = ( function ( array $metadata ) {
+			return $this->provider( $metadata );
+		} )->call( $surface, $agent );
+
+		$this->assertInstanceOf( WpAiClientProvider::class, $provider );
+		return $provider;
 	}
 }

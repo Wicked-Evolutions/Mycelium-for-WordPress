@@ -18,8 +18,9 @@
  *     permission_defaults knowledge entry;
  *   - the namespaced Registrar compat shim registers under the `knowledge`
  *     category through the one kernel Registrar, namespaces compiled/replaces;
- *   - the moved ability files register the 27 knowledge slugs under the
- *     `knowledge` category in Phase 2 (gated on Schema::tables_exist());
+	 *   - the moved ability files register the 27 alpha knowledge slugs plus C7's
+	 *     read-only memory-discovery addition under the `knowledge` category in
+	 *     Phase 2 (gated on Schema::tables_exist());
  *   - the kl_activity/kl_boundary TableSink implements the Stage 1 Sink interface
  *     (the issue #6 seam closing — a sink, not a second listener).
  *
@@ -56,6 +57,11 @@ final class KnowledgeLayerMoveTest extends TestCase {
 		'knowledge/resource-site-state', 'knowledge/restore-revision',
 		'knowledge/search', 'knowledge/unassign-tags', 'knowledge/update',
 		'knowledge/update-session', 'knowledge/update-tag',
+	);
+
+	/** Post-move Mycelium additions to the knowledge category. */
+	private const MYCELIUM_KNOWLEDGE_ADDITIONS = array(
+		'knowledge/discover-memory',
 	);
 
 	private static $captured_module_actions = array();
@@ -188,9 +194,9 @@ final class KnowledgeLayerMoveTest extends TestCase {
 		$this->assertArrayNotHasKey( 'replaces', $meta, 'replaces must NOT be a top-level meta key.' );
 	}
 
-	// ── the moved ability files register the 27 slugs ──────────────────────────
+	// ── the moved ability files register the 27 slugs plus C7 additions ─────────
 
-	public function test_moved_files_register_the_27_knowledge_slugs(): void {
+	public function test_moved_files_register_the_knowledge_slugs_and_c7_additions(): void {
 		global $_wp_registered_abilities, $wpdb;
 		$_wp_registered_abilities = array();
 
@@ -209,9 +215,7 @@ final class KnowledgeLayerMoveTest extends TestCase {
 			}
 		};
 
-		require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Schema.php';
-		require_once MYCELIUM_PATH . 'includes/abilities/knowledge-loader.php';
-		mycelium_load_knowledge_abilities( new SiblingGuard() );
+		$this->load_knowledge_ability_actions();
 		do_action( 'wp_abilities_api_init' );
 
 		$registered = array_keys( $_wp_registered_abilities );
@@ -220,19 +224,58 @@ final class KnowledgeLayerMoveTest extends TestCase {
 		} ) );
 		sort( $knowledge );
 
-		$expected = self::KNOWLEDGE_SLUGS;
+		$expected = array_merge( self::KNOWLEDGE_SLUGS, self::MYCELIUM_KNOWLEDGE_ADDITIONS );
 		sort( $expected );
 		$this->assertSame( $expected, $knowledge,
-			'The moved files must register exactly the 27 byte-faithful knowledge slugs.' );
+			'The moved files must register the 27 byte-faithful knowledge slugs plus explicit Mycelium knowledge additions.' );
 
 		// Every one under the `knowledge` category.
-		foreach ( self::KNOWLEDGE_SLUGS as $slug ) {
-			$this->assertSame( 'knowledge', $_wp_registered_abilities[ $slug ]['category'],
-				"Slug {$slug} must register under the knowledge category." );
+			foreach ( $expected as $slug ) {
+				$this->assertSame( 'knowledge', $_wp_registered_abilities[ $slug ]['category'],
+					"Slug {$slug} must register under the knowledge category." );
+			}
+			$this->assertTrue( (bool) $_wp_registered_abilities['knowledge/discover-memory']['meta']['annotations']['readonly'] );
+			$this->assertSame( array( 'type' => 'object' ), $_wp_registered_abilities['knowledge/discover-memory']['input_schema'],
+				'No-arg C7 discovery ability must omit an empty properties map so JSON emits properties as an object nowhere.' );
 		}
+
+	public function test_memory_discovery_ability_returns_read_only_annotations(): void {
+		global $_wp_registered_abilities, $wpdb;
+		$_wp_registered_abilities = array();
+
+		$wpdb = new class() {
+			public $prefix = 'wp_';
+			public function prepare( $q, ...$a ) {
+				foreach ( $a as $x ) {
+					$q = preg_replace( '/%s/', (string) $x, $q, 1 );
+				}
+				return $q;
+			}
+			public function get_var( $q ) {
+				return preg_match( '/LIKE\s+(\S+)$/', (string) $q, $m ) ? $m[1] : null;
+			}
+		};
+
+		$this->load_knowledge_ability_actions();
+		do_action( 'wp_abilities_api_init' );
+
+		$out     = wp_get_ability( 'knowledge/discover-memory' )->execute();
+		$classes = array_column( $out['classes'], null, 'class' );
+
+		$this->assertTrue( $out['read_only'] );
+		$this->assertSame( 'canonical', $classes['site_state']['authority_tier'] );
+		$this->assertContains( 'agent_inferred', $out['source_types'] );
+		$this->assertSame( array( 'kl_observations' ), $classes['observations']['backing'] );
 	}
 
 	// ── the TableSink closes the issue #6 seam ──────────────────────────────────
+
+	private function load_knowledge_ability_actions(): void {
+		require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/Schema.php';
+		require MYCELIUM_PATH . 'includes/abilities/knowledge-abilities.php';
+		require MYCELIUM_PATH . 'includes/abilities/knowledge-layer-abilities.php';
+		require MYCELIUM_PATH . 'includes/abilities/knowledge-tag-abilities.php';
+	}
 
 	public function test_table_sink_implements_the_kernel_sink_interface(): void {
 		require_once MYCELIUM_PATH . 'src/AbilitiesForAI/Knowledge/BoundaryEventLogger.php';

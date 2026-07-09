@@ -44,6 +44,57 @@ final class MemoryClassesTest extends TestCase {
 		);
 	}
 
+	public function test_discovery_exposes_read_only_authority_and_source_axes(): void {
+		$lens      = new MemoryClasses();
+		$discovery = $lens->discovery();
+
+		$this->assertTrue( $discovery['read_only'] );
+		$this->assertSame( array( 'low', 'medium', 'high', 'canonical' ), $discovery['authority_tiers'] );
+		$this->assertContains( 'user_asserted', $discovery['source_types'] );
+		$this->assertContains( 'agent_inferred', $discovery['source_types'] );
+		$this->assertContains( 'diagnostic', $discovery['source_types'] );
+
+		$classes = array_column( $discovery['classes'], null, 'class' );
+		$this->assertSame( 'high', $classes['episodic']['authority_tier'] );
+		$this->assertSame( 'medium', $classes['semantic']['authority_tier'] );
+		$this->assertSame( 'medium', $classes['observations']['authority_tier'] );
+		$this->assertSame( 'canonical', $classes['site_state']['authority_tier'] );
+		$this->assertSame( array( 'kl_documents' ), $classes['site_state']['backing'] );
+	}
+
+	public function test_item_annotations_are_derived_without_writes(): void {
+		$GLOBALS['wpdb'] = $this->wpdb_write_guard( $this );
+		$lens            = new MemoryClasses();
+
+		$this->assertSame(
+			array(
+				'memory_class'   => 'semantic',
+				'authority_tier' => 'canonical',
+				'source_type'    => 'plugin_seeded',
+				'source'         => 'locked',
+				'read_only'      => true,
+			),
+			$lens->annotate_item( 'semantic', (object) array( 'locked' => true ) )
+		);
+		$this->assertSame( 'user_asserted', $lens->annotate_item( 'semantic', array( 'source' => 'operator' ) )['source_type'] );
+		$this->assertSame( 'agent_inferred', $lens->annotate_item( 'semantic', array( 'source' => 'ai' ) )['source_type'] );
+		$this->assertSame( 'diagnostic', $lens->annotate_item( 'observations', array( 'source_diagnostic' => 'site-health' ) )['source_type'] );
+		$this->assertSame( 'canonical', $lens->annotate_item( 'site_state', array() )['authority_tier'] );
+	}
+
+	public function test_conflict_rule_prefers_canonical_plugin_seeded_over_user_source(): void {
+		$lens = new MemoryClasses();
+
+		$annotation = $lens->annotate_item( 'semantic', array(
+			'locked' => true,
+			'source' => 'operator',
+		) );
+
+		$this->assertSame( 'canonical', $annotation['authority_tier'] );
+		$this->assertSame( 'plugin_seeded', $annotation['source_type'] );
+		$this->assertSame( 'operator', $annotation['source'] );
+	}
+
 	// ── read-only-first: absent tables degrade to empty, no query ──────────────
 
 	public function test_unavailable_when_tables_absent(): void {
@@ -77,6 +128,8 @@ final class MemoryClassesTest extends TestCase {
 		// returns one synthetic row for the bounded SELECT).
 		$this->assertCount( 1, $out['activity'] );
 		$this->assertSame( 'content/list-posts', $out['activity'][0]->ability_name );
+		$this->assertSame( 'high', $out['activity'][0]->memory_annotation['authority_tier'] );
+		$this->assertSame( 'system_observed', $out['activity'][0]->memory_annotation['source_type'] );
 	}
 
 	public function test_semantic_reads_documents_and_tags(): void {

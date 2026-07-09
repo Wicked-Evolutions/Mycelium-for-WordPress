@@ -48,6 +48,8 @@ if ( ! function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 		$dir = MYCELIUM_PATH . 'includes/abilities/';
 		require_once $dir . 'skills-abilities.php';
 		require_once $dir . 'agents-abilities.php';
+		// Stage C7 — ability-layer discovery + governed call wrapper.
+		require_once $dir . 'ability-discovery-abilities.php';
 		// Stage 7b — the operator surface for the approvals-with-memory gate.
 		require_once $dir . 'approvals-abilities.php';
 		// Stage 7c — the TurnEngine surfaces: scheduled jobs + the cockpit chat door.

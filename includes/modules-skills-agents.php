@@ -96,6 +96,32 @@ add_action(
 			)
 		);
 
+		// Abilities — the Stage C7 ability-layer discovery/call pair. The search
+		// ability is read-only discovery over the live registry; the call ability
+		// is a governed wrapper recognized by TurnEngine as a meta-dispatcher, so
+		// agents still pass through scope + approval before execution.
+		$registry->register(
+			new Module(
+				'abilities',
+				array(
+					'label'         => 'Abilities',
+					'vendor'        => 'Wicked Evolutions',
+					'ecosystem'     => 'wordpress-core',
+					'product_type'  => 'core',
+					'detection'     => null,
+					'capability'    => 'manage_options',
+					'tier'          => 'free',
+					'categories'    => array( 'abilities' ),
+					'category_args' => array(
+						'abilities' => array(
+							'label'       => 'Abilities',
+							'description' => 'Discover and call registered WordPress abilities through Mycelium-native control-plane tools. Calls made by agents are governed by TurnEngine scope and approval gates before execution.',
+						),
+					),
+				)
+			)
+		);
+
 		// Approvals — the operator surface for the approvals-with-memory gate
 		// (Stage 7b — issue #21). Remembered allow/deny decisions stored as
 		// approval-grant documents over kl_documents (no new tables). Same

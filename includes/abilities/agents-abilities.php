@@ -189,6 +189,8 @@ add_action(
 						),
 						'max_turns'         => array( 'type' => 'integer', 'description' => 'Budget placeholder — max turns (enforcement is Arc 3).' ),
 						'max_cost'          => array( 'type' => 'number', 'description' => 'Budget placeholder — max cost (enforcement is Arc 3).' ),
+						'max_tool_calls'    => array( 'type' => 'integer', 'description' => 'Budget placeholder — maximum dispatched tool calls.' ),
+						'max_wall_seconds'  => array( 'type' => 'number', 'description' => 'Budget placeholder — maximum wall-clock seconds.' ),
 						'wp_user_binding'   => array( 'type' => 'integer', 'description' => 'Optional WordPress user ID this agent acts as (see the Stage 6 design note).' ),
 						'provenance'        => array( 'type' => 'string', 'description' => 'bundled | user | agent-created | hub. Default: user.' ),
 					),
@@ -366,7 +368,7 @@ if ( ! function_exists( 'mycelium_agent_compose_md' ) ) {
 		if ( array_key_exists( 'role', $input ) ) {
 			$fm['role'] = $input['role'];
 		}
-		foreach ( array( 'allowed_abilities', 'denied_abilities', 'assigned_skills', 'approval_policy', 'model', 'max_turns', 'max_cost', 'surfaces', 'provenance', 'wp_user_binding' ) as $key ) {
+		foreach ( array( 'allowed_abilities', 'denied_abilities', 'assigned_skills', 'approval_policy', 'model', 'max_turns', 'max_cost', 'max_tool_calls', 'max_wall_seconds', 'surfaces', 'provenance', 'wp_user_binding' ) as $key ) {
 			if ( array_key_exists( $key, $input ) ) {
 				$fm[ $key ] = $input[ $key ];
 			}

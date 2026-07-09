@@ -22,6 +22,7 @@ use WickedEvolutions\AbilitiesForAI\Knowledge\Revision;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Schema;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Search\Fulltext_Search_Provider;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Search\KL_Search_Provider;
+use WickedEvolutions\Mycelium\Memory\MemoryClasses;
 
 /**
  * Register abilities only if Knowledge Layer tables exist.
@@ -35,6 +36,19 @@ add_action( 'wp_abilities_api_init', function() {
 	$reg = new Registrar( 'knowledge', 'manage_options' );
 
 	// ─── Documents ────────────────────────────────────────────
+
+	$reg->read( 'knowledge/discover-memory', array(
+		'label'        => 'Discover Memory Classes',
+		'compiled'     => false,
+		'replaces'     => 'admin.php?page=abilities-for-ai-knowledge',
+		'description'  => 'Read-only discovery for Mycelium memory classes, authority tiers, and source-type annotations.',
+		'input_schema' => array(
+			'type' => 'object',
+		),
+		'callback'     => function() {
+			return ( new MemoryClasses() )->discovery();
+		},
+	) );
 
 	$reg->read( 'knowledge/list', array(
 		'label'        => 'List Knowledge Documents',

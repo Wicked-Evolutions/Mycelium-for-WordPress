@@ -65,6 +65,8 @@ class SkillsAgentsModulesTest extends TestCase {
 		// Stage 7c adds jobs + chat to the same manifest.
 		$this->assertArrayHasKey( 'jobs', $all );
 		$this->assertArrayHasKey( 'chat', $all );
+		// Stage C7 adds the ability-layer discovery/call module.
+		$this->assertArrayHasKey( 'abilities', $all );
 	}
 
 	public function test_module_count_grows_for_the_native_surfaces() {
@@ -72,13 +74,15 @@ class SkillsAgentsModulesTest extends TestCase {
 		$slugs    = array_keys( $registry->all() );
 
 		// 22 core + 13 fluent + 1 fluent-cross + 4 suites + 1 knowledge = 41 baseline,
-		// + skills + agents (Stage 6) + approvals (Stage 7b) + jobs + chat (Stage 7c) = 46.
+		// + skills + agents (Stage 6) + approvals (Stage 7b) + jobs + chat (Stage 7c)
+		// + abilities (Stage C7) = 47.
+		$this->assertContains( 'abilities', $slugs );
 		$this->assertContains( 'skills', $slugs );
 		$this->assertContains( 'agents', $slugs );
 		$this->assertContains( 'approvals', $slugs );
 		$this->assertContains( 'jobs', $slugs );
 		$this->assertContains( 'chat', $slugs );
-		$this->assertSame( 46, count( $slugs ), 'Real module count is 41 + skills + agents + approvals + jobs + chat = 46.' );
+		$this->assertSame( 47, count( $slugs ), 'Real module count is 41 + skills + agents + approvals + jobs + chat + abilities = 47.' );
 	}
 
 	public function test_both_new_categories_register_in_phase_one() {
@@ -89,6 +93,7 @@ class SkillsAgentsModulesTest extends TestCase {
 		$this->assertContains( 'approvals', $cats );
 		$this->assertContains( 'jobs', $cats );
 		$this->assertContains( 'chat', $cats );
+		$this->assertContains( 'abilities', $cats );
 	}
 
 	public function test_permission_store_derives_defaults_for_both_new_modules() {
@@ -102,13 +107,16 @@ class SkillsAgentsModulesTest extends TestCase {
 		// module. No READ_ONLY_MODULES entry, so they get the non-read-only default.
 		$this->assertArrayHasKey( 'skills', $defaults );
 		$this->assertArrayHasKey( 'agents', $defaults );
+		$this->assertArrayHasKey( 'abilities', $defaults );
 		$this->assertArrayHasKey( 'approvals', $defaults );
 		$this->assertSame( array( 'read' => true, 'write' => true, 'delete' => false ), $defaults['skills'] );
 		$this->assertSame( array( 'read' => true, 'write' => true, 'delete' => false ), $defaults['agents'] );
+		$this->assertSame( array( 'read' => true, 'write' => true, 'delete' => false ), $defaults['abilities'] );
 		$this->assertSame( array( 'read' => true, 'write' => true, 'delete' => false ), $defaults['approvals'] );
 
 		$this->assertContains( 'skills', $store->known_modules() );
 		$this->assertContains( 'agents', $store->known_modules() );
+		$this->assertContains( 'abilities', $store->known_modules() );
 		$this->assertContains( 'approvals', $store->known_modules() );
 	}
 
@@ -126,14 +134,17 @@ class SkillsAgentsModulesTest extends TestCase {
 		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents/get', 'agents', 'read' ) );
 		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents/create', 'agents', 'write' ) );
 		$this->assertFalse( $store->is_ability_enabled( 'mycelium/agents/archive', 'agents', 'delete' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities/search', 'abilities', 'read' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities/call', 'abilities', 'write' ) );
 	}
 
 	public function test_category_to_module_map_includes_new_categories() {
 		$store = new PermissionStore( $this->full_registry() );
 		$map   = $store->category_to_module_map();
-		// skills + agents + approvals: category slug == module slug (Mycelium-native).
+		// skills + agents + abilities + approvals: category slug == module slug (Mycelium-native).
 		$this->assertSame( 'skills', $map['skills'] );
 		$this->assertSame( 'agents', $map['agents'] );
+		$this->assertSame( 'abilities', $map['abilities'] );
 		$this->assertSame( 'approvals', $map['approvals'] );
 	}
 }

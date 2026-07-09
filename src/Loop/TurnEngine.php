@@ -55,6 +55,9 @@ defined( 'ABSPATH' ) || exit;
 
 final class TurnEngine {
 
+	const TOOL_MESSAGE_MAX_BYTES    = 12000;
+	const TOOL_MESSAGE_STRING_BYTES = 4096;
+
 	/**
 	 * Run the agent loop for an objective.
 	 *
@@ -71,6 +74,7 @@ final class TurnEngine {
 		$objective  = (string) $objective;
 		$agent_slug = (string) ( $agent['name'] ?? '' );
 		$trace      = new TurnTrace( $ctx->sink, $ctx->session_id );
+		$run_started = microtime( true );
 
 		// Resolved scope: deny-wins, wildcards expanded against the live registry.
 		// The live category resolver (issue #35) lets `category/*` wildcards resolve
@@ -91,7 +95,12 @@ final class TurnEngine {
 		// a frontend agent never even reaches the model. The non-frontend path is
 		// untouched. This narrows scope COMPUTATION only; the engine's
 		// scope -> approval -> execute ordering is unchanged.
-		if ( $this->is_frontend_surface( $agent ) ) {
+		$is_frontend_surface = $this->is_frontend_run( $agent, $ctx );
+		$trace->record_event( 'started', array(
+			'agent_slug'  => $agent_slug,
+			'run_surface' => '' !== (string) $ctx->run_surface ? (string) $ctx->run_surface : ( $is_frontend_surface ? 'frontend' : 'inferred' ),
+		) );
+		if ( $is_frontend_surface ) {
 			$resolved_scope = VisitorScope::harden(
 				$resolved_scope,
 				$this->annotations_for_slugs( $resolved_scope )
@@ -107,10 +116,15 @@ final class TurnEngine {
 				'The configured AI provider is not available in this environment.',
 				array( 'status' => 503 )
 			);
-			return $this->finish( $ctx, $trace, $agent_slug, $objective, TurnResult::PROVIDER_UNAVAILABLE, '', array(), array(), $error );
+			$trace->record_event( 'error', array(
+				'agent_slug'  => $agent_slug,
+				'error_code'  => $error->get_error_code(),
+				'run_surface' => (string) $ctx->run_surface,
+			), $this->ms_since( $run_started ) );
+			return $this->finish( $ctx, $trace, $agent_slug, $objective, TurnResult::PROVIDER_UNAVAILABLE, '', array(), array(), $error, array(), null, $is_frontend_surface );
 		}
 
-		$system   = $this->assemble_system( $agent, $ctx );
+		$system   = $this->assemble_system( $agent, $ctx, $is_frontend_surface );
 		$messages = array( array( 'role' => 'user', 'content' => $objective ) );
 
 		$executed    = array();
@@ -141,7 +155,7 @@ final class TurnEngine {
 			$turns_taken++;
 			$turn_start = microtime( true );
 
-			$spec   = new PromptSpec( $system, $messages, $resolved_scope, $resolved_model );
+			$spec = new PromptSpec( $system, $ctx->compactor->compact( $messages ), $resolved_scope, $resolved_model );
 			// A run with no resolved model errors BEFORE any model call (never a silent
 			// auto-select) — the same typed-error path a provider error takes, so it
 			// records the turn + returns the error. Otherwise call the model as before.
@@ -179,6 +193,10 @@ final class TurnEngine {
 					$error_record['status'] = $error_data['status'];
 				}
 				$trace->record_turn( $error_record );
+				$trace->record_event( 'error', array(
+					'turn'       => $turns_taken,
+					'error_code' => $result->error->get_error_code(),
+				), $this->ms_since( $turn_start ) );
 				break;
 			}
 
@@ -194,60 +212,111 @@ final class TurnEngine {
 			$turn_requested = array();
 			$turn_executed  = array();
 			$turn_denials   = array();
-
 			foreach ( $result->tool_calls as $call ) {
 				$turn_requested[] = $call->ability;
-				$session          = array(
-					'session_id' => $ctx->session_id,
-					'agent_slug' => $agent_slug,
-					'executed'   => $executed, // executed-so-far, for precondition rules.
-				);
-				$dispatch = $this->dispatch( $call, $scope_index, $ctx, $agent, $session );
+			}
 
-				if ( ! $dispatch['executed'] ) {
-					$denial_record = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'] );
-					// An execution error / gate detail carries WHY into the trace and
-					// transcript record, and the model is told.
-					if ( isset( $dispatch['detail'] ) && '' !== (string) $dispatch['detail'] ) {
-						$denial_record['detail'] = (string) $dispatch['detail'];
-					}
-					$turn_denials[] = $denial_record;
-					$denials[]      = array_merge( $denial_record, array( 'turn' => $turns_taken ) );
-					// Feed the denial back so the model can adapt (it is told why).
-					$feedback = array( 'denied' => true, 'reason' => $dispatch['reason'] );
-					if ( isset( $denial_record['detail'] ) ) {
-						$feedback['detail'] = $denial_record['detail'];
-					}
-					$messages[] = array(
-						'role'    => 'tool',
-						'content' => $this->tool_message( $call, $feedback ),
-					);
-
-					// A DEFER is a RESUMABLE PAUSE: record the pending action and
-					// suspend the run. The conversation up to here is preserved in the
-					// transcript; once an operator records an allow grant, re-running
-					// the engine for this session lets the remembered allow short-
-					// circuit the DEFER (the resume path). A DENY (remembered or
-					// policy/precondition) is NOT a pause — the loop continues past it.
-					if ( ! empty( $dispatch['deferred'] ) ) {
-						$pending = array(
-							'ability' => $call->ability,
-							'args'    => $call->args,
-							'call_id' => $call->call_id,
-							'turn'    => $turns_taken,
-							'reason'  => $dispatch['reason'],
-						);
-						$outcome = TurnResult::PAUSED;
-					}
-					continue;
+			$budget_exhausted_before_tools = false;
+			if ( ! $ctx->budget->can_continue( $turns_taken ) ) {
+				$reason = (string) $ctx->budget->exhausted_reason();
+				if ( TurnResult::MAX_TURNS !== $reason ) {
+					$outcome                       = $this->budget_outcome( $ctx->budget );
+					$budget_exhausted_before_tools = true;
 				}
+			}
 
-				$turn_executed[] = $call->ability;
-				$executed[]      = $call->ability;
-				$messages[]      = array(
-					'role'    => 'tool',
-					'content' => $this->tool_message( $call, array( 'result' => $dispatch['result'] ) ),
-				);
+			if ( ! $budget_exhausted_before_tools ) {
+				foreach ( $result->tool_calls as $call ) {
+					$session = array(
+						'session_id' => $ctx->session_id,
+						'agent_slug' => $agent_slug,
+						'executed'   => $executed, // executed-so-far, for precondition rules.
+					);
+					$trace->record_event( 'tool_call', array(
+						'turn'    => $turns_taken,
+						'ability' => $call->ability,
+					) );
+					$dispatch_started = microtime( true );
+					$dispatch         = $this->dispatch( $call, $scope_index, $ctx, $agent, $session );
+					$dispatch_ms      = $this->ms_since( $dispatch_started );
+
+					if ( ! $dispatch['executed'] ) {
+						$denial_record = array( 'ability' => $call->ability, 'reason' => $dispatch['reason'] );
+						if ( isset( $dispatch['target_ability'] ) && '' !== (string) $dispatch['target_ability'] ) {
+							$denial_record['target_ability'] = (string) $dispatch['target_ability'];
+						}
+						// An execution error / gate detail carries WHY into the trace and
+						// transcript record, and the model is told.
+						if ( isset( $dispatch['detail'] ) && '' !== (string) $dispatch['detail'] ) {
+							$denial_record['detail'] = (string) $dispatch['detail'];
+						}
+						$turn_denials[] = $denial_record;
+						$denials[]      = array_merge( $denial_record, array( 'turn' => $turns_taken ) );
+						// Feed the denial back so the model can adapt (it is told why).
+						$feedback = array( 'denied' => true, 'reason' => $dispatch['reason'] );
+						if ( isset( $denial_record['detail'] ) ) {
+							$feedback['detail'] = $denial_record['detail'];
+						}
+						$messages[] = array(
+							'role'    => 'tool',
+							'content' => $this->tool_message( $call, $feedback ),
+						);
+
+						// A DEFER is a RESUMABLE PAUSE: record the pending action and
+						// suspend the run. The conversation up to here is preserved in the
+						// transcript; once an operator records an allow grant, re-running
+						// the engine for this session lets the remembered allow short-
+						// circuit the DEFER (the resume path). A DENY (remembered or
+						// policy/precondition) is NOT a pause — the loop continues past it.
+						if ( ! empty( $dispatch['deferred'] ) ) {
+							$trace->record_event( 'approval_required', array(
+								'turn'    => $turns_taken,
+								'ability' => $call->ability,
+								'reason'  => $dispatch['reason'],
+							), $dispatch_ms );
+							$pending = array(
+								'ability' => (string) ( $dispatch['target_ability'] ?? $call->ability ),
+								'args'    => isset( $dispatch['target_args'] ) && is_array( $dispatch['target_args'] ) ? $dispatch['target_args'] : $call->args,
+								'call_id' => $call->call_id,
+								'turn'    => $turns_taken,
+								'reason'  => $dispatch['reason'],
+							);
+							$outcome = TurnResult::PAUSED;
+						}
+						$trace->record_event( 'tool_result', array(
+							'turn'    => $turns_taken,
+							'ability' => $call->ability,
+							'status'  => 'denied',
+							'reason'  => $dispatch['reason'],
+						), $dispatch_ms );
+						$this->meter_tool_call( $ctx->budget, $call, $dispatch, $dispatch_ms, $turns_taken );
+						if ( TurnResult::PAUSED === $outcome ) {
+							break;
+						}
+						if ( ! $ctx->budget->can_continue( $turns_taken ) ) {
+							$outcome = $this->budget_outcome( $ctx->budget );
+							break;
+						}
+						continue;
+					}
+
+					$turn_executed[] = $call->ability;
+					$executed[]      = $call->ability;
+					$messages[]      = array(
+						'role'    => 'tool',
+						'content' => $this->tool_message( $call, array( 'result' => $dispatch['result'] ) ),
+					);
+					$trace->record_event( 'tool_result', array(
+						'turn'    => $turns_taken,
+						'ability' => $call->ability,
+						'status'  => 'executed',
+					), $dispatch_ms );
+					$this->meter_tool_call( $ctx->budget, $call, $dispatch, $dispatch_ms, $turns_taken );
+					if ( ! $ctx->budget->can_continue( $turns_taken ) ) {
+						$outcome = $this->budget_outcome( $ctx->budget );
+						break;
+					}
+				}
 			}
 
 			// ADDITIVE trace metadata (A2): the engine-resolved model — model_id() is
@@ -284,6 +353,10 @@ final class TurnEngine {
 				break;
 			}
 
+			if ( $budget_exhausted_before_tools ) {
+				break;
+			}
+
 			// A final result (text, no tool calls) completes the run.
 			if ( $result->is_final() ) {
 				$final_text = $result->text;
@@ -306,6 +379,10 @@ final class TurnEngine {
 		}
 
 		$activity_ids = $this->activity_ids_since( $activity_lo );
+		$trace->record_event( $this->terminal_event_name( $outcome ), array(
+			'agent_slug' => $agent_slug,
+			'outcome'    => $outcome,
+		), $this->ms_since( $run_started ) );
 
 		return $this->finish(
 			$ctx,
@@ -318,7 +395,8 @@ final class TurnEngine {
 			$denials,
 			$run_error,
 			$activity_ids,
-			$pending
+			$pending,
+			$is_frontend_surface
 		);
 	}
 
@@ -347,29 +425,42 @@ final class TurnEngine {
 			return array( 'executed' => false, 'reason' => 'unknown_ability', 'result' => null );
 		}
 
-		// 3. Approval gate. The gate composes (7b): remembered grants, precondition
+		// 3. Meta-dispatchers are transport wrappers. Preflight their inner target
+		// through the SAME scope + approval gates before the wrapper can execute, so
+		// granting a dispatcher never widens the agent's real ability scope.
+		$inner_calls = $this->meta_dispatch_inner_calls( $call );
+		if ( ! empty( $inner_calls ) ) {
+			$chain_guard = $this->guard_meta_dispatch_chain( $call, $scope_index, $ctx, $agent, $session );
+			if ( null !== $chain_guard ) {
+				return $chain_guard;
+			}
+		}
+
+		// 4. Approval gate. The gate composes (7b): remembered grants, precondition
 		// rules, then the agent's approval_policy vs the ability's annotations. The
 		// ENGINE'S ORDERING is unchanged (scope -> approval -> execute) — the gate
 		// fills only the decision. A DEFER is a resumable PAUSE (the caller suspends
 		// the run with the pending action recorded); a DENY is a recorded denial the
 		// loop continues past.
-		$annotations = $this->annotations_of( $ability );
-		$decision    = $ctx->approval_gate->decide( $call, $annotations, $agent, $session );
-		if ( ApprovalGate::ALLOW !== $decision ) {
-			// A gate that reports a specific reason (PolicyApprovalGate::last_reason)
-			// gives a precise typed denial; the base interface only returns the enum,
-			// so fall back to the generic reason for any other ApprovalGate.
-			$specific = $this->gate_reason( $ctx->approval_gate, $decision );
-			return array(
-				'executed' => false,
-				'reason'   => $specific['reason'],
-				'detail'   => $specific['detail'],
-				'deferred' => ( ApprovalGate::DEFER === $decision ),
-				'result'   => null,
-			);
+		if ( empty( $inner_calls ) ) {
+			$annotations = $this->annotations_of( $ability );
+			$decision    = $ctx->approval_gate->decide( $call, $annotations, $agent, $session );
+			if ( ApprovalGate::ALLOW !== $decision ) {
+				// A gate that reports a specific reason (PolicyApprovalGate::last_reason)
+				// gives a precise typed denial; the base interface only returns the enum,
+				// so fall back to the generic reason for any other ApprovalGate.
+				$specific = $this->gate_reason( $ctx->approval_gate, $decision );
+				return array(
+					'executed' => false,
+					'reason'   => $specific['reason'],
+					'detail'   => $specific['detail'],
+					'deferred' => ( ApprovalGate::DEFER === $decision ),
+					'result'   => null,
+				);
+			}
 		}
 
-		// 4. Execute THROUGH the registry — the only execution path. The kernel
+		// 5. Execute THROUGH the registry — the only execution path. The kernel
 		// ActivityListener fires inside execute(), capturing the inside door.
 		//
 		// A throwing tool (RuntimeException, TypeError, any \Throwable) is caught
@@ -393,6 +484,181 @@ final class TurnEngine {
 		return array( 'executed' => true, 'reason' => 'executed', 'result' => $result );
 	}
 
+	/**
+	 * Extract the inner ability target for known adapter meta-dispatchers.
+	 *
+	 * @param ToolCall $call Outer tool call.
+	 * @return ToolCall[]
+	 */
+	private function meta_dispatch_inner_calls( ToolCall $call ) {
+		if ( 'mcp-adapter/execute-ability' === $call->ability ) {
+			$target = $this->ability_name_from_tool_name( (string) ( $call->args['ability_name'] ?? '' ) );
+			if ( '' === $target ) {
+				return array();
+			}
+			$params = isset( $call->args['parameters'] ) && is_array( $call->args['parameters'] )
+				? $call->args['parameters']
+				: array();
+			return array( new ToolCall( $target, $params, $call->call_id . ':inner' ) );
+		}
+
+		if ( 'mycelium/abilities/call' === $call->ability ) {
+			$target = $this->ability_name_from_tool_name( (string) ( $call->args['ability_name'] ?? '' ) );
+			if ( '' === $target ) {
+				return array();
+			}
+			$params = isset( $call->args['parameters'] ) && is_array( $call->args['parameters'] )
+				? $call->args['parameters']
+				: array();
+			return array( new ToolCall( $target, $params, $call->call_id . ':inner' ) );
+		}
+
+		if ( 'mcp-adapter/batch-execute' === $call->ability ) {
+			$out      = array();
+			$requests = isset( $call->args['requests'] ) && is_array( $call->args['requests'] ) ? $call->args['requests'] : array();
+			foreach ( $requests as $i => $request ) {
+				if ( ! is_array( $request ) ) {
+					continue;
+				}
+				$target = $this->ability_name_from_tool_name( (string) ( $request['name'] ?? '' ) );
+				if ( '' === $target ) {
+					continue;
+				}
+				$args  = isset( $request['arguments'] ) && is_array( $request['arguments'] ) ? $request['arguments'] : array();
+				$out[] = new ToolCall( $target, $args, $call->call_id . ':inner:' . (string) $i );
+			}
+			return $out;
+		}
+
+		return array();
+	}
+
+	/**
+	 * Recursively preflight a meta-dispatcher chain before any wrapper executes.
+	 *
+	 * @param ToolCall    $call
+	 * @param array       $scope_index
+	 * @param TurnContext $ctx
+	 * @param array       $agent
+	 * @param array       $session
+	 * @param int         $depth
+	 * @return array|null Dispatch denial, or null when the inner target may proceed.
+	 */
+	private function guard_meta_dispatch_chain( ToolCall $call, array $scope_index, TurnContext $ctx, array $agent, array $session, $depth = 0 ) {
+		if ( $depth > 4 ) {
+			return array(
+				'executed'       => false,
+				'reason'         => 'meta_dispatch_depth_exceeded',
+				'detail'         => 'meta-dispatch nesting is too deep: ' . $call->ability,
+				'target_ability' => $call->ability,
+				'target_args'    => $call->args,
+				'result'         => null,
+			);
+		}
+
+		foreach ( $this->meta_dispatch_inner_calls( $call ) as $inner_call ) {
+			$guard = $this->guard_meta_dispatch_target( $inner_call, $scope_index, $ctx, $agent, $session, $depth );
+			if ( null !== $guard ) {
+				return $guard;
+			}
+		}
+
+		return null;
+	}
+
+	/**
+	 * Scope + approval preflight for one meta-dispatch inner target.
+	 *
+	 * @param ToolCall    $inner_call
+	 * @param array       $scope_index
+	 * @param TurnContext $ctx
+	 * @param array       $agent
+	 * @param array       $session
+	 * @param int         $depth
+	 * @return array|null Dispatch denial, or null when the target may proceed.
+	 */
+	private function guard_meta_dispatch_target( ToolCall $inner_call, array $scope_index, TurnContext $ctx, array $agent, array $session, $depth = 0 ) {
+		if ( ! isset( $scope_index[ $inner_call->ability ] ) ) {
+			return array(
+				'executed'       => false,
+				'reason'         => 'out_of_scope',
+				'detail'         => 'meta-dispatch target out of scope: ' . $inner_call->ability,
+				'target_ability' => $inner_call->ability,
+				'target_args'    => $inner_call->args,
+				'result'         => null,
+			);
+		}
+
+		$inner_ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( $inner_call->ability ) : null;
+		if ( ! $inner_ability || ! method_exists( $inner_ability, 'execute' ) ) {
+			return array(
+				'executed'       => false,
+				'reason'         => 'unknown_ability',
+				'detail'         => 'meta-dispatch target is not registered: ' . $inner_call->ability,
+				'target_ability' => $inner_call->ability,
+				'target_args'    => $inner_call->args,
+				'result'         => null,
+			);
+		}
+
+		$nested = $this->meta_dispatch_inner_calls( $inner_call );
+		if ( ! empty( $nested ) ) {
+			return $this->guard_meta_dispatch_chain( $inner_call, $scope_index, $ctx, $agent, $session, $depth + 1 );
+		}
+
+		$decision = $ctx->approval_gate->decide(
+			$inner_call,
+			$this->annotations_of( $inner_ability ),
+			$agent,
+			$session
+		);
+		if ( ApprovalGate::ALLOW === $decision ) {
+			return null;
+		}
+
+		$specific = $this->gate_reason( $ctx->approval_gate, $decision );
+		return array(
+			'executed'       => false,
+			'reason'         => $specific['reason'],
+			'detail'         => '' !== (string) $specific['detail'] ? $specific['detail'] : 'meta-dispatch target: ' . $inner_call->ability,
+			'deferred'       => ( ApprovalGate::DEFER === $decision ),
+			'target_ability' => $inner_call->ability,
+			'target_args'    => $inner_call->args,
+			'result'         => null,
+		);
+	}
+
+	/**
+	 * Normalize an MCP dash-form tool name to the canonical slash-form ability name.
+	 *
+	 * @param string $tool_name
+	 * @return string
+	 */
+	private function ability_name_from_tool_name( $tool_name ) {
+		$tool_name = (string) $tool_name;
+		if ( '' === $tool_name || false !== strpos( $tool_name, '/' ) ) {
+			return $tool_name;
+		}
+		if ( ! function_exists( 'wp_get_abilities' ) ) {
+			return $tool_name;
+		}
+		$abilities = wp_get_abilities();
+		if ( ! is_array( $abilities ) && ! ( $abilities instanceof \Traversable ) ) {
+			return $tool_name;
+		}
+		foreach ( $abilities as $slug => $ability ) {
+			if ( is_object( $ability ) && method_exists( $ability, 'get_name' ) ) {
+				$slug = (string) $ability->get_name();
+			} else {
+				$slug = (string) $slug;
+			}
+			if ( '' !== $slug && str_replace( '/', '-', $slug ) === $tool_name ) {
+				return $slug;
+			}
+		}
+		return $tool_name;
+	}
+
 	// ── Prompt assembly ──────────────────────────────────────────────────────────
 
 	/**
@@ -401,9 +667,10 @@ final class TurnEngine {
 	 *
 	 * @param array       $agent
 	 * @param TurnContext $ctx
+	 * @param bool        $is_frontend_surface
 	 * @return string
 	 */
-	private function assemble_system( array $agent, TurnContext $ctx ) {
+	private function assemble_system( array $agent, TurnContext $ctx, $is_frontend_surface = false ) {
 		$blocks = array();
 
 		$role = trim( (string) ( $agent['role'] ?? '' ) );
@@ -416,7 +683,9 @@ final class TurnEngine {
 			$blocks[] = "# Skills\n" . $skills;
 		}
 
-		$memory = $this->render_memory_context( $ctx->memory_context );
+		$memory = $this->can_use_memory_context( $ctx, (string) ( $agent['name'] ?? '' ), (bool) $is_frontend_surface )
+			? $this->render_memory_context( $ctx->memory_context )
+			: '';
 		if ( '' !== $memory ) {
 			$blocks[] = "# Memory context\n" . $memory;
 		}
@@ -468,6 +737,24 @@ final class TurnEngine {
 		return implode( "\n", $parts );
 	}
 
+	/**
+	 * Visitor memory context is denied unless the run carries explicit consent.
+	 *
+	 * @param TurnContext $ctx
+	 * @param string      $agent_slug
+	 * @param bool        $is_frontend_surface
+	 * @return bool
+	 */
+	private function can_use_memory_context( TurnContext $ctx, $agent_slug, $is_frontend_surface ) {
+		if ( ! $is_frontend_surface ) {
+			return true;
+		}
+		return $ctx->consent_gate->permits( ConsentGate::USE_MEMORY, array(
+			'session_id' => $ctx->session_id,
+			'agent_slug' => (string) $agent_slug,
+		) );
+	}
+
 	// ── Finish (trace flush + transcript) ─────────────────────────────────────────
 
 	/**
@@ -484,24 +771,27 @@ final class TurnEngine {
 	 * @param \WP_Error|null $error
 	 * @param int[]       $activity_ids
 	 * @param array|null  $pending      The action awaiting approval (paused runs).
+	 * @param bool        $is_frontend_surface Whether this run is on the visitor surface.
 	 * @return TurnResult
 	 */
-	private function finish( TurnContext $ctx, TurnTrace $trace, $agent_slug, $objective, $outcome, $final_text, array $executed, array $denials, $error = null, array $activity_ids = array(), $pending = null ) {
+	private function finish( TurnContext $ctx, TurnTrace $trace, $agent_slug, $objective, $outcome, $final_text, array $executed, array $denials, $error = null, array $activity_ids = array(), $pending = null, $is_frontend_surface = false ) {
 		$turns = $trace->turns();
 
 		$transcript_id = null;
-		$doc = $ctx->transcripts->persist( array(
-			'session_id'   => $ctx->session_id,
-			'agent_slug'   => $agent_slug,
-			'objective'    => $objective,
-			'outcome'      => $outcome,
-			'turns'        => $turns,
-			'final_text'   => $final_text,
-			'activity_ids' => $activity_ids,
-			'pending'      => $pending,
-		) );
-		if ( is_object( $doc ) && isset( $doc->id ) ) {
-			$transcript_id = (int) $doc->id;
+		if ( $this->can_persist_transcript( $ctx, $agent_slug, $outcome, (bool) $is_frontend_surface ) ) {
+			$doc = $ctx->transcripts->persist( array(
+				'session_id'   => $ctx->session_id,
+				'agent_slug'   => $agent_slug,
+				'objective'    => $objective,
+				'outcome'      => $outcome,
+				'turns'        => $turns,
+				'final_text'   => $final_text,
+				'activity_ids' => $activity_ids,
+				'pending'      => $pending,
+			) );
+			if ( is_object( $doc ) && isset( $doc->id ) ) {
+				$transcript_id = (int) $doc->id;
+			}
 		}
 
 		return new TurnResult( array(
@@ -515,6 +805,43 @@ final class TurnEngine {
 			'session_id'    => $ctx->session_id,
 			'pending'       => $pending,
 		) );
+	}
+
+	/**
+	 * Visitor transcript storage is denied unless the run carries explicit consent.
+	 *
+	 * @param TurnContext $ctx
+	 * @param string      $agent_slug
+	 * @param string      $outcome
+	 * @param bool        $is_frontend_surface
+	 * @return bool
+	 */
+	private function can_persist_transcript( TurnContext $ctx, $agent_slug, $outcome, $is_frontend_surface ) {
+		if ( ! $is_frontend_surface ) {
+			return true;
+		}
+		return $ctx->consent_gate->permits( ConsentGate::STORE_TRANSCRIPT, array(
+			'session_id' => $ctx->session_id,
+			'agent_slug' => (string) $agent_slug,
+			'outcome'    => (string) $outcome,
+		) );
+	}
+
+	/**
+	 * @param string $outcome
+	 * @return string
+	 */
+	private function terminal_event_name( $outcome ) {
+		if ( TurnResult::COMPLETED === $outcome ) {
+			return 'completed';
+		}
+		if ( TurnResult::PAUSED === $outcome ) {
+			return 'paused';
+		}
+		if ( in_array( $outcome, array( TurnResult::MAX_TURNS, TurnResult::MAX_COST, TurnResult::MAX_TOOL_CALLS, TurnResult::MAX_WALL_TIME ), true ) ) {
+			return 'budget_exceeded';
+		}
+		return 'error';
 	}
 
 	// ── kl_activity linkage (read-only, optional) ─────────────────────────────────
@@ -602,10 +929,29 @@ final class TurnEngine {
 	}
 
 	/**
+	 * Hand one dispatched tool call to the budget meter (C6).
+	 *
+	 * A meter that meters per-tool budgets receives the call after the dispatch result
+	 * has been recorded. Meters without record_tool_call() remain valid.
+	 *
+	 * @param BudgetMeter $budget
+	 * @param ToolCall    $call
+	 * @param array       $dispatch
+	 * @param int         $duration_ms
+	 * @param int         $turn
+	 * @return void
+	 */
+	private function meter_tool_call( $budget, ToolCall $call, array $dispatch, $duration_ms, $turn ) {
+		if ( method_exists( $budget, 'record_tool_call' ) ) {
+			$budget->record_tool_call( $call, $dispatch, (int) $duration_ms, (int) $turn );
+		}
+	}
+
+	/**
 	 * Map a spent budget to its TurnResult outcome.
 	 *
-	 * The meter names WHY it is spent (max_turns | max_cost). max_turns stays the
-	 * existing template; a cost meter reporting `max_cost` maps to that outcome.
+	 * The meter names WHY it is spent. max_turns stays the existing template; newer
+	 * meters can report cost, tool-call, or wall-time caps.
 	 *
 	 * @param BudgetMeter $budget
 	 * @return string
@@ -614,6 +960,12 @@ final class TurnEngine {
 		$reason = (string) $budget->exhausted_reason();
 		if ( TurnResult::MAX_COST === $reason ) {
 			return TurnResult::MAX_COST;
+		}
+		if ( TurnResult::MAX_TOOL_CALLS === $reason ) {
+			return TurnResult::MAX_TOOL_CALLS;
+		}
+		if ( TurnResult::MAX_WALL_TIME === $reason ) {
+			return TurnResult::MAX_WALL_TIME;
 		}
 		return TurnResult::MAX_TURNS;
 	}
@@ -647,18 +999,22 @@ final class TurnEngine {
 	}
 
 	/**
-	 * Whether the agent runs on the frontend (visitor) surface.
+	 * Whether the current run is on the frontend (visitor) surface.
 	 *
-	 * The stored agent metadata carries a `surfaces` list (admin | frontend | mcp).
-	 * A frontend agent serves anonymous/visitor traffic, where deny-when-unsure is
-	 * binding — its offered scope is hardened to provably-read abilities only. The
-	 * check is exact-match on the frozen surface vocabulary; an agent without a
-	 * `frontend` surface is left entirely untouched.
+	 * TurnContext::run_surface is authoritative when present: multi-surface agents
+	 * can run in the admin cockpit without being treated as anonymous visitors. The
+	 * fallback preserves the older pure-engine test shape where a frontend-only agent
+	 * implies the visitor surface. Visitor runs harden the offered scope to
+	 * provably-read abilities and require explicit transcript consent.
 	 *
 	 * @param array $agent The agent metadata.
+	 * @param TurnContext $ctx
 	 * @return bool
 	 */
-	private function is_frontend_surface( array $agent ) {
+	private function is_frontend_run( array $agent, TurnContext $ctx ) {
+		if ( '' !== (string) $ctx->run_surface ) {
+			return 'frontend' === (string) $ctx->run_surface;
+		}
 		return in_array( 'frontend', $this->as_list( $agent['surfaces'] ?? array() ), true );
 	}
 
@@ -724,8 +1080,132 @@ final class TurnEngine {
 				'message' => $envelope['result']->get_error_message(),
 			);
 		}
+		$envelope = $this->truncate_tool_envelope( $envelope );
 		$encoded = wp_json_encode( $envelope );
 		return is_string( $encoded ) ? $encoded : '';
+	}
+
+	/**
+	 * Bound tool feedback before it re-enters the model prompt.
+	 *
+	 * @param array $envelope
+	 * @return array
+	 */
+	private function truncate_tool_envelope( array $envelope ) {
+		$truncated = false;
+		$removed   = 0;
+		$envelope  = $this->truncate_tool_value( $envelope, $truncated, $removed );
+		$encoded   = wp_json_encode( $envelope );
+		if ( is_string( $encoded ) && strlen( $encoded ) <= self::TOOL_MESSAGE_MAX_BYTES ) {
+			if ( $truncated ) {
+				$envelope['truncation'] = array(
+					'truncated'     => true,
+					'max_bytes'     => self::TOOL_MESSAGE_MAX_BYTES,
+					'removed_bytes' => $removed,
+				);
+				$encoded = wp_json_encode( $envelope );
+				if ( ! is_string( $encoded ) || strlen( $encoded ) > self::TOOL_MESSAGE_MAX_BYTES ) {
+					return $this->fallback_tool_envelope( $envelope );
+				}
+			}
+			return $envelope;
+		}
+
+		return $this->fallback_tool_envelope( $envelope );
+	}
+
+	/**
+	 * @param array $envelope
+	 * @return array
+	 */
+	private function fallback_tool_envelope( array $envelope ) {
+		$result = array( 'summary' => 'Tool result exceeded the feedback size limit.' );
+		if ( isset( $envelope['result'] ) && is_array( $envelope['result'] ) && isset( $envelope['result']['error'] ) ) {
+			$result = array(
+				'error'   => $this->json_safe_string( (string) $envelope['result']['error'], 128 ),
+				'message' => 'Tool error message exceeded the feedback size limit.',
+			);
+		}
+		return array(
+			'ability'    => $this->utf8_prefix( (string) ( $envelope['ability'] ?? '' ), 128 ),
+			'call_id'    => $this->utf8_prefix( (string) ( $envelope['call_id'] ?? '' ), 128 ),
+			'result'     => $result,
+			'truncation' => array(
+				'truncated' => true,
+				'max_bytes' => self::TOOL_MESSAGE_MAX_BYTES,
+				'fallback'  => 'summary',
+			),
+		);
+	}
+
+	/**
+	 * @param mixed $value
+	 * @param bool  $truncated
+	 * @param int   $removed
+	 * @return mixed
+	 */
+	private function truncate_tool_value( $value, &$truncated, &$removed ) {
+		if ( is_string( $value ) ) {
+			$length = strlen( $value );
+			if ( $length > self::TOOL_MESSAGE_STRING_BYTES ) {
+				$truncated = true;
+				$suffix    = '... [truncated]';
+				$limit     = max( 0, self::TOOL_MESSAGE_STRING_BYTES - strlen( $suffix ) );
+				$removed  += $length - $limit;
+				return $this->utf8_prefix( $value, $limit ) . $suffix;
+			}
+			$safe = $this->json_safe_string( $value, self::TOOL_MESSAGE_STRING_BYTES );
+			if ( $safe !== $value ) {
+				$truncated = true;
+				$removed  += max( 0, strlen( $value ) - strlen( $safe ) );
+			}
+			return $safe;
+		}
+		if ( is_array( $value ) ) {
+			$out   = array();
+			$count = 0;
+			foreach ( $value as $key => $item ) {
+				if ( $count >= 50 ) {
+					$truncated = true;
+					$removed++;
+					continue;
+				}
+				$out[ $key ] = $this->truncate_tool_value( $item, $truncated, $removed );
+				$count++;
+			}
+			return $out;
+		}
+		return $value;
+	}
+
+	/**
+	 * @param string $value
+	 * @param int    $limit
+	 * @return string
+	 */
+	private function utf8_prefix( $value, $limit ) {
+		$limit = max( 0, (int) $limit );
+		if ( function_exists( 'mb_strcut' ) ) {
+			return mb_strcut( $value, 0, $limit, 'UTF-8' );
+		}
+		$slice = substr( $value, 0, $limit );
+		while ( '' !== $slice && false !== function_exists( 'preg_match' ) && 1 !== preg_match( '//u', $slice ) ) {
+			$slice = substr( $slice, 0, -1 );
+		}
+		return $slice;
+	}
+
+	/**
+	 * @param string $value
+	 * @param int    $limit
+	 * @return string
+	 */
+	private function json_safe_string( $value, $limit ) {
+		$value = $this->utf8_prefix( (string) $value, (int) $limit );
+		if ( 1 === preg_match( '//u', $value ) ) {
+			return $value;
+		}
+		return preg_replace( '/[^\x20-\x7E]/', '', $value );
 	}
 
 	/**

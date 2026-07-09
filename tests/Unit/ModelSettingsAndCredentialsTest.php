@@ -158,6 +158,24 @@ class ModelSettingsAndCredentialsTest extends TestCase {
 		);
 	}
 
+	public function test_agent_fallback_models_frontmatter_round_trips_to_fallback_metadata() {
+		$raw  = "---\nname: writer\nrole: Writer\nallowed_abilities: [content/get]\napproval_policy: read-only\nmodel: primary:free\nfallback_models: [sibling:free, paid-tools]\n---\nWriter role prose\n";
+		$data = Agent::import( $raw, array( 'content/get' ) );
+
+		$this->assertSame( array( 'sibling:free', 'paid-tools' ), $data['metadata']['fallback']['candidates'] );
+
+		$exported = Agent::export( (object) array( 'metadata' => $data['metadata'], 'content' => $data['content'] ) );
+		$this->assertStringContainsString( 'fallback_models: [sibling:free, paid-tools]', $exported );
+
+		$reparsed = Agent::import( $exported, array( 'content/get' ) );
+		$this->assertSame( array( 'sibling:free', 'paid-tools' ), $reparsed['metadata']['fallback']['candidates'] );
+		$this->assertSame(
+			$exported,
+			Agent::export( (object) array( 'metadata' => $reparsed['metadata'], 'content' => $reparsed['content'] ) ),
+			'export is a fixpoint for a fallback-bearing agent.'
+		);
+	}
+
 	public function test_model_less_agent_has_no_model_key_and_no_model_line() {
 		$raw  = "---\nname: reader\nrole: Reader\nallowed_abilities: [content/get]\napproval_policy: read-only\n---\nReader role prose\n";
 		$data = Agent::import( $raw, array( 'content/get' ) );

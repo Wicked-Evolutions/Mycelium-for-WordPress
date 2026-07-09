@@ -57,6 +57,112 @@ final class MemoryClasses {
 	/** doc_type values that constitute "site state" (the alpha's state docs). */
 	const SITE_STATE_DOC_TYPES = array( 'site-state', 'site-identity' );
 
+	/** Canonical authority-tier vocabulary from the Stage C7 memory annotation axis. */
+	const AUTHORITY_TIERS = array( 'low', 'medium', 'high', 'canonical' );
+
+	/** Source-type vocabulary the read-only annotation layer can derive today. */
+	const SOURCE_TYPES = array( 'system_observed', 'user_asserted', 'agent_inferred', 'diagnostic', 'site_state', 'plugin_seeded', 'unknown' );
+
+	/**
+	 * Discover the read-only memory surface and its authority/source annotations.
+	 *
+	 * @return array
+	 */
+	public function discovery() {
+		$classes = array();
+		foreach ( self::CLASSES as $class ) {
+			$classes[] = $this->describe_class( $class );
+		}
+		return array(
+			'read_only'       => true,
+			'authority_tiers' => self::AUTHORITY_TIERS,
+			'source_types'    => self::SOURCE_TYPES,
+			'classes'         => $classes,
+		);
+	}
+
+	/**
+	 * Describe one memory class without reading memory rows.
+	 *
+	 * @param string $class Memory class name.
+	 * @return array
+	 */
+	public function describe_class( $class ) {
+		$class = (string) $class;
+		$map   = array(
+			'episodic'     => array(
+				'authority_tier' => 'high',
+				'source_types'   => array( 'system_observed' ),
+				'backing'        => array( 'kl_sessions', 'kl_activity' ),
+			),
+			'semantic'     => array(
+				'authority_tier' => 'medium',
+				'source_types'   => array( 'user_asserted', 'agent_inferred', 'plugin_seeded', 'unknown' ),
+				'backing'        => array( 'kl_documents', 'kl_tags' ),
+			),
+			'observations' => array(
+				'authority_tier' => 'medium',
+				'source_types'   => array( 'diagnostic', 'agent_inferred' ),
+				'backing'        => array( 'kl_observations' ),
+			),
+			'site_state'   => array(
+				'authority_tier' => 'canonical',
+				'source_types'   => array( 'site_state' ),
+				'backing'        => array( 'kl_documents' ),
+			),
+		);
+		$shape = $map[ $class ] ?? array(
+			'authority_tier' => 'low',
+			'source_types'   => array( 'unknown' ),
+			'backing'        => array(),
+		);
+		return array_merge(
+			array(
+				'class'     => $class,
+				'read_only' => true,
+			),
+			$shape
+		);
+	}
+
+	/**
+	 * Derive a read-only authority/source annotation for a memory row.
+	 *
+	 * @param string       $class Memory class name.
+	 * @param array|object $row   Memory row.
+	 * @return array
+	 */
+	public function annotate_item( $class, $row ) {
+		$class = (string) $class;
+		$row   = is_object( $row ) ? get_object_vars( $row ) : ( is_array( $row ) ? $row : array() );
+
+		if ( 'site_state' === $class ) {
+			return $this->annotation( $class, 'canonical', 'site_state', 'site-state' );
+		}
+		if ( 'episodic' === $class ) {
+			return $this->annotation( $class, 'high', 'system_observed', (string) ( $row['source'] ?? $row['caller_origin'] ?? 'system' ) );
+		}
+		if ( 'observations' === $class ) {
+			$source = (string) ( $row['source_diagnostic'] ?? '' );
+			return $this->annotation( $class, 'medium', '' !== $source ? 'diagnostic' : 'agent_inferred', '' !== $source ? $source : 'observation' );
+		}
+		if ( 'semantic' === $class ) {
+			$source = strtolower( (string) ( $row['source'] ?? '' ) );
+			if ( ! empty( $row['locked'] ) || in_array( $source, array( 'plugin', 'bundled', 'seed', 'seeded' ), true ) ) {
+				return $this->annotation( $class, 'canonical', 'plugin_seeded', '' !== $source ? $source : 'locked' );
+			}
+			if ( in_array( $source, array( 'operator', 'user', 'human' ), true ) ) {
+				return $this->annotation( $class, 'high', 'user_asserted', $source );
+			}
+			if ( in_array( $source, array( 'ai', 'agent', 'assistant' ), true ) ) {
+				return $this->annotation( $class, 'medium', 'agent_inferred', $source );
+			}
+			return $this->annotation( $class, 'low', 'unknown', '' !== $source ? $source : 'unknown' );
+		}
+
+		return $this->annotation( $class, 'low', 'unknown', 'unknown' );
+	}
+
 	/**
 	 * Whether the Knowledge Layer tables are present on this host.
 	 *
@@ -95,8 +201,8 @@ final class MemoryClasses {
 			: array();
 
 		return array(
-			'sessions' => $this->rows_of( $sessions ),
-			'activity' => $this->recent_activity( $activity_limit ),
+			'sessions' => $this->annotated_rows( 'episodic', $this->rows_of( $sessions ) ),
+			'activity' => $this->annotated_rows( 'episodic', $this->recent_activity( $activity_limit ) ),
 		);
 	}
 
@@ -130,7 +236,7 @@ final class MemoryClasses {
 		$tags      = class_exists( Tag::class ) ? Tag::all() : array();
 
 		return array(
-			'documents' => $this->rows_of( $documents ),
+			'documents' => $this->annotated_rows( 'semantic', $this->rows_of( $documents ) ),
 			'tags'      => is_array( $tags ) ? $tags : array(),
 		);
 	}
@@ -156,7 +262,7 @@ final class MemoryClasses {
 		) );
 
 		return array(
-			'observations' => $this->rows_of( $list ),
+			'observations' => $this->annotated_rows( 'observations', $this->rows_of( $list ) ),
 			'open_count'   => (int) Observation::count_open(),
 		);
 	}
@@ -182,7 +288,7 @@ final class MemoryClasses {
 				'per_page' => 100,
 				'page'     => 1,
 			) );
-			$out[ $doc_type ] = $this->rows_of( $docs );
+			$out[ $doc_type ] = $this->annotated_rows( 'site_state', $this->rows_of( $docs ) );
 		}
 		return $out;
 	}
@@ -231,6 +337,31 @@ final class MemoryClasses {
 	}
 
 	/**
+	 * Attach the read-only C7 annotation to each returned memory row.
+	 *
+	 * @param string $class Memory class name.
+	 * @param array  $rows  Rows as arrays or objects.
+	 * @return array
+	 */
+	private function annotated_rows( $class, array $rows ) {
+		$out = array();
+		foreach ( $rows as $row ) {
+			$annotation = $this->annotate_item( $class, $row );
+			if ( is_object( $row ) ) {
+				$item                    = clone $row;
+				$item->memory_annotation = $annotation;
+				$out[]                   = $item;
+				continue;
+			}
+			if ( is_array( $row ) ) {
+				$row['memory_annotation'] = $annotation;
+				$out[]                    = $row;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Clamp an integer into [$min, $max].
 	 *
 	 * @param mixed $value
@@ -241,5 +372,22 @@ final class MemoryClasses {
 	private function clamp( $value, $min, $max ) {
 		$value = (int) $value;
 		return max( $min, min( $max, $value ) );
+	}
+
+	/**
+	 * @param string $class
+	 * @param string $authority_tier
+	 * @param string $source_type
+	 * @param string $source
+	 * @return array
+	 */
+	private function annotation( $class, $authority_tier, $source_type, $source ) {
+		return array(
+			'memory_class'   => (string) $class,
+			'authority_tier' => in_array( $authority_tier, self::AUTHORITY_TIERS, true ) ? $authority_tier : 'low',
+			'source_type'    => in_array( $source_type, self::SOURCE_TYPES, true ) ? $source_type : 'unknown',
+			'source'         => (string) $source,
+			'read_only'      => true,
+		);
 	}
 }

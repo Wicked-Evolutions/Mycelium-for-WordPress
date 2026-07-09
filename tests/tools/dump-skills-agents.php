@@ -1,10 +1,10 @@
 <?php
 /**
- * Dump the emitted skills/* + agents/* + approvals/* registrations to a snapshot.
+ * Dump the emitted Mycelium-native ability registrations to a snapshot.
  *
- * Boots the Mycelium-native ability files (skills-abilities.php +
- * agents-abilities.php — Stage 6; approvals-abilities.php — Stage 7b) through the
- * kernel Core\Registrar (no sibling guard, no permission store — the Registrar's
+ * Boots the Mycelium-native ability files (skills, agents, abilities, approvals,
+ * jobs, chat, provider settings, and model settings) through the kernel
+ * Core\Registrar (no sibling guard, no permission store — the Registrar's
  * allow-all fake applies), then projects the registered abilities into the
  * contracts-harness snapshot shape:
  *
@@ -13,7 +13,7 @@
  *
  * The output is the candidate for:
  *   - check_abilities.py vs contracts/fixtures/mycelium-abilities.json (zero-drift
- *     scoped diff over the 18 Mycelium-native slugs), and
+ *     scoped diff over the Mycelium-native slugs), and
  *   - check_schemas.py (strict draft-2020-12 meta-validation — ZERO allowlist
  *     entries: these are OUR first authored schemas; every one must pass clean),
  *   - check_meta_shape.py (compiled/replaces, if any, only under the namespaced
@@ -55,6 +55,8 @@ $_wp_registered_abilities = array();
 // wp_abilities_api_init action; fire the hook to register them.
 require_once MYCELIUM_PATH . 'includes/abilities/skills-abilities.php';
 require_once MYCELIUM_PATH . 'includes/abilities/agents-abilities.php';
+// Stage C7 — ability-layer discovery + governed call wrapper.
+require_once MYCELIUM_PATH . 'includes/abilities/ability-discovery-abilities.php';
 // Stage 7b — the operator approvals surface (issue #21).
 require_once MYCELIUM_PATH . 'src/Loop/GrantStore.php';
 require_once MYCELIUM_PATH . 'includes/abilities/approvals-abilities.php';

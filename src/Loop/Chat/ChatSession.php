@@ -143,7 +143,7 @@ final class ChatSession {
 			return new \WP_Error( 'mycelium_chat_agent_not_found', 'The session\'s agent no longer exists.' );
 		}
 
-		// The agent contract's declared budget (max_turns / max_cost). Forwarded into
+		// The agent contract's declared budget. Forwarded into
 		// the run the SAME way JobRunner::run_job forwards a job's budget — so an
 		// operator's per-agent budget is enforced on the chat surface, not silently
 		// replaced by CostBudgetMeter's default cap (the chat/jobs asymmetry this
@@ -156,12 +156,15 @@ final class ChatSession {
 		// Interactive posture: the REAL PolicyApprovalGate — DEFER pauses for real,
 		// remembered grants + preconditions apply. The run uses the session's stable
 		// engine session id so the transcript accumulates and a paused run resumes.
-		$ctx = new TurnContext( $this->provider(), array(
-			'approval_gate' => new PolicyApprovalGate(),
-			'session_id'    => (string) ( $meta['engine_session'] ?? '' ),
-			'session_key'   => 'chat:' . (int) $session->id,
-			'max_turns'     => $budget['max_turns'] ?? null,
-			'max_cost'      => $budget['max_cost'] ?? null,
+		$ctx = new TurnContext( $this->provider( $agent ), array(
+			'approval_gate'    => new PolicyApprovalGate(),
+			'session_id'       => (string) ( $meta['engine_session'] ?? '' ),
+			'run_surface'      => 'admin',
+			'session_key'      => 'chat:' . (int) $session->id,
+			'max_turns'        => $budget['max_turns'] ?? null,
+			'max_cost'         => $budget['max_cost'] ?? null,
+			'max_tool_calls'   => $budget['max_tool_calls'] ?? null,
+			'max_wall_seconds' => $budget['max_wall_seconds'] ?? null,
 		) );
 
 		$result = ( new TurnEngine() )->run( $agent, (string) $objective, $ctx );
@@ -315,10 +318,11 @@ final class ChatSession {
 	/**
 	 * @return ProviderSeam
 	 */
-	private function provider() {
+	private function provider( $agent = null ) {
 		// The live provider carries the site-level #28 fallback policy + catalog
-		// (opt-in, OFF by default — zero behavior when unconfigured).
-		return $this->provider instanceof ProviderSeam ? $this->provider : WpAiClientProvider::from_site_settings();
+		// plus the agent-level fallback override when present (opt-in, OFF by
+		// default — zero behavior when unconfigured).
+		return $this->provider instanceof ProviderSeam ? $this->provider : WpAiClientProvider::from_site_settings( 'wp-ai-client', is_array( $agent ) ? $agent : null );
 	}
 
 	/**

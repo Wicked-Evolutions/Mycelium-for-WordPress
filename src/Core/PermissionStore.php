@@ -50,6 +50,8 @@
 
 namespace WickedEvolutions\Mycelium\Core;
 
+use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
+
 defined( 'ABSPATH' ) || exit;
 
 class PermissionStore {
@@ -274,19 +276,20 @@ class PermissionStore {
 			}
 		}
 
-		// Per-ability overrides — scoped to the submitted modules. The ability name's
-		// first segment is its CATEGORY; map it back to a module slug. For the core
-		// library and suites the category equals the module slug; for Fluent the
-		// category is `fluent-<module>` and the cross-module category is `fluent`.
+		// Per-ability overrides — scoped to the submitted modules. Prefer the
+		// live registered ability category as the oracle (native Mycelium slugs are
+		// three-segment: mycelium/skills/create has category `skills`, not category
+		// `mycelium`). Fall back to the legacy first segment only when no live
+		// ability map is available.
 		$category_to_module = $this->category_to_module_map();
+		$ability_to_module  = $this->ability_to_module_map( $category_to_module );
 		$existing_overrides = ( isset( $existing['_overrides'] ) && is_array( $existing['_overrides'] ) ) ? $existing['_overrides'] : array();
 
 		// Keep overrides whose module was NOT submitted; the operator made an
 		// authoritative module-level decision for the submitted ones.
 		$kept = array();
 		foreach ( $existing_overrides as $ability_name => $enabled ) {
-			$parts  = explode( '/', (string) $ability_name );
-			$module = $category_to_module[ $parts[0] ] ?? null;
+			$module = $this->module_for_ability( (string) $ability_name, $category_to_module, $ability_to_module );
 			if ( $module && isset( $submitted[ $module ] ) ) {
 				continue;
 			}
@@ -303,8 +306,7 @@ class PermissionStore {
 				if ( '' === $ability_name ) {
 					continue;
 				}
-				$parts  = explode( '/', $ability_name );
-				$module = $category_to_module[ $parts[0] ] ?? null;
+				$module = $this->module_for_ability( $ability_name, $category_to_module, $ability_to_module );
 				if ( ! $module || ! isset( $submitted[ $module ] ) ) {
 					continue;
 				}
@@ -351,6 +353,42 @@ class PermissionStore {
 			}
 		}
 		return $map;
+	}
+
+	/**
+	 * Ability-slug → module-slug map, derived from the live registered category.
+	 *
+	 * @param array $category_to_module category slug => module slug.
+	 * @return array<string,string> ability slug => module slug.
+	 */
+	private function ability_to_module_map( array $category_to_module ) {
+		$out = array();
+		foreach ( ScopeMatcher::build_live_category_map() as $ability_slug => $category ) {
+			if ( isset( $category_to_module[ $category ] ) ) {
+				$out[ (string) $ability_slug ] = $category_to_module[ $category ];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Resolve an ability override key to its owning module.
+	 *
+	 * @param string $ability_name
+	 * @param array  $category_to_module category slug => module slug.
+	 * @param array  $ability_to_module  ability slug => module slug.
+	 * @return string|null
+	 */
+	private function module_for_ability( $ability_name, array $category_to_module, array $ability_to_module ) {
+		if ( isset( $ability_to_module[ $ability_name ] ) ) {
+			return $ability_to_module[ $ability_name ];
+		}
+
+		$parts = explode( '/', (string) $ability_name );
+		if ( 'mycelium' === ( $parts[0] ?? '' ) && isset( $parts[1] ) && isset( $category_to_module[ $parts[1] ] ) ) {
+			return $category_to_module[ $parts[1] ];
+		}
+		return $category_to_module[ $parts[0] ] ?? null;
 	}
 
 	/**

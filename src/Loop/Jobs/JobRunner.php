@@ -65,8 +65,8 @@ final class JobRunner {
 
 	/**
 	 * @param ProviderSeam|null $provider   The model provider (default: the live
-	 *                                       WpAiClientProvider). Tests inject a fake.
-	 * @param JobDelivery[]      $deliveries Optional extra/override deliveries.
+	 *                                      WpAiClientProvider). Tests inject a fake.
+	 * @param JobDelivery[]     $deliveries Optional extra/override deliveries.
 	 */
 	public function __construct( $provider = null, array $deliveries = array() ) {
 		$this->provider = $provider instanceof ProviderSeam ? $provider : null;
@@ -152,7 +152,7 @@ final class JobRunner {
 			);
 		}
 
-		$provider = $this->provider();
+		$provider = $this->provider( $agent );
 		$budget   = is_array( $job['budget'] ?? null ) ? $job['budget'] : array();
 
 		// The non-interactive posture: wrap the real policy gate so a DEFER becomes a
@@ -161,10 +161,13 @@ final class JobRunner {
 		$gate = new NonInteractiveApprovalGate( new PolicyApprovalGate() );
 
 		$ctx = new TurnContext( $provider, array(
-			'approval_gate' => $gate,
-			'max_turns'     => $budget['max_turns'] ?? null,
-			'max_cost'      => $budget['max_cost'] ?? null,
-			'session_key'   => 'job:' . (string) ( $job['slug'] ?? $agent['name'] ?? '' ),
+			'approval_gate'    => $gate,
+			'run_surface'      => 'admin',
+			'max_turns'        => $budget['max_turns'] ?? null,
+			'max_cost'         => $budget['max_cost'] ?? null,
+			'max_tool_calls'   => $budget['max_tool_calls'] ?? null,
+			'max_wall_seconds' => $budget['max_wall_seconds'] ?? null,
+			'session_key'      => 'job:' . (string) ( $job['slug'] ?? $agent['name'] ?? '' ),
 		) );
 
 		$result = ( new TurnEngine() )->run( $agent, (string) ( $job['objective'] ?? '' ), $ctx );
@@ -218,13 +221,14 @@ final class JobRunner {
 	 *
 	 * @return ProviderSeam
 	 */
-	private function provider() {
+	private function provider( $agent = null ) {
 		if ( $this->provider instanceof ProviderSeam ) {
 			return $this->provider;
 		}
-		// The live provider, wired with the site-level #28 fallback policy + catalog
-		// (opt-in, OFF by default — zero behavior when unconfigured).
-		return WpAiClientProvider::from_site_settings();
+		// The live provider, wired with the site-level #28 fallback policy, any
+		// per-agent override, and the catalog (opt-in, OFF by default — zero
+		// behavior when unconfigured).
+		return WpAiClientProvider::from_site_settings( 'wp-ai-client', is_array( $agent ) ? $agent : null );
 	}
 
 	/**

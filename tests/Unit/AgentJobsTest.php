@@ -164,6 +164,28 @@ class AgentJobsTest extends TestCase {
 		$this->assertStringContainsString( 'All green.', (string) $doc->content );
 	}
 
+	public function test_job_run_forwards_the_declared_max_tool_calls_budget() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$job = AgentJob::create( array(
+			'agent_slug'     => 'diag',
+			'objective'      => 'Use a bounded number of tools',
+			'max_tool_calls' => 2,
+		) );
+		$this->assertSame( 2, $this->job_meta( (int) $job->id )['budget']['max_tool_calls'] );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'again', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'again', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'again', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+		) );
+		$record = ( new JobRunner( $provider ) )->run_job( $this->job_meta( (int) $job->id ) );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $record['outcome'] );
+	}
+
 	public function test_disabled_job_is_skipped_on_a_cron_sweep() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
 		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );

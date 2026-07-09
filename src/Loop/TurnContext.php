@@ -48,8 +48,17 @@ final class TurnContext {
 	/** @var string The run's session id. */
 	public $session_id;
 
+	/** @var string The current run surface: admin | frontend | mcp, or empty when inferred. */
+	public $run_surface;
+
 	/** @var TranscriptSink Persists the run transcript (no-op when unavailable). */
 	public $transcripts;
+
+	/** @var ConsentGate Visitor consent posture for privacy-sensitive operations. */
+	public $consent_gate;
+
+	/** @var ConversationCompactor Bounds provider prompt history. */
+	public $compactor;
 
 	/**
 	 * @var array Memory context already assembled by the caller (the cockpit /
@@ -63,8 +72,10 @@ final class TurnContext {
 	/**
 	 * @param ProviderSeam        $provider       Required — the model call.
 	 * @param array               $opts           Optional collaborators/limits:
-	 *   sink, approval_gate, budget, known_slugs, session_id, transcripts,
-	 *   memory_context, max_turns, max_cost, session_key.
+	 *   sink, approval_gate, budget, known_slugs, session_id, run_surface,
+	 *   transcripts, consent_gate, consent_operations, interactive_consent,
+	 *   compactor, max_prompt_messages, memory_context, max_turns, max_cost,
+	 *   max_tool_calls, max_wall_seconds, session_key.
 	 */
 	public function __construct( ProviderSeam $provider, array $opts = array() ) {
 		$this->provider       = $provider;
@@ -80,17 +91,29 @@ final class TurnContext {
 		$this->budget         = ( $opts['budget'] ?? null ) instanceof BudgetMeter
 			? $opts['budget']
 			: new CostBudgetMeter( array(
-				'max_turns'   => $opts['max_turns'] ?? null,
-				'max_cost'    => $opts['max_cost'] ?? null,
-				'session_key' => $opts['session_key'] ?? '',
+				'max_turns'        => $opts['max_turns'] ?? null,
+				'max_cost'         => $opts['max_cost'] ?? null,
+				'max_tool_calls'   => $opts['max_tool_calls'] ?? null,
+				'max_wall_seconds' => $opts['max_wall_seconds'] ?? null,
+				'session_key'      => $opts['session_key'] ?? '',
 			) );
 		$this->known_slugs    = isset( $opts['known_slugs'] ) && is_array( $opts['known_slugs'] )
 			? array_values( array_map( 'strval', $opts['known_slugs'] ) )
 			: $this->default_known_slugs();
 		$this->session_id     = (string) ( $opts['session_id'] ?? $this->new_session_id() );
+		$this->run_surface    = $this->normalize_run_surface( (string) ( $opts['run_surface'] ?? $opts['surface'] ?? '' ) );
 		$this->transcripts    = ( $opts['transcripts'] ?? null ) instanceof TranscriptSink
 			? $opts['transcripts']
 			: new TranscriptStore();
+		$this->consent_gate   = ( $opts['consent_gate'] ?? null ) instanceof ConsentGate
+			? $opts['consent_gate']
+			: new ExplicitConsentGate(
+				isset( $opts['consent_operations'] ) && is_array( $opts['consent_operations'] ) ? $opts['consent_operations'] : array(),
+				(bool) ( $opts['interactive_consent'] ?? false )
+			);
+		$this->compactor      = ( $opts['compactor'] ?? null ) instanceof ConversationCompactor
+			? $opts['compactor']
+			: new RecentWindowConversationCompactor( $opts['max_prompt_messages'] ?? RecentWindowConversationCompactor::DEFAULT_MAX_MESSAGES );
 		$this->memory_context = isset( $opts['memory_context'] ) && is_array( $opts['memory_context'] )
 			? $opts['memory_context']
 			: array();
@@ -109,6 +132,15 @@ final class TurnContext {
 			}
 		}
 		return array();
+	}
+
+	/**
+	 * @param string $surface
+	 * @return string
+	 */
+	private function normalize_run_surface( $surface ) {
+		$surface = strtolower( trim( (string) $surface ) );
+		return in_array( $surface, array( 'admin', 'frontend', 'mcp' ), true ) ? $surface : '';
 	}
 
 	/**
