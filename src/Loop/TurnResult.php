@@ -12,6 +12,8 @@
  *   completed             the model produced a final answer.
  *   max_turns             the turn cap was reached before a final answer.
  *   max_cost              the cost/token budget was spent before a final answer (7b).
+ *   max_tool_calls        the per-tool-call budget was spent before a final answer.
+ *   max_wall_time         the wall-clock budget was spent before a final answer.
  *   paused                the approval gate DEFERred a call: the run suspended with
  *                         a pending action recorded, resumable once approved (7b).
  *   provider_unavailable  the provider could not run (typed error in $error).
@@ -37,6 +39,8 @@ final class TurnResult {
 	const COMPLETED            = 'completed';
 	const MAX_TURNS            = 'max_turns';
 	const MAX_COST             = 'max_cost';
+	const MAX_TOOL_CALLS       = 'max_tool_calls';
+	const MAX_WALL_TIME        = 'max_wall_time';
 	const PAUSED               = 'paused';
 	const PROVIDER_UNAVAILABLE = 'provider_unavailable';
 	const ERROR                = 'error';

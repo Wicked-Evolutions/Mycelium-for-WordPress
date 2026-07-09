@@ -27,6 +27,7 @@ use WickedEvolutions\Mycelium\Loop\TurnEngine;
 use WickedEvolutions\Mycelium\Loop\TurnContext;
 use WickedEvolutions\Mycelium\Loop\TurnResult;
 use WickedEvolutions\Mycelium\Loop\FakeProvider;
+use WickedEvolutions\Mycelium\Loop\ProviderSeam;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\PolicyApprovalGate;
@@ -273,9 +274,181 @@ class ApprovalBudget7bTest extends TestCase {
 		$this->assertCount( 3, $result->turns );
 	}
 
+	public function test_tool_call_budget_stops_after_the_dispatched_call_count() {
+		$this->register_read( 'diagnostic/one', 'diagnostic', array( 'one' => true ) );
+		$this->register_read( 'diagnostic/two', 'diagnostic', array( 'two' => true ) );
+		$this->register_read( 'diagnostic/three', 'diagnostic', array( 'three' => true ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'do tools', array(
+				new ToolCall( 'diagnostic/one' ),
+				new ToolCall( 'diagnostic/two' ),
+				new ToolCall( 'diagnostic/three' ),
+			) ),
+			new ProviderResult( 'should not be reached' ),
+		) );
+		$budget = new CostBudgetMeter( array(
+			'max_turns'      => 50,
+			'max_cost'       => 1000000,
+			'max_tool_calls' => 2,
+		) );
+
+		$ctx    = $this->ctx( $provider, array( 'budget' => $budget ) );
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'run two tools only', $ctx );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $result->outcome );
+		$this->assertSame( 2, $budget->tool_calls() );
+		$this->assertSame( array( 'diagnostic/one', 'diagnostic/two' ), $result->executed );
+		$this->assertCount( 1, $provider->seen, 'the exhausted tool budget stops before another model turn.' );
+	}
+
+	public function test_wall_clock_budget_can_stop_before_the_first_model_turn() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'should not be reached', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+		) );
+
+		$ctx = $this->ctx( $provider, array(
+			'max_turns'        => 50,
+			'max_wall_seconds' => 0,
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'out of wall time', $ctx );
+
+		$this->assertSame( TurnResult::MAX_WALL_TIME, $result->outcome );
+		$this->assertCount( 0, $provider->seen, 'the wall-clock cap stops before provider generation.' );
+		$this->assertCount( 0, $result->turns );
+	}
+
+	public function test_wall_clock_budget_expiring_during_provider_generation_stops_before_tool_dispatch() {
+		$executions = 0;
+		( new Registrar( 'diagnostic', 'diagnostic' ) )->read( 'diagnostic/slow', array(
+			'label'       => 'T',
+			'description' => 'A read ability.',
+			'callback'    => static function () use ( &$executions ) {
+				$executions++;
+				return array( 'ok' => true );
+			},
+		) );
+
+		$provider = $this->sleeping_provider( 80000, new ProviderResult( 'tool after deadline', array( new ToolCall( 'diagnostic/slow' ) ) ) );
+		$ctx      = $this->ctx( $provider, array(
+			'max_turns'        => 50,
+			'max_wall_seconds' => 0.02,
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'deadline then tool', $ctx );
+
+		$this->assertSame( TurnResult::MAX_WALL_TIME, $result->outcome );
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 0, $executions, 'no ability may dispatch after the wall-clock budget is spent.' );
+		$this->assertSame( array( 'diagnostic/slow' ), $result->turns[0]['requested'] );
+		$this->assertSame( array(), $result->turns[0]['executed'] );
+	}
+
+	public function test_wall_clock_budget_is_not_masked_by_turn_cap_after_provider_generation() {
+		$executions = 0;
+		( new Registrar( 'diagnostic', 'diagnostic' ) )->read( 'diagnostic/slow', array(
+			'label'       => 'T',
+			'description' => 'A read ability.',
+			'callback'    => static function () use ( &$executions ) {
+				$executions++;
+				return array( 'ok' => true );
+			},
+		) );
+
+		$provider = $this->sleeping_provider( 80000, new ProviderResult( 'tool after deadline', array( new ToolCall( 'diagnostic/slow' ) ) ) );
+		$budget   = new CostBudgetMeter( array(
+			'max_turns'        => 1,
+			'max_wall_seconds' => 0.02,
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'turn and wall together', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_WALL_TIME, $result->outcome );
+		$this->assertSame( 0, $executions, 'wall-time exhaustion must not be masked by a simultaneous turn cap.' );
+	}
+
+	public function test_wall_clock_budget_expiring_during_provider_generation_beats_final_completion() {
+		$provider = $this->sleeping_provider( 80000, new ProviderResult( 'late final answer' ) );
+		$ctx      = $this->ctx( $provider, array(
+			'max_turns'        => 50,
+			'max_wall_seconds' => 0.02,
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'deadline then final', $ctx );
+
+		$this->assertSame( TurnResult::MAX_WALL_TIME, $result->outcome );
+		$this->assertSame( '', $result->final_text, 'a final answer after the wall cap is trace text, not a completed run.' );
+		$this->assertSame( 'late final answer', $result->turns[0]['text'] );
+	}
+
+	public function test_cost_budget_exhaustion_on_a_final_answer_beats_completion() {
+		$provider = new FakeProvider( array(
+			new ProviderResult(
+				'expensive final answer',
+				array(),
+				null,
+				array( 'prompt_tokens' => 900, 'completion_tokens' => 200, 'total_tokens' => 1100 )
+			),
+		) );
+		$budget = new CostBudgetMeter( array( 'max_turns' => 50, 'max_cost' => 1000 ) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'spend on final', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_COST, $result->outcome );
+		$this->assertSame( 1100, $budget->tokens_spent() );
+		$this->assertSame( 'expensive final answer', $result->turns[0]['text'] );
+	}
+
+	public function test_cost_budget_is_not_masked_by_turn_cap_on_a_final_answer() {
+		$provider = new FakeProvider( array(
+			new ProviderResult(
+				'expensive final answer',
+				array(),
+				null,
+				array( 'prompt_tokens' => 900, 'completion_tokens' => 200, 'total_tokens' => 1100 )
+			),
+		) );
+		$budget = new CostBudgetMeter( array( 'max_turns' => 1, 'max_cost' => 1000 ) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'turn and cost together', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_COST, $result->outcome );
+		$this->assertSame( 1100, $budget->tokens_spent() );
+	}
+
+	public function test_tool_call_budget_is_not_masked_by_turn_cap_after_a_tool_dispatch() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'one tool', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'should not be reached' ),
+		) );
+		$budget = new CostBudgetMeter( array(
+			'max_turns'      => 1,
+			'max_tool_calls' => 1,
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->read_agent(), 'turn and tool together', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $result->outcome );
+		$this->assertSame( 1, $budget->tool_calls() );
+		$this->assertSame( array( 'diagnostic/site-overview' ), $result->executed );
+		$this->assertCount( 1, $provider->seen );
+	}
+
 	public function test_cost_meter_carries_a_session_key() {
-		$budget = new CostBudgetMeter( array( 'max_turns' => 5, 'session_key' => 'ip:203.0.113.7' ) );
+		$budget = new CostBudgetMeter( array(
+			'max_turns'        => 5,
+			'max_tool_calls'   => 12,
+			'max_wall_seconds' => 30,
+			'session_key'      => 'ip:203.0.113.7',
+		) );
 		$this->assertSame( 'ip:203.0.113.7', $budget->session_key() );
+		$this->assertSame( 12, $budget->max_tool_calls() );
+		$this->assertSame( 30.0, $budget->max_wall_seconds() );
 	}
 
 	/**
@@ -402,13 +575,40 @@ class ApprovalBudget7bTest extends TestCase {
 		);
 	}
 
-	private function ctx( FakeProvider $provider, array $opts = array() ) {
+	private function ctx( ProviderSeam $provider, array $opts = array() ) {
 		return new TurnContext( $provider, array_merge( array(
 			'sink'        => $this->sink,
 			'known_slugs' => array_keys( wp_get_abilities() ),
 			'session_id'  => 'ses_7b',
 			'transcripts' => $this->null_transcripts(),
 		), $opts ) );
+	}
+
+	private function sleeping_provider( $sleep_us, ProviderResult $result ) {
+		return new class( $sleep_us, $result ) implements ProviderSeam {
+			private $sleep_us;
+			private $result;
+			public $seen = array();
+
+			public function __construct( $sleep_us, ProviderResult $result ) {
+				$this->sleep_us = (int) $sleep_us;
+				$this->result   = $result;
+			}
+
+			public function is_available() {
+				return true;
+			}
+
+			public function generate( \WickedEvolutions\Mycelium\Loop\PromptSpec $spec ) {
+				$this->seen[] = $spec;
+				usleep( $this->sleep_us );
+				return $this->result;
+			}
+
+			public function model_id() {
+				return 'fake/slow';
+			}
+		};
 	}
 
 	/** A TranscriptSink double that records nothing (the pure-loop tests). */

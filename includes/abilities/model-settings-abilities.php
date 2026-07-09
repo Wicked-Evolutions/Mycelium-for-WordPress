@@ -33,11 +33,10 @@
  *                                                update()'s metadata merge does not
  *                                                whitelist keys, and
  *                                                merge_agent_override tolerates a
- *                                                candidates-only override, so this
- *                                                is safe to carry without touching
- *                                                the Agent::build_metadata()
- *                                                whitelist or any other contract
- *                                                field.
+ *                                                candidates-only override; #39
+ *                                                wires that override into live
+ *                                                provider construction and the
+ *                                                Agent frontmatter contract.
  *
  * These are OUR authored schemas — born enriched (ledger Slot 15 (b)): full
  * input_schema AND output_schema, Class A discipline (every array property
@@ -212,7 +211,7 @@ add_action(
 						'fallback_models' => array(
 							'type'        => 'array',
 							'items'       => array( 'type' => 'string' ),
-							'description' => "Optional per-agent #28 fallback CANDIDATE override (stored under the agent's `fallback` metadata key, the FallbackPolicy::merge_agent_override contract shape). Candidates are validated as strings (trimmed, deduped, empties dropped) — NOTE: stored forward-looking. No run consumes the per-agent override yet - the site-level FallbackPolicy alone governs runtime behavior until the wiring lane lands (mycelium#39). This ability only stores the candidate list, never bypasses guardrails. Omit to leave any existing per-agent override untouched; an empty array stores an empty candidate list (no per-agent candidates, site policy's other flags still apply).",
+							'description' => "Optional per-agent #28 fallback CANDIDATE override (stored under the agent's `fallback` metadata key). Candidates are validated as strings (trimmed, deduped, empties dropped). At run time, only the candidate list can override the site-level FallbackPolicy; the site policy alone governs enabled/allow_free_to_paid, and all runtime guardrail filtering still applies. Omit to leave any existing per-agent override untouched; an empty array stores an empty candidate list (no per-agent candidates, site policy's other flags still apply).",
 						),
 					),
 				),
@@ -227,7 +226,7 @@ add_action(
 						),
 						'fallback_active' => array(
 							'type'        => 'boolean',
-							'description' => 'Whether stored per-agent candidates influence runs today; flips true when #39 lands.',
+							'description' => 'Whether this agent has a stored fallback override that can influence live run provider construction under the enabled site fallback policy.',
 						),
 						'fallback_models' => array(
 							'type'        => 'array',
@@ -293,14 +292,19 @@ add_action(
 					$resolved = '' !== $stored_model
 						? $stored_model
 						: ( ModelSettings::has_default_model() ? ModelSettings::get_default_model() : null );
+					$site_fallback   = ModelSettings::get_fallback_policy();
+					$fallback_active = $site_fallback->enabled
+						&& isset( $stored_meta['fallback'] )
+						&& is_array( $stored_meta['fallback'] );
 
 					$out = array(
 						'agent_id' => $agent_id,
 						'model'    => $stored_model,
 						'resolved'        => $resolved,
-						// Machine-readable inertness truth (J's pre-merge item): no run consumes
-						// the per-agent override yet; flips true when mycelium#39 wires it.
-						'fallback_active' => false,
+						// Machine-readable runtime truth: per-agent candidates are
+						// wired, but site fallback remains the opt-in activation
+						// switch; agent metadata cannot turn fallback on by itself.
+						'fallback_active' => $fallback_active,
 					);
 
 					if ( $fallback_included ) {

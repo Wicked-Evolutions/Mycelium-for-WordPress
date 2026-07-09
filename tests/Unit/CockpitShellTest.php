@@ -28,6 +28,7 @@ class CockpitShellTest extends TestCase {
 		$GLOBALS['wp_test_is_network_admin']  = false;
 		$GLOBALS['wp_test_admin_url']         = 'https://example.com/wp-admin/';
 		$GLOBALS['wp_test_network_admin_url'] = 'https://example.com/wp-admin/network/';
+		unset( $GLOBALS['_test_user_caps'] );
 	}
 
 	/** @return string[] submenu slugs currently registered. */

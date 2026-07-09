@@ -102,21 +102,30 @@ final class WpAiClientProvider implements ProviderSeam {
 	}
 
 	/**
-	 * The production provider, wired with the SITE-LEVEL #28 fallback policy + the
-	 * live model catalog. Fallback is OFF by default (opt-in), so this adds ZERO
-	 * behavior when unconfigured: fallback_models() short-circuits before touching
-	 * the catalog when the policy is disabled — no registry/transient hit.
-	 *
-	 * PER-AGENT override activation is deliberately NOT wired here (it would read the
-	 * agent contract, whose enrichment lane owns Agent.php): the site policy is the
-	 * activation surface for this lane; FallbackPolicy::merge_agent_override is the
-	 * documented seam a later stitch calls once the per-agent field is wired. FLAGGED.
+	 * The production provider, wired with the site-level #28 fallback policy, the
+	 * optional per-agent CANDIDATE override, and the live model catalog. Fallback is
+	 * OFF by default (opt-in), so this adds ZERO behavior when unconfigured:
+	 * fallback_models() short-circuits before touching the catalog when the merged
+	 * policy is disabled — no registry/transient hit.
 	 *
 	 * @param string $model_id
+	 * @param array|null $agent_metadata Agent metadata; `fallback.candidates` is
+	 *                                   merged when present.
+	 *                                   Agent metadata cannot enable fallback or
+	 *                                   relax allow_free_to_paid.
 	 * @return self
 	 */
-	public static function from_site_settings( $model_id = 'wp-ai-client' ) {
-		return new self( $model_id, ModelSettings::get_fallback_policy(), new ModelCatalog() );
+	public static function from_site_settings( $model_id = 'wp-ai-client', $agent_metadata = null ) {
+		$policy = ModelSettings::get_fallback_policy();
+		if ( is_array( $agent_metadata ) && array_key_exists( 'fallback', $agent_metadata ) ) {
+			$agent_fallback = is_array( $agent_metadata['fallback'] ) ? $agent_metadata['fallback'] : array();
+			$override       = array();
+			if ( isset( $agent_fallback['candidates'] ) && is_array( $agent_fallback['candidates'] ) ) {
+				$override['candidates'] = $agent_fallback['candidates'];
+			}
+			$policy = FallbackPolicy::merge_agent_override( $policy, $override );
+		}
+		return new self( $model_id, $policy, new ModelCatalog() );
 	}
 
 	/**

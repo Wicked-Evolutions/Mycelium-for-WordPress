@@ -18,7 +18,10 @@
  *   approval_policy   auto | ask-on-write | ask-on-destructive | read-only
  *   model             OPTIONAL model identifier the agent's runs prefer; the loop
  *                     resolves per-agent model first, then the global default
- *   budget            placeholder { max_turns, max_cost } — enforcement is Arc 3
+ *   fallback_models   OPTIONAL #28 fallback candidates for this agent; stored as
+ *                     metadata fallback.candidates and merged over site policy
+ *   budget            placeholder { max_turns, max_cost, max_tool_calls,
+ *                     max_wall_seconds } — enforcement is Arc 3
  *   surfaces          admin | frontend | mcp (list)
  *   wp_user_binding   OPTIONAL WordPress user ID (see docs/ design note)
  *
@@ -41,6 +44,7 @@
 namespace WickedEvolutions\AbilitiesForAI\Knowledge;
 
 use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
+use WickedEvolutions\Mycelium\Settings\FallbackPolicy;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -329,6 +333,18 @@ class Agent {
 			$metadata['model'] = (string) $fm['model'];
 		}
 
+		// fallback_models is the AGENT.md frontmatter list shape for the stored
+		// metadata key `fallback.candidates`. The fallback policy's enabled /
+		// allow_free_to_paid flags remain site-level unless explicitly carried in
+		// metadata by another writer; the frontmatter contract stays list-shaped to
+		// match this class's deterministic YAML subset.
+		if ( array_key_exists( 'fallback_models', $fm ) ) {
+			$fallback = new FallbackPolicy( false, self::as_list( $fm['fallback_models'] ), false );
+			$metadata['fallback'] = array(
+				'candidates' => $fallback->candidates,
+			);
+		}
+
 		// wp_user_binding is OPTIONAL — only stored when present (see design note).
 		if ( isset( $fm['wp_user_binding'] ) && '' !== (string) $fm['wp_user_binding'] && null !== $fm['wp_user_binding'] ) {
 			$metadata['wp_user_binding'] = (int) $fm['wp_user_binding'];
@@ -343,12 +359,14 @@ class Agent {
 	 * Build the budget placeholder block (enforcement is Arc 3).
 	 *
 	 * @param array $fm
-	 * @return array { max_turns: int|null, max_cost: int|float|null }.
+	 * @return array { max_turns: int|null, max_cost: int|float|null, max_tool_calls: int|null, max_wall_seconds: int|float|null }.
 	 */
 	private static function build_budget( array $fm ) {
 		return array(
-			'max_turns' => isset( $fm['max_turns'] ) && '' !== (string) $fm['max_turns'] ? (int) $fm['max_turns'] : null,
-			'max_cost'  => isset( $fm['max_cost'] ) && '' !== (string) $fm['max_cost'] ? $fm['max_cost'] + 0 : null,
+			'max_turns'        => isset( $fm['max_turns'] ) && '' !== (string) $fm['max_turns'] ? (int) $fm['max_turns'] : null,
+			'max_cost'         => isset( $fm['max_cost'] ) && '' !== (string) $fm['max_cost'] ? $fm['max_cost'] + 0 : null,
+			'max_tool_calls'   => isset( $fm['max_tool_calls'] ) && '' !== (string) $fm['max_tool_calls'] ? (int) $fm['max_tool_calls'] : null,
+			'max_wall_seconds' => isset( $fm['max_wall_seconds'] ) && '' !== (string) $fm['max_wall_seconds'] ? $fm['max_wall_seconds'] + 0 : null,
 		);
 	}
 
@@ -357,7 +375,7 @@ class Agent {
 	 *
 	 * Only the Agent contract frontmatter keys are emitted; the derived
 	 * resolved_scope / unknown_abilities are storage-only. budget flattens to its
-	 * max_turns / max_cost scalars; wp_user_binding emitted only when bound.
+	 * scalar caps; wp_user_binding emitted only when bound.
 	 *
 	 * @param array $metadata
 	 * @return array
@@ -378,12 +396,22 @@ class Agent {
 			$fm['model'] = (string) $metadata['model'];
 		}
 
+		if ( isset( $metadata['fallback'] ) && is_array( $metadata['fallback'] ) && array_key_exists( 'candidates', $metadata['fallback'] ) ) {
+			$fm['fallback_models'] = self::as_list( $metadata['fallback']['candidates'] ?? array() );
+		}
+
 		$budget = is_array( $metadata['budget'] ?? null ) ? $metadata['budget'] : array();
 		if ( isset( $budget['max_turns'] ) && null !== $budget['max_turns'] ) {
 			$fm['max_turns'] = (int) $budget['max_turns'];
 		}
 		if ( isset( $budget['max_cost'] ) && null !== $budget['max_cost'] ) {
 			$fm['max_cost'] = $budget['max_cost'] + 0;
+		}
+		if ( isset( $budget['max_tool_calls'] ) && null !== $budget['max_tool_calls'] ) {
+			$fm['max_tool_calls'] = (int) $budget['max_tool_calls'];
+		}
+		if ( isset( $budget['max_wall_seconds'] ) && null !== $budget['max_wall_seconds'] ) {
+			$fm['max_wall_seconds'] = $budget['max_wall_seconds'] + 0;
 		}
 
 		$fm['surfaces']   = self::as_list( $metadata['surfaces'] ?? array() );

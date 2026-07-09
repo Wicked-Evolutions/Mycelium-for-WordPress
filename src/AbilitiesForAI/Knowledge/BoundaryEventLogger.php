@@ -51,6 +51,16 @@ class BoundaryEventLogger {
 		'boundary.redaction_keywords.changed' => 'info',
 		'boundary.ability_exemption.changed' => 'info',
 		'boundary.confirmation.failed'       => 'info',
+		// Mycelium TurnEngine lifecycle stream (Stage C4).
+		'boundary.loop.started'              => 'info',
+		'boundary.loop.turn'                 => 'info',
+		'boundary.loop.tool_call'            => 'info',
+		'boundary.loop.tool_result'          => 'info',
+		'boundary.loop.approval_required'    => 'warn',
+		'boundary.loop.paused'               => 'warn',
+		'boundary.loop.completed'            => 'info',
+		'boundary.loop.error'                => 'warn',
+		'boundary.loop.budget_exceeded'      => 'warn',
 	);
 
 	/**
@@ -76,6 +86,16 @@ class BoundaryEventLogger {
 		'retry_after_ms',
 		'batch_size',
 		'body_size',
+		'agent_slug',
+		'run_surface',
+		'turn',
+		'model',
+		'requested',
+		'executed',
+		'denials',
+		'ability',
+		'outcome',
+		'status',
 	);
 
 	/**

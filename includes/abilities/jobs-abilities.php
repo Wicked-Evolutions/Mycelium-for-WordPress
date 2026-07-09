@@ -88,8 +88,10 @@ add_action(
 										'type'        => 'object',
 										'description' => 'Optional per-job budget override; keys present only when set.',
 										'properties'  => array(
-											'max_turns' => array( 'type' => 'integer' ),
-											'max_cost'  => array( 'type' => 'integer' ),
+											'max_turns'        => array( 'type' => 'integer' ),
+											'max_cost'         => array( 'type' => 'integer' ),
+											'max_tool_calls'   => array( 'type' => 'integer' ),
+											'max_wall_seconds' => array( 'type' => 'number' ),
 										),
 									),
 									'enabled'    => array( 'type' => 'boolean' ),
@@ -148,7 +150,7 @@ add_action(
 						'locked'     => array( 'type' => 'boolean' ),
 						'metadata'   => array(
 							'type'        => 'object',
-							'description' => 'The agent-job contract — agent_slug, objective, schedule { interval }, delivery { target, options }, budget { max_turns?, max_cost? }, enabled (see AgentJob::normalize()). Free-form; not exhaustively typed here.',
+							'description' => 'The agent-job contract — agent_slug, objective, schedule { interval }, delivery { target, options }, budget { max_turns?, max_cost?, max_tool_calls?, max_wall_seconds? }, enabled (see AgentJob::normalize()). Free-form; not exhaustively typed here.',
 						),
 						'author_id'  => array( 'type' => 'integer' ),
 						'parent_id'  => array( 'type' => array( 'integer', 'null' ) ),
@@ -183,8 +185,10 @@ add_action(
 						'interval'   => array( 'type' => 'string', 'description' => 'Schedule recurrence: hourly | twicedaily | daily | weekly. Default: daily.' ),
 						'target'     => array( 'type' => 'string', 'description' => 'Delivery target: knowledge | email | crm-note | webhook. Default: knowledge.' ),
 						'options'    => array( 'type' => 'object', 'description' => 'Delivery options (e.g. { to } for email, { url } for webhook).' ),
-						'max_turns'  => array( 'type' => 'integer', 'description' => 'Optional per-job turn budget override.' ),
-						'max_cost'   => array( 'type' => 'integer', 'description' => 'Optional per-job token budget override.' ),
+						'max_turns'        => array( 'type' => 'integer', 'description' => 'Optional per-job turn budget override.' ),
+						'max_cost'         => array( 'type' => 'integer', 'description' => 'Optional per-job token budget override.' ),
+						'max_tool_calls'   => array( 'type' => 'integer', 'description' => 'Optional per-job dispatched tool-call budget override.' ),
+						'max_wall_seconds' => array( 'type' => 'number', 'description' => 'Optional per-job wall-clock budget override.' ),
 						'enabled'    => array( 'type' => 'boolean', 'description' => 'Whether the job runs on schedule. Default: true.' ),
 					),
 				),
@@ -199,8 +203,10 @@ add_action(
 							'options' => is_array( $input['options'] ?? null ) ? $input['options'] : array(),
 						),
 						'budget'     => array(
-							'max_turns' => $input['max_turns'] ?? null,
-							'max_cost'  => $input['max_cost'] ?? null,
+							'max_turns'        => $input['max_turns'] ?? null,
+							'max_cost'         => $input['max_cost'] ?? null,
+							'max_tool_calls'   => $input['max_tool_calls'] ?? null,
+							'max_wall_seconds' => $input['max_wall_seconds'] ?? null,
 						),
 						'enabled'    => isset( $input['enabled'] ) ? (bool) $input['enabled'] : true,
 					);
@@ -230,15 +236,17 @@ add_action(
 						'interval'  => array( 'type' => 'string', 'description' => 'New schedule interval.' ),
 						'target'    => array( 'type' => 'string', 'description' => 'New delivery target.' ),
 						'options'   => array( 'type' => 'object', 'description' => 'New delivery options.' ),
-						'max_turns' => array( 'type' => 'integer', 'description' => 'New turn budget.' ),
-						'max_cost'  => array( 'type' => 'integer', 'description' => 'New token budget.' ),
+						'max_turns'        => array( 'type' => 'integer', 'description' => 'New turn budget.' ),
+						'max_cost'         => array( 'type' => 'integer', 'description' => 'New token budget.' ),
+						'max_tool_calls'   => array( 'type' => 'integer', 'description' => 'New dispatched tool-call budget.' ),
+						'max_wall_seconds' => array( 'type' => 'number', 'description' => 'New wall-clock budget in seconds.' ),
 						'enabled'   => array( 'type' => 'boolean', 'description' => 'Enable or disable the job.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
 					$input  = is_array( $input ) ? $input : array();
 					$update = array();
-					foreach ( array( 'objective', 'interval', 'enabled', 'max_turns', 'max_cost' ) as $k ) {
+					foreach ( array( 'objective', 'interval', 'enabled', 'max_turns', 'max_cost', 'max_tool_calls', 'max_wall_seconds' ) as $k ) {
 						if ( array_key_exists( $k, $input ) ) {
 							$update[ $k ] = $input[ $k ];
 						}

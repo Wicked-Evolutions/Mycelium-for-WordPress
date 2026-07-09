@@ -279,6 +279,24 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( TurnResult::MAX_COST, $turn['outcome'], 'the agent budget.max_cost=1000 stopped the chat run on cost.' );
 	}
 
+	public function test_chat_run_enforces_the_agents_declared_max_tool_calls() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+		$this->store_agent( 'toolcapped', array( 'diagnostic/*' ), 'auto', array( 'max_tool_calls' => 2 ) );
+
+		$chat    = new ChatSession( new FakeProvider( $this->looping_tool_script( 10 ) ) );
+		$session = $chat->start( 'toolcapped' );
+		$turn    = $chat->send_turn( (int) $session->id, 'use tools' );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $turn['outcome'], 'the agent budget.max_tool_calls=2 stopped the chat run.' );
+		$read     = $chat->get_transcript( (int) $session->id );
+		$executed = array();
+		foreach ( $read['transcript']['metadata']['turns'] as $record ) {
+			$executed = array_merge( $executed, $record['executed'] ?? array() );
+		}
+		$this->assertSame( array( 'diagnostic/site-overview', 'diagnostic/site-overview' ), $executed );
+	}
+
 	// ── shared helpers ────────────────────────────────────────────────────────────
 
 	/**
@@ -320,12 +338,18 @@ class CockpitChatTest extends TestCase {
 	private function store_agent( $slug, array $allowed, $policy, array $budget = array() ) {
 		$fm = "---\nname: {$slug}\nrole: r\nallowed_abilities: [" . implode( ', ', $allowed ) . "]\napproval_policy: {$policy}\n";
 		// The declared budget lands on the Agent contract as flat frontmatter keys
-		// (Agent::build_budget maps max_turns / max_cost into metadata.budget).
+		// (Agent::build_budget maps the flat budget keys into metadata.budget).
 		if ( isset( $budget['max_turns'] ) ) {
 			$fm .= 'max_turns: ' . (int) $budget['max_turns'] . "\n";
 		}
 		if ( isset( $budget['max_cost'] ) ) {
 			$fm .= 'max_cost: ' . (int) $budget['max_cost'] . "\n";
+		}
+		if ( isset( $budget['max_tool_calls'] ) ) {
+			$fm .= 'max_tool_calls: ' . (int) $budget['max_tool_calls'] . "\n";
+		}
+		if ( isset( $budget['max_wall_seconds'] ) ) {
+			$fm .= 'max_wall_seconds: ' . ( $budget['max_wall_seconds'] + 0 ) . "\n";
 		}
 		$fm .= "---\nrole prose";
 		$data = Agent::import(

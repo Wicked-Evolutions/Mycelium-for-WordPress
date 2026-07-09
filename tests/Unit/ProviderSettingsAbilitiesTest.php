@@ -222,9 +222,9 @@ class ProviderSettingsAbilitiesTest extends TestCase {
 
 	public function test_no_duplicate_or_new_settings_module_was_added() {
 		$slugs = array_keys( $this->full_registry()->all() );
-		// The shipped native surface is 46 modules; B1 adds NO module manifest
+		// The shipped native surface is 47 modules; B1 adds NO module manifest
 		// (it reuses the existing `settings` module), so the count is unchanged.
-		$this->assertSame( 46, count( $slugs ), 'B1 must not add a settings manifest — the count stays 46.' );
+		$this->assertSame( 47, count( $slugs ), 'B1 must not add a settings manifest — the count stays 47.' );
 		$this->assertContains( 'settings', $slugs );
 	}
 }

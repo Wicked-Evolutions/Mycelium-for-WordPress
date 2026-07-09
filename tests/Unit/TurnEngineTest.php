@@ -38,6 +38,9 @@ use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\TurnCapMeter;
 use WickedEvolutions\Mycelium\Loop\TranscriptStore;
+use WickedEvolutions\Mycelium\Loop\ConsentGate;
+use WickedEvolutions\Mycelium\Loop\RecentWindowConversationCompactor;
+use WickedEvolutions\Mycelium\Observability\Sink;
 
 class TurnEngineTest extends TestCase {
 
@@ -90,6 +93,114 @@ class TurnEngineTest extends TestCase {
 			'callback'    => static function ( $input = null ) {
 				return array( 'deleted' => true );
 			},
+		) );
+	}
+
+	private function register_meta_dispatcher( &$outer_calls ) {
+		wp_register_ability( 'mcp-adapter/execute-ability', array(
+			'label'            => 'Execute Ability',
+			'description'      => 'Dispatcher wrapper.',
+			'category'         => 'mcp-adapter',
+			'input_schema'     => array(
+				'type'       => 'object',
+				'required'   => array( 'ability_name', 'parameters' ),
+				'properties' => array(
+					'ability_name' => array( 'type' => 'string' ),
+					'parameters'   => array( 'type' => 'object' ),
+				),
+			),
+			'execute_callback' => static function ( $input = null ) use ( &$outer_calls ) {
+				++$outer_calls;
+				$input   = is_array( $input ) ? $input : array();
+				$ability = wp_get_ability( (string) ( $input['ability_name'] ?? '' ) );
+				if ( ! $ability ) {
+					return array( 'success' => false );
+				}
+				return array(
+					'success' => true,
+					'data'    => $ability->execute( isset( $input['parameters'] ) && is_array( $input['parameters'] ) ? $input['parameters'] : array() ),
+				);
+			},
+			'meta'             => array(
+				'annotations' => array(
+					'readonly'    => false,
+					'destructive' => true,
+					'idempotent'  => false,
+					'permission'  => 'read',
+				),
+			),
+		) );
+	}
+
+	private function register_ability_call_dispatcher( &$outer_calls ) {
+		wp_register_ability( 'mycelium/abilities/call', array(
+			'label'            => 'Call Ability',
+			'description'      => 'Dispatcher wrapper.',
+			'category'         => 'abilities',
+			'input_schema'     => array(
+				'type'       => 'object',
+				'required'   => array( 'ability_name' ),
+				'properties' => array(
+					'ability_name' => array( 'type' => 'string' ),
+					'parameters'   => array( 'type' => 'object' ),
+				),
+			),
+			'execute_callback' => static function ( $input = null ) use ( &$outer_calls ) {
+				++$outer_calls;
+				$input   = is_array( $input ) ? $input : array();
+				$ability = wp_get_ability( (string) ( $input['ability_name'] ?? '' ) );
+				if ( ! $ability ) {
+					return array( 'success' => false );
+				}
+				return array(
+					'success' => true,
+					'data'    => $ability->execute( isset( $input['parameters'] ) && is_array( $input['parameters'] ) ? $input['parameters'] : array() ),
+				);
+			},
+			'meta'             => array(
+				'annotations' => array(
+					'readonly'    => false,
+					'destructive' => false,
+					'idempotent'  => true,
+					'permission'  => 'write',
+				),
+			),
+		) );
+	}
+
+	private function register_batch_dispatcher( &$outer_calls ) {
+		wp_register_ability( 'mcp-adapter/batch-execute', array(
+			'label'            => 'Batch Execute Tools',
+			'description'      => 'Batch dispatcher wrapper.',
+			'category'         => 'mcp-adapter',
+			'input_schema'     => array(
+				'type'       => 'object',
+				'required'   => array( 'requests' ),
+				'properties' => array(
+					'requests' => array(
+						'type'  => 'array',
+						'items' => array(
+							'type'       => 'object',
+							'properties' => array(
+								'name'      => array( 'type' => 'string' ),
+								'arguments' => array( 'type' => 'object' ),
+							),
+						),
+					),
+				),
+			),
+			'execute_callback' => static function ( $input = null ) use ( &$outer_calls ) {
+				++$outer_calls;
+				return array( 'results' => array() );
+			},
+			'meta'             => array(
+				'annotations' => array(
+					'readonly'    => false,
+					'destructive' => true,
+					'idempotent'  => false,
+					'permission'  => 'read',
+				),
+			),
 		) );
 	}
 
@@ -166,6 +277,202 @@ class TurnEngineTest extends TestCase {
 		$this->assertCount( 0, $this->sink->activity() );
 	}
 
+	public function test_meta_dispatcher_inner_target_must_be_in_agent_scope() {
+		$outer_calls = 0;
+		$this->register_meta_dispatcher( $outer_calls );
+		$this->register_read( 'content/list', 'content', array( 'posts' => array() ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching.', array(
+				new ToolCall( 'mcp-adapter/execute-ability', array(
+					'ability_name' => 'content/list',
+					'parameters'   => array(),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/execute-ability' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use dispatcher', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $outer_calls, 'The dispatcher wrapper must not execute when its inner target is out of scope.' );
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 'mcp-adapter/execute-ability', $result->denials[0]['ability'] );
+		$this->assertSame( 'content/list', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
+		$this->assertCount( 0, $this->sink->activity(), 'Neither wrapper nor inner target may hit the registry.' );
+	}
+
+	public function test_mycelium_ability_call_inner_target_must_be_in_agent_scope() {
+		$outer_calls = 0;
+		$this->register_ability_call_dispatcher( $outer_calls );
+		$this->register_read( 'content/list', 'content', array( 'posts' => array() ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching.', array(
+				new ToolCall( 'mycelium/abilities/call', array(
+					'ability_name' => 'content/list',
+					'parameters'   => array(),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mycelium/abilities/call' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use ability-call', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $outer_calls, 'The ability-call wrapper must not execute when its inner target is out of scope.' );
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 'mycelium/abilities/call', $result->denials[0]['ability'] );
+		$this->assertSame( 'content/list', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
+		$this->assertCount( 0, $this->sink->activity(), 'Neither wrapper nor inner target may hit the registry.' );
+	}
+
+	public function test_batch_meta_dispatcher_guards_every_dash_form_inner_target() {
+		$outer_calls = 0;
+		$this->register_batch_dispatcher( $outer_calls );
+		$this->register_read( 'content/list', 'content', array( 'posts' => array() ) );
+		$this->register_read( 'users/list', 'users', array( 'users' => array() ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching batch.', array(
+				new ToolCall( 'mcp-adapter/batch-execute', array(
+					'requests' => array(
+						array( 'name' => 'content-list', 'arguments' => array() ),
+						array( 'name' => 'users-list', 'arguments' => array() ),
+					),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/batch-execute', 'content/list' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use batch dispatcher', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $outer_calls, 'The batch wrapper must not execute when any inner target is out of scope.' );
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 'mcp-adapter/batch-execute', $result->denials[0]['ability'] );
+		$this->assertSame( 'users/list', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
+		$this->assertCount( 0, $this->sink->activity() );
+	}
+
+	public function test_batch_meta_dispatcher_recursively_guards_nested_execute_ability_target() {
+		$batch_calls   = 0;
+		$execute_calls = 0;
+		$this->register_batch_dispatcher( $batch_calls );
+		$this->register_meta_dispatcher( $execute_calls );
+		$this->register_delete( 'users/delete', 'users' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching nested batch.', array(
+				new ToolCall( 'mcp-adapter/batch-execute', array(
+					'requests' => array(
+						array(
+							'name'      => 'mcp-adapter-execute-ability',
+							'arguments' => array(
+								'ability_name' => 'users/delete',
+								'parameters'   => array( 'id' => 7 ),
+							),
+						),
+					),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/batch-execute', 'mcp-adapter/execute-ability' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use nested batch dispatcher', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $batch_calls );
+		$this->assertSame( 0, $execute_calls );
+		$this->assertSame( 'users/delete', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
+		$this->assertCount( 0, $this->sink->activity() );
+	}
+
+	public function test_execute_meta_dispatcher_recursively_guards_nested_batch_target() {
+		$execute_calls = 0;
+		$batch_calls   = 0;
+		$this->register_meta_dispatcher( $execute_calls );
+		$this->register_batch_dispatcher( $batch_calls );
+		$this->register_read( 'users/list', 'users', array( 'users' => array() ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching nested execute.', array(
+				new ToolCall( 'mcp-adapter/execute-ability', array(
+					'ability_name' => 'mcp-adapter/batch-execute',
+					'parameters'   => array(
+						'requests' => array(
+							array( 'name' => 'users-list', 'arguments' => array() ),
+						),
+					),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/execute-ability', 'mcp-adapter/batch-execute' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use nested execute dispatcher', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $execute_calls );
+		$this->assertSame( 0, $batch_calls );
+		$this->assertSame( 'users/list', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
+		$this->assertCount( 0, $this->sink->activity() );
+	}
+
+	public function test_meta_dispatcher_nesting_depth_cap_fails_closed() {
+		$execute_calls = 0;
+		$this->register_meta_dispatcher( $execute_calls );
+		$this->register_read( 'content/list', 'content', array( 'posts' => array() ) );
+
+		$args = array(
+			'ability_name' => 'content/list',
+			'parameters'   => array(),
+		);
+		for ( $i = 0; $i < 6; $i++ ) {
+			$args = array(
+				'ability_name' => 'mcp-adapter/execute-ability',
+				'parameters'   => $args,
+			);
+		}
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching too deep.', array(
+				new ToolCall( 'mcp-adapter/execute-ability', $args ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/execute-ability', 'content/list' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use deeply nested dispatcher', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $execute_calls );
+		$this->assertSame( 'meta_dispatch_depth_exceeded', $result->denials[0]['reason'] );
+		$this->assertSame( 'mcp-adapter/execute-ability', $result->denials[0]['target_ability'] );
+		$this->assertCount( 0, $this->sink->activity() );
+	}
+
 	// ── denial: 7b approval posture (writes defer => resumable pause) ────────────────
 
 	public function test_in_scope_write_defers_and_pauses_under_ask_on_write_policy() {
@@ -191,6 +498,68 @@ class TurnEngineTest extends TestCase {
 		$this->assertSame( 'content/update', $result->pending['ability'] );
 		$this->assertSame( array( 'id' => 5 ), $result->pending['args'] );
 		$this->assertSame( 'policy_deferred', $result->pending['reason'] );
+	}
+
+	public function test_meta_dispatcher_inner_write_uses_inner_approval_pause() {
+		$outer_calls = 0;
+		$this->register_meta_dispatcher( $outer_calls );
+		$this->register_write( 'content/update', 'content' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching write.', array(
+				new ToolCall( 'mcp-adapter/execute-ability', array(
+					'ability_name' => 'content/update',
+					'parameters'   => array( 'id' => 5 ),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/execute-ability', 'content/update' ),
+			'approval_policy'   => 'ask-on-write',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use dispatcher for write', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $outer_calls, 'The wrapper must not execute before the inner write is approved.' );
+		$this->assertSame( TurnResult::PAUSED, $result->outcome );
+		$this->assertSame( 'mcp-adapter/execute-ability', $result->denials[0]['ability'] );
+		$this->assertSame( 'content/update', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'policy_deferred', $result->denials[0]['reason'] );
+		$this->assertSame( 'content/update', $result->pending['ability'], 'The operator approves the inner action, not the dispatcher wrapper.' );
+		$this->assertSame( array( 'id' => 5 ), $result->pending['args'] );
+		$this->assertCount( 0, $this->sink->activity() );
+	}
+
+	public function test_mycelium_ability_call_inner_write_uses_inner_approval_pause() {
+		$outer_calls = 0;
+		$this->register_ability_call_dispatcher( $outer_calls );
+		$this->register_write( 'content/update', 'content' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching write.', array(
+				new ToolCall( 'mycelium/abilities/call', array(
+					'ability_name' => 'content/update',
+					'parameters'   => array( 'id' => 5 ),
+				) ),
+			) ),
+			new ProviderResult( 'Done.' ),
+		) );
+		$agent = $this->agent( array(
+			'allowed_abilities' => array( 'mycelium/abilities/call', 'content/update' ),
+			'approval_policy'   => 'ask-on-write',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use ability-call for write', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $outer_calls, 'The wrapper must not execute before the inner write is approved.' );
+		$this->assertSame( TurnResult::PAUSED, $result->outcome );
+		$this->assertSame( 'mycelium/abilities/call', $result->denials[0]['ability'] );
+		$this->assertSame( 'content/update', $result->denials[0]['target_ability'] );
+		$this->assertSame( 'policy_deferred', $result->denials[0]['reason'] );
+		$this->assertSame( 'content/update', $result->pending['ability'], 'The operator approves the inner action, not the dispatcher wrapper.' );
+		$this->assertSame( array( 'id' => 5 ), $result->pending['args'] );
+		$this->assertCount( 0, $this->sink->activity() );
 	}
 
 	public function test_in_scope_read_passes_the_approval_gate() {
@@ -366,6 +735,61 @@ class TurnEngineTest extends TestCase {
 		$this->assertStringContainsString( 'astra-child', $system );
 	}
 
+	public function test_frontend_run_without_memory_consent_does_not_inject_memory_context() {
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+		$agent    = $this->agent( array(
+			'surfaces'        => array( 'frontend' ),
+			'approval_policy' => 'read-only',
+		) );
+
+		( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'memory_context' => array(
+				'semantic' => array( 'SECRET_NO_CONSENT' ),
+			),
+		) ) );
+
+		$system = $provider->seen[0]->system;
+		$this->assertStringNotContainsString( '# Memory context', $system );
+		$this->assertStringNotContainsString( 'SECRET_NO_CONSENT', $system );
+	}
+
+	public function test_frontend_run_with_explicit_memory_consent_injects_memory_context() {
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+		$agent    = $this->agent( array(
+			'surfaces'        => array( 'frontend' ),
+			'approval_policy' => 'read-only',
+		) );
+
+		( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'interactive_consent' => true,
+			'consent_operations'  => array( ConsentGate::USE_MEMORY ),
+			'memory_context'      => array(
+				'semantic' => array( 'CONSENTED_MEMORY' ),
+			),
+		) ) );
+
+		$system = $provider->seen[0]->system;
+		$this->assertStringContainsString( '# Memory context', $system );
+		$this->assertStringContainsString( 'CONSENTED_MEMORY', $system );
+	}
+
+	public function test_admin_run_uses_memory_context_without_visitor_consent() {
+		$provider = new FakeProvider( array( new ProviderResult( 'operator answer' ) ) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'surfaces' => array( 'admin', 'frontend' ),
+		) ), 'Check memory', $this->ctx( $provider, array(
+			'run_surface'    => 'admin',
+			'memory_context' => array(
+				'semantic' => array( 'ADMIN_MEMORY' ),
+			),
+		) ) );
+
+		$system = $provider->seen[0]->system;
+		$this->assertStringContainsString( '# Memory context', $system );
+		$this->assertStringContainsString( 'ADMIN_MEMORY', $system );
+	}
+
 	public function test_offered_scope_is_only_the_resolved_scope() {
 		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
 		$this->register_read( 'users/list', 'users' );
@@ -493,7 +917,519 @@ class TurnEngineTest extends TestCase {
 		$this->assertNull( $result->transcript_id );
 	}
 
+	// ── C3: visitor consent on transcript persistence ────────────────────────────
+
+	public function test_frontend_run_without_transcript_consent_does_not_persist_transcript() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'content/get', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'frontend' ),
+			'approval_policy'   => 'read-only',
+			'allowed_abilities' => array( 'content/get' ),
+		) );
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'transcripts' => $store,
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertNull( $result->transcript_id );
+		$this->assertCount( 0, $store->persisted );
+	}
+
+	public function test_frontend_run_with_explicit_transcript_consent_persists_transcript() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'content/get', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'frontend' ),
+			'approval_policy'   => 'read-only',
+			'allowed_abilities' => array( 'content/get' ),
+		) );
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'transcripts'          => $store,
+			'interactive_consent'  => true,
+			'consent_operations'   => array( ConsentGate::STORE_TRANSCRIPT ),
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertSame( 4242, $result->transcript_id );
+		$this->assertCount( 1, $store->persisted );
+		$this->assertSame( 'maintainer', $store->persisted[0]['agent_slug'] );
+	}
+
+	public function test_frontend_transcript_consent_operation_without_interactive_consent_is_denied() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'content/get', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'frontend' ),
+			'approval_policy'   => 'read-only',
+			'allowed_abilities' => array( 'content/get' ),
+		) );
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'transcripts'        => $store,
+			'consent_operations' => array( ConsentGate::STORE_TRANSCRIPT ),
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertNull( $result->transcript_id );
+		$this->assertCount( 0, $store->persisted );
+	}
+
+	public function test_frontend_interactive_consent_without_store_transcript_is_denied() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'content/get', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'frontend' ),
+			'approval_policy'   => 'read-only',
+			'allowed_abilities' => array( 'content/get' ),
+		) );
+		$provider = new FakeProvider( array( new ProviderResult( 'visitor answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'transcripts'          => $store,
+			'interactive_consent'  => true,
+			'consent_operations'   => array( ConsentGate::ESCALATE_TO_HUMAN ),
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertNull( $result->transcript_id );
+		$this->assertCount( 0, $store->persisted );
+	}
+
+	public function test_admin_run_of_multi_surface_agent_persists_without_visitor_consent() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'content/get', 'content' );
+
+		$agent = $this->agent( array(
+			'surfaces'          => array( 'admin', 'frontend' ),
+			'approval_policy'   => 'auto',
+			'allowed_abilities' => array( 'content/get' ),
+		) );
+		$provider = new FakeProvider( array( new ProviderResult( 'operator answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Help me', $this->ctx( $provider, array(
+			'transcripts'  => $store,
+			'run_surface'  => 'admin',
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertSame( 4242, $result->transcript_id );
+		$this->assertCount( 1, $store->persisted );
+	}
+
+	public function test_non_frontend_run_persists_transcript_without_visitor_consent() {
+		$store = $this->fake_transcript_store();
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'operator answer' ) ) );
+
+		$result = ( new TurnEngine() )->run( $this->agent( array(
+			'surfaces' => array( 'admin' ),
+		) ), 'Check site health', $this->ctx( $provider, array(
+			'transcripts' => $store,
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertSame( 4242, $result->transcript_id );
+		$this->assertCount( 1, $store->persisted );
+	}
+
+	// ── C4: tool-result truncation + lifecycle events ────────────────────────────
+
+	public function test_tool_result_feedback_is_truncated_and_marks_metadata() {
+		$this->register_read( 'content/get', 'content', array(
+			'body' => str_repeat( 'x', TurnEngine::TOOL_MESSAGE_MAX_BYTES * 2 ),
+		) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'fetching', array( new ToolCall( 'content/get' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/get' ),
+		) ), 'Fetch content', $this->ctx( $provider ) );
+
+		$this->assertCount( 2, $provider->seen );
+		$messages = $provider->seen[1]->messages;
+		$tool     = $messages[ count( $messages ) - 1 ];
+		$this->assertSame( 'tool', $tool['role'] );
+		$this->assertLessThanOrEqual( TurnEngine::TOOL_MESSAGE_MAX_BYTES, strlen( $tool['content'] ) );
+		$decoded = json_decode( $tool['content'], true );
+		$this->assertTrue( $decoded['truncation']['truncated'] );
+		$this->assertSame( TurnEngine::TOOL_MESSAGE_MAX_BYTES, $decoded['truncation']['max_bytes'] );
+		$this->assertStringContainsString( '[truncated]', $decoded['result']['body'] );
+	}
+
+	public function test_wp_error_tool_result_truncation_preserves_error_shape() {
+		$this->register_read( 'content/get', 'content', new \WP_Error( 'tool_bad', str_repeat( 'e', TurnEngine::TOOL_MESSAGE_MAX_BYTES * 2 ) ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'fetching', array( new ToolCall( 'content/get' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/get' ),
+		) ), 'Fetch content', $this->ctx( $provider ) );
+
+		$messages = $provider->seen[1]->messages;
+		$decoded  = json_decode( $messages[ count( $messages ) - 1 ]['content'], true );
+		$this->assertSame( 'tool_bad', $decoded['result']['error'] );
+		$this->assertStringContainsString( '[truncated]', $decoded['result']['message'] );
+		$this->assertTrue( $decoded['truncation']['truncated'] );
+	}
+
+	public function test_multibyte_tool_result_truncation_preserves_valid_json_feedback() {
+		$this->register_read( 'content/get', 'content', array(
+			'body' => str_repeat( '€', TurnEngine::TOOL_MESSAGE_MAX_BYTES ),
+		) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'fetching', array( new ToolCall( 'content/get' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/get' ),
+		) ), 'Fetch content', $this->ctx( $provider ) );
+
+		$messages = $provider->seen[1]->messages;
+		$content  = $messages[ count( $messages ) - 1 ]['content'];
+		$this->assertLessThanOrEqual( TurnEngine::TOOL_MESSAGE_MAX_BYTES, strlen( $content ) );
+		$decoded = json_decode( $content, true );
+		$this->assertIsArray( $decoded );
+		$this->assertSame( 'content/get', $decoded['ability'] );
+		$this->assertTrue( $decoded['truncation']['truncated'] );
+	}
+
+	public function test_wp_error_fallback_preserves_error_shape_under_strict_cap() {
+		$this->register_read( 'content/get', 'content', new \WP_Error( 'tool_bad', str_repeat( 'e', TurnEngine::TOOL_MESSAGE_MAX_BYTES * 20 ) ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'fetching', array( new ToolCall( 'content/get' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/get' ),
+		) ), 'Fetch content', $this->ctx( $provider ) );
+
+		$messages = $provider->seen[1]->messages;
+		$content  = $messages[ count( $messages ) - 1 ]['content'];
+		$this->assertLessThanOrEqual( TurnEngine::TOOL_MESSAGE_MAX_BYTES, strlen( $content ) );
+		$decoded = json_decode( $content, true );
+		$this->assertSame( 'tool_bad', $decoded['result']['error'] );
+		$this->assertArrayHasKey( 'message', $decoded['result'] );
+		$this->assertTrue( $decoded['truncation']['truncated'] );
+	}
+
+	public function test_wp_error_with_malformed_utf8_code_still_returns_json_feedback() {
+		$this->register_read( 'content/get', 'content', new \WP_Error( "bad\xC3", 'message' ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'fetching', array( new ToolCall( 'content/get' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/get' ),
+		) ), 'Fetch content', $this->ctx( $provider ) );
+
+		$messages = $provider->seen[1]->messages;
+		$content  = $messages[ count( $messages ) - 1 ]['content'];
+		$this->assertNotSame( '', $content );
+		$this->assertLessThanOrEqual( TurnEngine::TOOL_MESSAGE_MAX_BYTES, strlen( $content ) );
+		$decoded = json_decode( $content, true );
+		$this->assertIsArray( $decoded );
+		$this->assertSame( 'bad', $decoded['result']['error'] );
+		$this->assertSame( 'message', $decoded['result']['message'] );
+	}
+
+	public function test_lifecycle_events_are_emitted_for_run_turn_tool_and_completion() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'health' => 'green' ) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'checking', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'healthy' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent(), 'Check site health', $this->ctx( $provider ) );
+
+		$events = array_column( $this->sink->boundary(), 'event_name' );
+		$this->assertContains( 'boundary.loop.started', $events );
+		$this->assertContains( 'boundary.loop.tool_call', $events );
+		$this->assertContains( 'boundary.loop.tool_result', $events );
+		$this->assertContains( 'boundary.loop.turn', $events );
+		$this->assertContains( 'boundary.loop.completed', $events );
+	}
+
+	public function test_lifecycle_events_sanitize_untrusted_tool_call_tags() {
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'checking', array( new ToolCall( "content/get SECRET\n<script>" ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'content/*' ),
+		) ), 'Check site health', $this->ctx( $provider, array( 'known_slugs' => array( 'content/get' ) ) ) );
+
+		$tool_call = null;
+		foreach ( $this->sink->boundary() as $event ) {
+			if ( 'boundary.loop.tool_call' === $event['event_name'] ) {
+				$tool_call = $event;
+				break;
+			}
+		}
+		$this->assertIsArray( $tool_call );
+		$this->assertSame( 'invalid', $tool_call['tags']['ability'] );
+		$this->assertStringNotContainsString( 'SECRET', wp_json_encode( $tool_call['tags'] ) );
+	}
+
+	public function test_lifecycle_event_observer_failure_does_not_fail_run() {
+		$provider = new FakeProvider( array( new ProviderResult( 'done' ) ) );
+		$result   = ( new TurnEngine() )->run( $this->agent(), 'x', new TurnContext( $provider, array(
+			'sink'        => new class implements Sink {
+				public function record_activity( array $event ) {
+				}
+				public function record_boundary( array $event ) {
+					throw new \RuntimeException( 'observer down' );
+				}
+			},
+			'known_slugs' => array_keys( wp_get_abilities() ),
+			'session_id'  => 'ses_test_1',
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+	}
+
+	// ── C5: conversation compaction ──────────────────────────────────────────────
+
+	public function test_long_run_prompt_window_stays_bounded_without_orphaning_tool_messages() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'ok' => true ) );
+
+		$script = array();
+		for ( $i = 0; $i < 50; $i++ ) {
+			$script[] = new ProviderResult( 'checking ' . $i, array( new ToolCall( 'diagnostic/site-overview' ) ) );
+		}
+		$script[]  = new ProviderResult( 'done' );
+		$provider  = new FakeProvider( $script );
+		$compactor = new RecentWindowConversationCompactor( 12 );
+
+		( new TurnEngine() )->run( $this->agent(), 'Check repeatedly', $this->ctx( $provider, array(
+			'max_turns' => 60,
+			'compactor' => $compactor,
+		) ) );
+
+		foreach ( $provider->seen as $seen ) {
+			$this->assertLessThanOrEqual( 12, count( $seen->messages ) );
+			$this->assertNotSame( 'tool', $seen->messages[0]['role'] );
+			$this->assertToolMessagesHaveAssistantAncestor( $seen->messages );
+		}
+	}
+
+	public function test_denial_feedback_survives_compacted_prompt_window_after_later_successes() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'ok' => true ) );
+
+		$script = array();
+		$script[] = new ProviderResult( 'trying forbidden', array( new ToolCall( 'users/delete' ) ) );
+		for ( $i = 0; $i < 12; $i++ ) {
+			$script[] = new ProviderResult( 'checking ' . $i, array( new ToolCall( 'diagnostic/site-overview' ) ) );
+		}
+		$script[]  = new ProviderResult( 'done' );
+		$provider  = new FakeProvider( $script );
+		$compactor = new RecentWindowConversationCompactor( 8 );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'diagnostic/*' ),
+		) ), 'Try a forbidden tool', $this->ctx( $provider, array(
+			'max_turns' => 20,
+			'compactor' => $compactor,
+		) ) );
+
+		$last_prompt = $provider->seen[ count( $provider->seen ) - 1 ]->messages;
+		$found       = false;
+		foreach ( $last_prompt as $message ) {
+			if ( 'tool' !== (string) ( $message['role'] ?? '' ) ) {
+				continue;
+			}
+			$payload = json_decode( (string) $message['content'], true );
+			if ( is_array( $payload ) && true === ( $payload['denied'] ?? false ) && 'out_of_scope' === ( $payload['reason'] ?? '' ) ) {
+				$found = true;
+				break;
+			}
+		}
+		$this->assertTrue( $found, 'denial feedback must survive the compacted prompt window.' );
+	}
+
+	public function test_denial_feedback_survives_when_denied_tool_is_later_in_multi_tool_turn() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'ok' => true ) );
+
+		$script   = array();
+		$script[] = new ProviderResult( 'doing several things', array(
+			new ToolCall( 'diagnostic/site-overview' ),
+			new ToolCall( 'users/delete' ),
+		) );
+		for ( $i = 0; $i < 12; $i++ ) {
+			$script[] = new ProviderResult( 'checking ' . $i, array( new ToolCall( 'diagnostic/site-overview' ) ) );
+		}
+		$script[]  = new ProviderResult( 'done' );
+		$provider  = new FakeProvider( $script );
+		$compactor = new RecentWindowConversationCompactor( 10 );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'diagnostic/*' ),
+		) ), 'Try mixed tools', $this->ctx( $provider, array(
+			'max_turns' => 20,
+			'compactor' => $compactor,
+		) ) );
+
+		$last_prompt = $provider->seen[ count( $provider->seen ) - 1 ]->messages;
+		$found       = false;
+		foreach ( $last_prompt as $message ) {
+			if ( 'tool' !== (string) ( $message['role'] ?? '' ) ) {
+				continue;
+			}
+			$payload = json_decode( (string) $message['content'], true );
+			if ( is_array( $payload ) && 'users/delete' === ( $payload['ability'] ?? '' ) && true === ( $payload['denied'] ?? false ) ) {
+				$found = true;
+				break;
+			}
+		}
+		$this->assertTrue( $found, 'multi-tool denial feedback must survive compaction.' );
+		$this->assertToolMessagesHaveAssistantAncestor( $last_prompt );
+	}
+
+	public function test_denial_feedback_survives_when_multi_tool_cluster_exceeds_prompt_cap() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'ok' => true ) );
+
+		$script = array(
+			new ProviderResult( 'doing many things', array(
+				new ToolCall( 'diagnostic/site-overview' ),
+				new ToolCall( 'diagnostic/site-overview' ),
+				new ToolCall( 'diagnostic/site-overview' ),
+				new ToolCall( 'diagnostic/site-overview' ),
+				new ToolCall( 'users/delete' ),
+			) ),
+			new ProviderResult( 'checking later', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'done' ),
+		);
+		$provider  = new FakeProvider( $script );
+		$compactor = new RecentWindowConversationCompactor( 4 );
+
+		( new TurnEngine() )->run( $this->agent( array(
+			'allowed_abilities' => array( 'diagnostic/*' ),
+		) ), 'Try mixed tools', $this->ctx( $provider, array(
+			'max_turns' => 10,
+			'compactor' => $compactor,
+		) ) );
+
+		$last_prompt = $provider->seen[ count( $provider->seen ) - 1 ]->messages;
+		$found       = false;
+		foreach ( $last_prompt as $message ) {
+			if ( 'tool' !== (string) ( $message['role'] ?? '' ) ) {
+				continue;
+			}
+			$payload = json_decode( (string) $message['content'], true );
+			if ( is_array( $payload ) && 'users/delete' === ( $payload['ability'] ?? '' ) && true === ( $payload['denied'] ?? false ) ) {
+				$found = true;
+				break;
+			}
+		}
+		$this->assertLessThanOrEqual( 4, count( $last_prompt ) );
+		$this->assertTrue( $found, 'cap pressure must not pop the denied tool out of the preserved cluster.' );
+		$this->assertToolMessagesHaveAssistantAncestor( $last_prompt );
+	}
+
+	public function test_compactor_preserves_newest_prompt_when_prepending_denial_cluster() {
+		$messages = array(
+			array( 'role' => 'user', 'content' => 'old objective' ),
+			array( 'role' => 'assistant', 'content' => 'calls many tools' ),
+		);
+
+		for ( $i = 0; $i < 4; $i++ ) {
+			$payload = array(
+				'ability' => 'tool/' . $i,
+				'call_id' => 'c' . $i,
+				'result'  => array( 'ok' => true ),
+			);
+			if ( 3 === $i ) {
+				$payload = array(
+					'ability' => 'tool/denied',
+					'call_id' => 'c3',
+					'denied'  => true,
+					'reason'  => 'out_of_scope',
+				);
+			}
+			$messages[] = array( 'role' => 'tool', 'content' => wp_json_encode( $payload ) );
+		}
+
+		$messages[] = array( 'role' => 'user', 'content' => 'NEW USER REQUEST MUST STAY' );
+		$messages[] = array( 'role' => 'assistant', 'content' => 'NEW ASSISTANT CONTEXT MUST STAY' );
+
+		$compact = ( new RecentWindowConversationCompactor( 4 ) )->compact( $messages );
+
+		$this->assertLessThanOrEqual( 4, count( $compact ) );
+		$this->assertSame( 'NEW USER REQUEST MUST STAY', $compact[2]['content'] );
+		$this->assertSame( 'NEW ASSISTANT CONTEXT MUST STAY', $compact[3]['content'] );
+		$this->assertStringContainsString( '"ability":"tool\/denied"', (string) $compact[1]['content'] );
+		$this->assertToolMessagesHaveAssistantAncestor( $compact );
+	}
+
+	public function test_summarizer_failure_keeps_transcript_complete_and_run_continues() {
+		$this->register_read( 'diagnostic/site-overview', 'diagnostic', array( 'ok' => true ) );
+
+		$store     = $this->fake_transcript_store();
+		$provider  = new FakeProvider( array(
+			new ProviderResult( 'checking', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'checking again', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'done' ),
+		) );
+		$compactor = new RecentWindowConversationCompactor( 4, static function () {
+			throw new \RuntimeException( 'summary unavailable' );
+		} );
+
+		$result = ( new TurnEngine() )->run( $this->agent(), 'Check repeatedly', $this->ctx( $provider, array(
+			'max_turns'   => 5,
+			'compactor'   => $compactor,
+			'transcripts' => $store,
+		) ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $result->outcome );
+		$this->assertLessThanOrEqual( 4, count( $provider->seen[2]->messages ), 'summarizer failure still returns a bounded prompt window.' );
+		$this->assertNotSame( 'tool', $provider->seen[2]->messages[0]['role'] );
+		$this->assertToolMessagesHaveAssistantAncestor( $provider->seen[2]->messages );
+		$this->assertCount( 1, $store->persisted );
+		$this->assertSame( $result->turns, $store->persisted[0]['turns'], 'Compaction affects provider prompts, not the persisted transcript.' );
+		$this->assertCount( 3, $store->persisted[0]['turns'] );
+	}
+
 	// ── doubles ──────────────────────────────────────────────────────────────────
+
+	private function assertToolMessagesHaveAssistantAncestor( array $messages ) {
+		$seen_assistant = false;
+		foreach ( $messages as $message ) {
+			$role = (string) ( $message['role'] ?? '' );
+			if ( 'assistant' === $role ) {
+				$seen_assistant = true;
+			}
+			if ( 'user' === $role ) {
+				$seen_assistant = false;
+			}
+			if ( 'tool' === $role ) {
+				$this->assertTrue( $seen_assistant, 'tool messages must not be orphaned from their assistant request.' );
+			}
+		}
+	}
 
 	/** A TranscriptSink double that records the run instead of writing a doc. */
 	private function fake_transcript_store() {

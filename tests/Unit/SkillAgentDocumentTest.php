@@ -157,6 +157,8 @@ class SkillAgentDocumentTest extends TestCase {
 		// budget is a placeholder (null until set).
 		$this->assertNull( $data['metadata']['budget']['max_turns'] );
 		$this->assertNull( $data['metadata']['budget']['max_cost'] );
+		$this->assertNull( $data['metadata']['budget']['max_tool_calls'] );
+		$this->assertNull( $data['metadata']['budget']['max_wall_seconds'] );
 		// wp_user_binding optional + absent here.
 		$this->assertArrayNotHasKey( 'wp_user_binding', $data['metadata'] );
 	}
@@ -175,6 +177,8 @@ class SkillAgentDocumentTest extends TestCase {
 			. "assigned_skills: []\n"
 			. "approval_policy: auto\n"
 			. "max_turns: 50\n"
+			. "max_tool_calls: 12\n"
+			. "max_wall_seconds: 30\n"
 			. "surfaces: [admin]\n"
 			. "provenance: bundled\n"
 			. "wp_user_binding: 7\n"
@@ -183,6 +187,8 @@ class SkillAgentDocumentTest extends TestCase {
 
 		$data = Agent::import( $raw, $this->known() );
 		$this->assertSame( 50, $data['metadata']['budget']['max_turns'] );
+		$this->assertSame( 12, $data['metadata']['budget']['max_tool_calls'] );
+		$this->assertSame( 30, $data['metadata']['budget']['max_wall_seconds'] );
 		$this->assertSame( 7, $data['metadata']['wp_user_binding'] );
 
 		$doc = (object) array( 'metadata' => $data['metadata'], 'content' => $data['content'] );
