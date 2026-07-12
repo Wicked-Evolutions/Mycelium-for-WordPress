@@ -392,25 +392,25 @@ def main():
 
         # RED: drop one native slug — a missing contract slug FAILs.
         dropped = json.loads(json.dumps(myc_doc))
-        dropped["abilities"] = [a for a in dropped["abilities"] if a["slug"] != "mycelium/agents/resolve-scope"]
+        dropped["abilities"] = [a for a in dropped["abilities"] if a["slug"] != "mycelium/agents-resolve-scope"]
         rc, out = run("check_abilities.py", dropped, fixture=myc, tmp=tmp)
-        missed = "mycelium/agents/resolve-scope" in out
+        missed = "mycelium/agents-resolve-scope" in out
         expect("mycelium/removed-slug-fails" + ("" if missed else " [SLUG NOT FLAGGED]"),
                rc, "FAIL", out)
 
         # RED (Stage 7b positive control): drop a NEW approvals/* slug — the 7b
         # contract surface is caught by the drift gate, not just the Stage 6 slugs.
         dropped_approval = json.loads(json.dumps(myc_doc))
-        dropped_approval["abilities"] = [a for a in dropped_approval["abilities"] if a["slug"] != "mycelium/approvals/grant"]
+        dropped_approval["abilities"] = [a for a in dropped_approval["abilities"] if a["slug"] != "mycelium/approvals-grant"]
         rc, out = run("check_abilities.py", dropped_approval, fixture=myc, tmp=tmp)
-        caught = "mycelium/approvals/grant" in out
+        caught = "mycelium/approvals-grant" in out
         expect("mycelium/removed-approvals-slug-fails" + ("" if caught else " [SLUG NOT FLAGGED]"),
                rc, "FAIL", out)
 
-        # RED: flip a tier (mycelium/skills/create write should be 'pro') — a changed tier FAILs.
+        # RED: flip a tier (mycelium/skills-create write should be 'pro') — a changed tier FAILs.
         tier_flip = json.loads(json.dumps(myc_doc))
         for a in tier_flip["abilities"]:
-            if a["slug"] == "mycelium/skills/create":
+            if a["slug"] == "mycelium/skills-create":
                 a["tier"] = "free"
         rc, out = run("check_abilities.py", tier_flip, fixture=myc, tmp=tmp)
         expect("mycelium/changed-tier-fails", rc, "FAIL", out)
@@ -421,7 +421,7 @@ def main():
             "_runtime": {"mode": "partial", "guards": {}},
             "abilities": [
                 {
-                    "slug": "mycelium/skills/create",
+                    "slug": "mycelium/skills-create",
                     "category": "skills",
                     "operation": "write",
                     "tier": "pro",
@@ -438,12 +438,12 @@ def main():
         rc, out = run("check_schemas.py", bad_schema, fixture=myc, tmp=tmp)
         expect("mycelium/array-without-items-fails", rc, "FAIL", out)
 
-        # ---- Issue #35: category wildcards resolve the three-segment natives ----
-        # The C1 rename made every native slug three-segment (`mycelium/agents/list`)
+        # ---- Issue #35: category wildcards resolve namespaced natives ----
+        # The C1 rename moved every native slug under Mycelium (`mycelium/agents-list`)
         # while its REGISTERED category stayed the module name (`agents`). The scope
         # matcher was fixed (src/Loop/ScopeMatcher.php) so a `<name>/*` wildcard
         # resolves by REGISTERED CATEGORY or slug PREFIX — otherwise `agents/*` no
-        # longer reaches `mycelium/agents/*`.
+        # longer reaches `mycelium/agents-*`.
         #
         # FLAGGED SUBSTITUTION (issue #35 ruling item 5): redgreen.py is a Python
         # harness over JSON fixtures and cannot exercise the PHP matcher directly.
@@ -479,7 +479,7 @@ def main():
 
         # GREEN (superset / privilege-widening guard): a native category wildcard
         # must NEVER resolve a native of a DIFFERENT category (never widen beyond
-        # category ∪ prefix). e.g. `agents/*` must not reach `mycelium/skills/list`.
+        # category ∪ prefix). e.g. `agents/*` must not reach `mycelium/skills-list`.
         no_cross_category_widening = all(
             not superset_match(a["category"], b["slug"], b["category"])
             for a in natives

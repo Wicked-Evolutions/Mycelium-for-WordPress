@@ -3,9 +3,9 @@
  * Ability discovery and governed call abilities (Stage C7).
  *
  * Mycelium-native discovery/call pair:
- *   mycelium/abilities/search read  — discover registered abilities by query,
+ *   mycelium/abilities-search read  — discover registered abilities by query,
  *                                      category, and operation.
- *   mycelium/abilities/call   write — call one registered ability by name.
+ *   mycelium/abilities-call   write — call one registered ability by name.
  *
  * The call ability is intentionally also recognized by TurnEngine as a
  * meta-dispatcher. An agent using it does not gain extra power: the engine
@@ -45,7 +45,7 @@ add_action(
 		);
 
 		$reg->read(
-			'mycelium/abilities/search',
+			'mycelium/abilities-search',
 			array(
 				'label'         => 'Search Abilities',
 				'description'   => 'Search the live WordPress Abilities registry by slug, category, operation, or description. Returns compact metadata by default; schemas are included only when requested.',
@@ -120,7 +120,7 @@ add_action(
 		);
 
 		$reg->write(
-			'mycelium/abilities/call',
+			'mycelium/abilities-call',
 			array(
 				'label'         => 'Call Ability',
 				'description'   => 'Call one registered ability by name with parameters. When used by TurnEngine, the inner ability is preflighted through the agent scope and approval gates before this wrapper executes.',
@@ -228,7 +228,9 @@ if ( ! function_exists( 'mycelium_ability_discovery_entry' ) ) {
 
 		$readonly    = ! empty( $annotations['readonly'] );
 		$destructive = ! empty( $annotations['destructive'] );
-		$operation   = $destructive ? 'delete' : ( $readonly ? 'read' : 'write' );
+		$operation   = isset( $annotations['permission'] ) && in_array( $annotations['permission'], array( 'read', 'write', 'delete' ), true )
+			? $annotations['permission']
+			: ( $readonly ? 'read' : ( $destructive ? 'delete' : 'write' ) );
 
 		$entry = array(
 			'slug'        => '' !== $real_slug ? $real_slug : $slug,

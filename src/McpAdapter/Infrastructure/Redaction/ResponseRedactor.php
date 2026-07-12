@@ -286,9 +286,18 @@ final class ResponseRedactor {
 			return $this->build_marker( $value, $key, RedactionConfig::BUCKET_SECRETS );
 		}
 
+		if ( self::is_compound_secret_field( $key ) ) {
+			$this->counts[ RedactionConfig::BUCKET_SECRETS ]++;
+			return $this->build_marker( $value, $key, RedactionConfig::BUCKET_SECRETS );
+		}
+
 		if ( $this->schema_metadata_exempt && self::is_schema_metadata_key( $lower ) ) {
 			$this->count_subtree_safe( $value, $depth );
 			return $value;
+		}
+
+		if ( self::is_benign_credential_metadata_field( $lower ) ) {
+			return $this->process_value( $value, $depth, $key );
 		}
 
 		if ( $this->bucket2_active && isset( $this->bucket2_set[ $lower ] ) ) {
@@ -307,6 +316,111 @@ final class ResponseRedactor {
 		}
 
 		return $this->process_value( $value, $depth, $key );
+	}
+
+	/**
+	 * Match common compound credential names without treating every `key`,
+	 * `access`, or `authorization` token as sensitive metadata.
+	 */
+	private static function is_compound_secret_field( string $field ): bool {
+		$normalized = preg_replace( '/([A-Z]+)([A-Z][a-z])/', '$1_$2', $field );
+		$normalized = preg_replace( '/([a-z0-9])([A-Z])/', '$1_$2', (string) $normalized );
+		$normalized = strtolower( (string) preg_replace( '/[^a-zA-Z0-9]+/', '_', (string) $normalized ) );
+		$normalized = trim( $normalized, '_' );
+		$compact    = str_replace( '_', '', $normalized );
+		$tokens     = array_values( array_filter( explode( '_', trim( $normalized, '_' ) ), 'strlen' ) );
+
+		if ( array() === $tokens ) {
+			return false;
+		}
+
+		$has = static function ( string $token ) use ( $tokens ): bool {
+			return in_array( $token, $tokens, true );
+		};
+
+		if ( array_intersect( $tokens, array( 'secret', 'bearer' ) ) ) {
+			return true;
+		}
+
+		// Status and configuration metadata describe credentials without containing them.
+		$metadata_phrases = array(
+			'auth_provider',
+			'auth_enabled',
+			'authentication_required',
+			'credentials_configured',
+			'token_present',
+			'password_enabled',
+		);
+		foreach ( $metadata_phrases as $phrase ) {
+			if ( $normalized === $phrase || str_ends_with( $normalized, '_' . $phrase ) ) {
+				return false;
+			}
+		}
+
+		if ( $has( 'public' ) && $has( 'key' ) ) {
+			return false;
+		}
+		if ( array_intersect( $tokens, array( 'auth', 'authentication', 'authorization' ) )
+			&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'scheme', 'method' ) ) ) {
+			return false;
+		}
+		if ( array_intersect( $tokens, array( 'credential', 'credentials' ) )
+			&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'id', 'identifier', 'name', 'label', 'description' ) ) ) {
+			return false;
+		}
+		if ( $has( 'token' )
+			&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'type', 'status', 'expires', 'expiry', 'lifetime', 'scope', 'id', 'identifier', 'label', 'name', 'description' ) ) ) {
+			return false;
+		}
+		if ( array_intersect( $tokens, array( 'password', 'passwd' ) )
+			&& array_intersect( $tokens, array( 'policy', 'requirements', 'minimum', 'length' ) ) ) {
+			return false;
+		}
+
+		// Separator-free integration keys still carry recognizable credential phrases.
+		$compact_secret_patterns = array(
+			'authorizationheader',
+			'clientsecretkey',
+			'credentialvalue',
+			'accesstoken',
+			'refreshtoken',
+			'clientsecret',
+			'consumerkey',
+			'bearertoken',
+			'accesskey',
+			'basicauth',
+			'apikey',
+		);
+		foreach ( $compact_secret_patterns as $pattern ) {
+			if ( str_contains( $compact, $pattern ) ) {
+				return true;
+			}
+		}
+
+		if ( array_intersect( $tokens, array( 'password', 'passwd', 'auth', 'authentication', 'authorization', 'credential', 'credentials' ) ) ) {
+			return true;
+		}
+
+		if ( $has( 'token' ) ) {
+			return true;
+		}
+
+		if ( $has( 'key' ) ) {
+			return (bool) array_intersect(
+				$tokens,
+				array( 'api', 'access', 'consumer', 'client', 'private', 'signing', 'webhook', 'license', 'credential' )
+			);
+		}
+
+		return false;
+	}
+
+	/**
+	 * Public verification material is not a credential, even though legacy
+	 * configurable keyword lists may contain the generic field name.
+	 */
+	private static function is_benign_credential_metadata_field( string $lower ): bool {
+		return 'public_key' === $lower || 'publickey' === $lower;
 	}
 
 	/**

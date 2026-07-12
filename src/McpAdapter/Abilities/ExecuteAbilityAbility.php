@@ -13,6 +13,7 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Abilities;
 
+use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthScopeEnforcer;
 
 /**
@@ -104,16 +105,36 @@ final class ExecuteAbilityAbility {
 	 * @phpstan-return bool|\WP_Error
 	 */
 	public static function check_permission( $input = array() ) {
+		// Validate user authentication and capabilities
+		$user_check = self::validate_user_access();
+		if ( is_wp_error( $user_check ) ) {
+			return $user_check;
+		}
+
+		return self::check_target_access( $input );
+	}
+
+	/**
+	 * Apply the MCP gates for an underlying meta-dispatch target.
+	 *
+	 * Shared with ToolsHandler so other MCP meta-dispatchers cannot bypass the
+	 * target's exposure, enabled-state, permission, or OAuth scope checks.
+	 *
+	 * @param array $input                   Target ability name and parameters.
+	 * @param bool  $enforce_oauth_scope     Whether to enforce the target scope now.
+	 * @param bool  $check_target_permission Whether to run the target's native permission callback.
+	 * @return bool|\WP_Error
+	 */
+	public static function check_target_access( $input = array(), bool $enforce_oauth_scope = false, bool $check_target_permission = true ) {
 		$ability_name = $input['ability_name'] ?? '';
 
 		if ( empty( $ability_name ) ) {
 			return new \WP_Error( 'missing_ability_name', 'Ability name is required' );
 		}
 
-		// Validate user authentication and capabilities
-		$user_check = self::validate_user_access();
-		if ( is_wp_error( $user_check ) ) {
-			return $user_check;
+		$dispatch_check = MetaDispatchGuard::check_target( $ability_name );
+		if ( is_wp_error( $dispatch_check ) ) {
+			return $dispatch_check;
 		}
 
 		// Check MCP exposure restrictions
@@ -135,16 +156,55 @@ final class ExecuteAbilityAbility {
 			);
 		}
 
-		// Check if the user has permission to execute the target ability
-		$parameters        = $input['parameters'] ?? array();
-		$permission_result = $ability->check_permissions( $parameters );
+		// Mirror ToolsHandler's admin gate for the underlying ability. The outer
+		// tools/call gate only checks mcp-adapter/execute-ability itself.
+		if ( ! PermissionManager::is_enabled( $ability->get_name() ) ) {
+			$permission = PermissionManager::get_permission( $ability );
 
-		// Return WP_Error as-is, or convert other values to boolean
-		if ( is_wp_error( $permission_result ) ) {
-			return $permission_result;
+			return new \WP_Error(
+				'ability_disabled',
+				sprintf(
+					'Ability "%s" is disabled. It requires "%s" permission. Enable it in Settings → MCP Abilities.',
+					$ability->get_name(),
+					$permission
+				),
+				array(
+					'error'      => 'permission_required',
+					'permission' => $permission,
+					'ability'    => $ability->get_name(),
+					'enabled'    => false,
+				)
+			);
 		}
 
-		return (bool) $permission_result;
+		if ( $check_target_permission ) {
+			$parameters        = $input['parameters'] ?? array();
+			$permission_result = $ability->check_permissions( $parameters );
+
+			if ( is_wp_error( $permission_result ) ) {
+				return $permission_result;
+			}
+			if ( ! $permission_result ) {
+				return false;
+			}
+		}
+
+		if ( $enforce_oauth_scope ) {
+			$scope_denial = OAuthScopeEnforcer::check( $ability );
+			if ( null !== $scope_denial ) {
+				return new \WP_Error(
+					'insufficient_scope',
+					$scope_denial['message'],
+					array(
+						'error'          => $scope_denial['error_code'],
+						'required_scope' => $scope_denial['required_scope'],
+						'reason'         => 'insufficient_scope',
+					)
+				);
+			}
+		}
+
+		return true;
 	}
 
 	/**

@@ -28,6 +28,8 @@ use WickedEvolutions\Mycelium\Observability\ActivityListener;
 use WickedEvolutions\Mycelium\Observability\MemorySink;
 use WickedEvolutions\Mycelium\Loop\TurnResult;
 use WickedEvolutions\Mycelium\Loop\FakeProvider;
+use WickedEvolutions\Mycelium\Loop\PromptSpec;
+use WickedEvolutions\Mycelium\Loop\ProviderSeam;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\GrantStore;
@@ -35,6 +37,7 @@ use WickedEvolutions\Mycelium\Loop\NonInteractiveApprovalGate;
 use WickedEvolutions\Mycelium\Loop\PolicyApprovalGate;
 use WickedEvolutions\Mycelium\Loop\Jobs\AgentJob;
 use WickedEvolutions\Mycelium\Loop\Jobs\JobRunner;
+use WickedEvolutions\Mycelium\Loop\Jobs\JobDelivery;
 use WickedEvolutions\Mycelium\Loop\Jobs\KnowledgeDelivery;
 use WickedEvolutions\Mycelium\Loop\Jobs\SeamDelivery;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
@@ -46,10 +49,14 @@ class AgentJobsTest extends TestCase {
 	private $sink;
 
 	protected function setUp(): void {
-		global $_wp_registered_abilities, $_wp_test_action_callbacks;
+		global $_wp_registered_abilities, $_wp_test_action_callbacks, $_wp_options_store;
 		$_wp_registered_abilities  = array();
 		$_wp_test_action_callbacks = array();
-		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['wp_test_cron'], $GLOBALS['wp_test_http'], $GLOBALS['wp_test_http_response'] );
+		$_wp_options_store          = array();
+		$GLOBALS['wp_test_users'] = array(
+			7 => (object) array( 'ID' => 7, 'user_login' => 'job-agent' ),
+		);
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_set_current_users'], $GLOBALS['wp_test_cron'], $GLOBALS['wp_test_http'], $GLOBALS['wp_test_safe_http'], $GLOBALS['wp_test_http_response'] );
 
 		// A default model so the engine's model resolution succeeds (Stage A1 hard-
 		// errors when neither a per-agent nor a global default model is set).
@@ -136,6 +143,113 @@ class AgentJobsTest extends TestCase {
 		$this->assertCount( 1, $this->sink->activity(), 'a pre-approved write runs in the job.' );
 	}
 
+	public function test_job_runs_as_bound_user_and_restores_user_zero_before_delivery() {
+		$GLOBALS['wpdb']                  = $this->kl_wpdb();
+		$GLOBALS['_test_current_user_id'] = 0;
+		$ability_user_id = null;
+		( new Registrar( 'diagnostic', 'diagnostic' ) )->read( 'diagnostic/identity', array(
+			'label'       => 'Identity',
+			'description' => 'Report the execution user to the test.',
+			'callback'    => static function () use ( &$ability_user_id ) {
+				$ability_user_id = get_current_user_id();
+				return array( 'user_id' => $ability_user_id );
+			},
+		) );
+		$this->store_agent( 'diag', array( 'diagnostic/identity' ), 'auto', 7 );
+		$job = AgentJob::create( array( 'agent_slug' => 'diag', 'objective' => 'Run as the agent user' ) );
+
+		$provider = new class implements ProviderSeam {
+			public $seen_user_ids = array();
+			private $turn = 0;
+			public function is_available() {
+				return true;
+			}
+			public function generate( PromptSpec $spec ) {
+				$this->seen_user_ids[] = get_current_user_id();
+				return 0 === $this->turn++
+					? new ProviderResult( 'Checking identity.', array( new ToolCall( 'diagnostic/identity' ) ) )
+					: new ProviderResult( 'Done.' );
+			}
+			public function model_id() {
+				return 'fake/identity';
+			}
+		};
+		$delivery = new class implements JobDelivery {
+			public $seen_user_id;
+			public function target() {
+				return KnowledgeDelivery::TARGET;
+			}
+			public function available() {
+				return true;
+			}
+			public function deliver( array $job, TurnResult $result ) {
+				$this->seen_user_id = get_current_user_id();
+				return array( 'target' => KnowledgeDelivery::TARGET );
+			}
+		};
+
+		$record = ( new JobRunner( $provider, array( $delivery ) ) )->run_job( $this->job_meta( (int) $job->id ) );
+
+		$this->assertSame( TurnResult::COMPLETED, $record['outcome'] );
+		$this->assertSame( array( 7, 7 ), $provider->seen_user_ids );
+		$this->assertSame( 7, $ability_user_id );
+		$this->assertSame( 0, $delivery->seen_user_id, 'delivery runs after the ambient user is restored.' );
+		$this->assertSame( 0, get_current_user_id(), 'anonymous user 0 is restored after execution.' );
+		$this->assertSame( array( 7, 0 ), $GLOBALS['_test_set_current_users'] );
+	}
+
+	public function test_job_restores_prior_user_when_model_execution_throws() {
+		$GLOBALS['wpdb']                       = $this->kl_wpdb();
+		$GLOBALS['wp_test_users'][23]          = (object) array( 'ID' => 23, 'user_login' => 'cron-initiator' );
+		$GLOBALS['_test_current_user_id']      = 23;
+		$this->store_agent( 'diag', array(), 'auto', 7 );
+		$job = AgentJob::create( array( 'agent_slug' => 'diag', 'objective' => 'Throw safely' ) );
+
+		$provider = new class implements ProviderSeam {
+			public function is_available() {
+				return true;
+			}
+			public function generate( PromptSpec $spec ) {
+				throw new \RuntimeException( 'provider exploded' );
+			}
+			public function model_id() {
+				return 'fake/throwing';
+			}
+		};
+
+		try {
+			( new JobRunner( $provider ) )->run_job( $this->job_meta( (int) $job->id ) );
+			$this->fail( 'Expected the provider exception.' );
+		} catch ( \RuntimeException $e ) {
+			$this->assertSame( 'provider exploded', $e->getMessage() );
+		}
+
+		$this->assertSame( 23, get_current_user_id() );
+		$this->assertSame( array( 7, 23 ), $GLOBALS['_test_set_current_users'] );
+	}
+
+	public function test_job_rejects_missing_zero_deleted_and_malformed_user_bindings_before_model_contact() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$bindings = array(
+			'missing'   => null,
+			'user-zero' => 0,
+			'deleted'   => 999,
+			'malformed' => '7',
+		);
+
+		foreach ( $bindings as $slug => $binding ) {
+			$this->store_agent( $slug, array(), 'auto', $binding );
+			$job      = AgentJob::create( array( 'agent_slug' => $slug, 'objective' => 'Must not contact model' ) );
+			$provider = new FakeProvider( array( new ProviderResult( 'Unexpected.' ) ) );
+			$record   = ( new JobRunner( $provider ) )->run_job( $this->job_meta( (int) $job->id ) );
+
+			$this->assertSame( 'invalid_user_binding', $record['outcome'], $slug );
+			$this->assertNull( $record['delivery'], $slug );
+			$this->assertCount( 0, $provider->seen, "{$slug} binding is rejected before model contact." );
+		}
+		$this->assertArrayNotHasKey( '_test_set_current_users', $GLOBALS, 'invalid bindings never change the ambient user.' );
+	}
+
 	// ── lifecycle + delivery to the Knowledge Layer ───────────────────────────────
 
 	public function test_run_now_delivers_to_the_knowledge_layer() {
@@ -186,6 +300,123 @@ class AgentJobsTest extends TestCase {
 		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $record['outcome'] );
 	}
 
+	public function test_agent_job_update_deep_merges_nested_public_settings() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$job = AgentJob::create( array(
+			'agent_slug' => 'diag',
+			'objective'  => 'Keep settings',
+			'interval'   => 'hourly',
+			'delivery'   => array(
+				'target'  => 'webhook',
+				'options' => array(
+					'url'     => 'https://93.184.216.34/hook',
+					'headers' => array( 'X-Existing' => 'one' ),
+				),
+			),
+			'budget'     => array( 'max_turns' => 4, 'max_tool_calls' => 3 ),
+		) );
+
+		$updated = AgentJob::update( (int) $job->id, array(
+			'delivery' => array( 'options' => array( 'headers' => array( 'X-New' => 'two' ) ) ),
+			'budget'   => array( 'max_turns' => 7 ),
+		), (int) $job->version );
+		$meta = $updated->metadata;
+
+		$this->assertSame( 'hourly', $meta['schedule']['interval'] );
+		$this->assertSame( 'webhook', $meta['delivery']['target'] );
+		$this->assertSame( 'https://93.184.216.34/hook', $meta['delivery']['options']['url'] );
+		$this->assertSame( array( 'X-Existing' => 'one', 'X-New' => 'two' ), $meta['delivery']['options']['headers'] );
+		$this->assertSame( array( 'max_turns' => 7, 'max_tool_calls' => 3 ), $meta['budget'] );
+	}
+
+	public function test_public_agent_skill_and_job_mutations_reject_stale_versions() {
+		global $_wp_registered_abilities, $wpdb;
+		$wpdb = $this->kl_wpdb();
+
+		require dirname( __DIR__, 2 ) . '/includes/abilities/skills-abilities.php';
+		require dirname( __DIR__, 2 ) . '/includes/abilities/agents-abilities.php';
+		require dirname( __DIR__, 2 ) . '/includes/abilities/jobs-abilities.php';
+		do_action( 'wp_abilities_api_init' );
+
+		$skill = Document::create( array( 'doc_type' => 'skill', 'slug' => 'versioned-skill', 'title' => 'Skill', 'content' => 'One' ) );
+		$agent = Document::create( array( 'doc_type' => 'agent', 'slug' => 'versioned-agent', 'title' => 'Agent', 'content' => 'One' ) );
+		$job   = AgentJob::create( array( 'agent_slug' => 'versioned-agent', 'objective' => 'Versioned job' ) );
+
+		$cases = array(
+			array( 'mycelium/skills-update', array( 'id' => $skill->id, 'body' => 'Two', 'expected_version' => 1 ) ),
+			array( 'mycelium/agents-update', array( 'id' => $agent->id, 'role' => 'Two', 'expected_version' => 1 ) ),
+			array( 'mycelium/jobs-update', array( 'id' => $job->id, 'objective' => 'Two', 'expected_version' => 1 ) ),
+		);
+		foreach ( $cases as $case ) {
+			list( $slug, $input ) = $case;
+			$callback = $_wp_registered_abilities[ $slug ]['execute_callback'];
+			$this->assertNotInstanceOf( \WP_Error::class, $callback( $input ), "{$slug} accepts the current version." );
+			$stale = $callback( $input );
+			$this->assertInstanceOf( \WP_Error::class, $stale );
+			$this->assertSame( 'edit_conflict', $stale->get_error_code(), "{$slug} rejects a stale version." );
+		}
+
+		$archive_cases = array(
+			array( 'mycelium/skills-archive', $skill->id, 2 ),
+			array( 'mycelium/agents-archive', $agent->id, 2 ),
+			array( 'mycelium/jobs-delete', $job->id, 2 ),
+		);
+		foreach ( $archive_cases as $case ) {
+			list( $slug, $id, $version ) = $case;
+			$callback = $_wp_registered_abilities[ $slug ]['execute_callback'];
+			$this->assertNotInstanceOf( \WP_Error::class, $callback( array( 'id' => $id, 'expected_version' => $version ) ), "{$slug} accepts the current version." );
+			$stale = $callback( array( 'id' => $id, 'expected_version' => $version ) );
+			$this->assertInstanceOf( \WP_Error::class, $stale );
+			$this->assertSame( 'edit_conflict', $stale->get_error_code(), "{$slug} rejects a stale version." );
+		}
+	}
+
+	public function test_agent_job_listing_reads_past_the_first_hundred_documents() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		for ( $i = 0; $i < 101; $i++ ) {
+			AgentJob::create( array( 'agent_slug' => 'diag', 'objective' => 'Job ' . $i ) );
+		}
+
+		$this->assertCount( 101, AgentJob::all() );
+	}
+
+	public function test_job_execution_guard_blocks_a_reentrant_run_until_delivery_finishes() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array(), 'auto' );
+		$job  = AgentJob::create( array( 'agent_slug' => 'diag', 'objective' => 'Run once' ) );
+		$meta = $this->job_meta( (int) $job->id );
+
+		$delivery = new class implements JobDelivery {
+			public $runner;
+			public $job = array();
+			public $nested;
+			private $entered = false;
+			public function target() {
+				return KnowledgeDelivery::TARGET;
+			}
+			public function available() {
+				return true;
+			}
+			public function deliver( array $job, TurnResult $result ) {
+				if ( ! $this->entered ) {
+					$this->entered = true;
+					$this->nested  = $this->runner->run_job( $this->job );
+				}
+				return array( 'target' => KnowledgeDelivery::TARGET );
+			}
+		};
+		$provider         = new FakeProvider( array( new ProviderResult( 'Done.' ) ) );
+		$runner           = new JobRunner( $provider, array( $delivery ) );
+		$delivery->runner = $runner;
+		$delivery->job    = $meta;
+
+		$record = $runner->run_job( $meta );
+
+		$this->assertSame( TurnResult::COMPLETED, $record['outcome'] );
+		$this->assertSame( 'already_running', $delivery->nested['outcome'] );
+		$this->assertCount( 1, $provider->seen, 'the overlapping invocation never reaches the provider.' );
+	}
+
 	public function test_disabled_job_is_skipped_on_a_cron_sweep() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
 		$this->register_read( 'diagnostic/site-overview', 'diagnostic' );
@@ -213,6 +444,68 @@ class AgentJobsTest extends TestCase {
 		$this->assertSame( SeamDelivery::TARGET_WEBHOOK, $out['target'] );
 		$this->assertSame( 200, $out['response_code'] );
 		$this->assertCount( 1, $GLOBALS['wp_test_http'] );
+		$this->assertCount( 1, $GLOBALS['wp_test_safe_http'] );
+		$this->assertSame( 0, $GLOBALS['wp_test_safe_http'][0]['args']['redirection'] );
+		$this->assertTrue( $GLOBALS['wp_test_safe_http'][0]['args']['reject_unsafe_urls'] );
+	}
+
+	public function test_webhook_redirect_is_reported_and_not_followed() {
+		$GLOBALS['wp_test_http_response'] = array(
+			'response' => array( 'code' => 302, 'message' => 'Found' ),
+			'headers'  => array( 'location' => 'http://127.0.0.1/private' ),
+		);
+		$result = new TurnResult( array( 'outcome' => 'completed', 'session_id' => 's1' ) );
+		$out    = ( new SeamDelivery( SeamDelivery::TARGET_WEBHOOK ) )->deliver(
+			array( 'delivery' => array( 'options' => array( 'url' => 'https://93.184.216.34/hook' ) ) ),
+			$result
+		);
+
+		$this->assertTrue( is_wp_error( $out ) );
+		$this->assertSame( 'mycelium_job_delivery_http_failed', $out->get_error_code() );
+		$this->assertSame( 302, $out->get_error_data()['status'] );
+		$this->assertSame( 0, $GLOBALS['wp_test_safe_http'][0]['args']['redirection'] );
+	}
+
+	public function test_webhook_http_and_transport_failures_are_reported() {
+		$result   = new TurnResult( array( 'outcome' => 'completed', 'session_id' => 's1' ) );
+		$delivery = new SeamDelivery( SeamDelivery::TARGET_WEBHOOK );
+		$job      = array( 'delivery' => array( 'options' => array( 'url' => 'https://93.184.216.34/hook' ) ) );
+
+		$GLOBALS['wp_test_http_response'] = array( 'response' => array( 'code' => 503, 'message' => 'Unavailable' ) );
+		$http_error = $delivery->deliver( $job, $result );
+		$this->assertTrue( is_wp_error( $http_error ) );
+		$this->assertSame( 503, $http_error->get_error_data()['status'] );
+
+		$GLOBALS['wp_test_http_response'] = new \WP_Error( 'http_request_failed', 'Timed out.' );
+		$transport_error = $delivery->deliver( $job, $result );
+		$this->assertTrue( is_wp_error( $transport_error ) );
+		$this->assertSame( 'http_request_failed', $transport_error->get_error_data()['cause_code'] );
+	}
+
+	public function test_knowledge_document_wp_error_is_reported_as_delivery_failure() {
+		$GLOBALS['wpdb'] = new class {
+			public $prefix = 'wp_';
+			public $last_error = 'insert failed';
+			public function prepare( $query, ...$args ) {
+				return $query;
+			}
+			public function get_row( $query ) {
+				return null;
+			}
+			public function insert( $table, $data ) {
+				return false;
+			}
+			public function query( $query ) {
+				return 1;
+			}
+		};
+		$out = ( new KnowledgeDelivery() )->deliver(
+			array( 'agent_slug' => 'diag', 'objective' => 'Persist me', 'slug' => 'job-diag' ),
+			new TurnResult( array( 'outcome' => 'completed', 'session_id' => 's1' ) )
+		);
+
+		$this->assertTrue( is_wp_error( $out ) );
+		$this->assertSame( 'db_insert_error', $out->get_error_code() );
 	}
 
 	// ── F2: SSRF guard on the webhook target (issue #24) ───────────────────────────
@@ -352,12 +645,17 @@ class AgentJobsTest extends TestCase {
 	}
 
 	/** Store an agent document so JobRunner::load_agent() can find it by slug. */
-	private function store_agent( $slug, array $allowed, $policy ) {
+	private function store_agent( $slug, array $allowed, $policy, $wp_user_binding = 7 ) {
 		$data = Agent::import(
 			"---\nname: {$slug}\nrole: r\nallowed_abilities: [" . implode( ', ', $allowed ) . "]\napproval_policy: {$policy}\n---\nrole prose",
 			array_keys( wp_get_abilities() ),
 			array( 'slug' => $slug )
 		);
+		if ( null === $wp_user_binding ) {
+			unset( $data['metadata']['wp_user_binding'] );
+		} else {
+			$data['metadata']['wp_user_binding'] = $wp_user_binding;
+		}
 		return Document::create( $data );
 	}
 
@@ -413,14 +711,17 @@ class AgentJobsTest extends TestCase {
 				return 1;
 			}
 
-			public function update( $table, $data, $where ) {
+				public function update( $table, $data, $where ) {
 				if ( false !== strpos( $table, 'kl_revisions' ) ) {
 					return 1;
 				}
-				$id = (int) ( $where['id'] ?? 0 );
-				if ( ! isset( $this->rows[ $id ] ) ) {
-					return false;
-				}
+					$id = (int) ( $where['id'] ?? 0 );
+					if ( ! isset( $this->rows[ $id ] ) ) {
+						return false;
+					}
+					if ( isset( $where['version'] ) && (int) ( $this->rows[ $id ]['version'] ?? 0 ) !== (int) $where['version'] ) {
+						return 0;
+					}
 				foreach ( $data as $k => $v ) {
 					$this->rows[ $id ][ $k ] = $v;
 				}
@@ -461,6 +762,9 @@ class AgentJobsTest extends TestCase {
 					}
 					$out[] = (object) $row;
 				}
+				if ( preg_match( '/LIMIT\s+(\d+)\s+OFFSET\s+(\d+)/i', $query, $m ) ) {
+					$out = array_slice( $out, (int) $m[2], (int) $m[1] );
+				}
 				return $out;
 			}
 
@@ -473,6 +777,10 @@ class AgentJobsTest extends TestCase {
 
 			public function get_col( $query ) {
 				return array();
+			}
+
+			public function query( $query ) {
+				return 1;
 			}
 		};
 	}

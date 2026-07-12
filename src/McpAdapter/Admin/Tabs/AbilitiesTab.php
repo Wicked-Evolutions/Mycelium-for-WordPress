@@ -111,12 +111,12 @@ final class AbilitiesTab {
 			);
 		}
 
-		PermissionManager::save_settings( $settings );
+		$saved = PermissionManager::save_settings( $settings );
 
 		wp_safe_redirect(
 			AdapterAdminPage::tab_url( AdapterAdminPage::TAB_ABILITIES, array(
-				'subtab'  => self::SUBTAB_ABILITIES,
-				'updated' => '1',
+				'subtab'    => self::SUBTAB_ABILITIES,
+				( $saved ? 'updated' : 'save_error' ) => '1',
 			) )
 		);
 		exit;
@@ -221,6 +221,13 @@ final class AbilitiesTab {
 			?>
 			<div class="notice notice-success is-dismissible">
 				<p><?php esc_html_e( 'Ability settings saved.', 'mcp-adapter' ); ?></p>
+			</div>
+			<?php
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Flash flag from PRG redirect.
+		elseif ( isset( $_GET['save_error'] ) && '1' === $_GET['save_error'] ) :
+			?>
+			<div class="notice notice-error">
+				<p><?php esc_html_e( 'Ability settings could not be saved. The previous settings remain active.', 'mcp-adapter' ); ?></p>
 			</div>
 			<?php
 		endif;

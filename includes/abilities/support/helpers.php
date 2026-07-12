@@ -413,80 +413,16 @@ function abilities_for_ai_can( $module, $op ) {
 }
 
 /**
- * Check if an IP address is in a private/internal range.
+ * Check whether an IP address is not globally reachable.
+ *
+ * The historical function name is retained for compatibility. Malformed and
+ * unallocated addresses are treated as non-global so SSRF checks fail closed.
+ *
+ * @param mixed $ip Candidate IP literal.
+ * @return bool
  */
 function wp_abilities_is_private_ip( $ip ) {
-    // IPv4 private/reserved ranges.
-    $ipv4_ranges = array(
-        '127.0.0.0/8',
-        '10.0.0.0/8',
-        '172.16.0.0/12',
-        '192.168.0.0/16',
-        '169.254.0.0/16',
-        '0.0.0.0/8',
-    );
-
-    $ip_long = ip2long( $ip );
-    if ( $ip_long !== false ) {
-        foreach ( $ipv4_ranges as $range ) {
-            list( $net, $mask ) = explode( '/', $range );
-            $net_long  = ip2long( $net );
-            $mask_long = ~( ( 1 << ( 32 - (int) $mask ) ) - 1 );
-            if ( ( $ip_long & $mask_long ) === ( $net_long & $mask_long ) ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // IPv6 — use inet_pton for proper binary comparison.
-    $ip_bin = @inet_pton( $ip );
-    if ( $ip_bin === false ) {
-        return false; // Unparseable address — treat as not-private but caller should reject.
-    }
-
-    $ipv6_ranges = array(
-        '::1/128',       // Loopback
-        'fc00::/7',      // Unique Local (fc00::/7 covers both fc and fd)
-        'fe80::/10',     // Link-Local
-        '::ffff:0:0/96', // IPv4-mapped (re-check the mapped v4 address)
-        '::/128',        // Unspecified
-    );
-
-    foreach ( $ipv6_ranges as $range ) {
-        list( $net, $prefix_len ) = explode( '/', $range );
-        $net_bin = @inet_pton( $net );
-        if ( $net_bin === false ) {
-            continue;
-        }
-        // Build bitmask: $prefix_len leading 1-bits, rest 0.
-        $mask = str_repeat( "\xff", intdiv( (int) $prefix_len, 8 ) );
-        $remainder = (int) $prefix_len % 8;
-        if ( $remainder ) {
-            $mask .= chr( 0xff << ( 8 - $remainder ) & 0xff );
-        }
-        $mask = str_pad( $mask, 16, "\x00" );
-
-        if ( ( $ip_bin & $mask ) === ( $net_bin & $mask ) ) {
-            // For IPv4-mapped addresses (::ffff:x.x.x.x), also check the embedded v4.
-            if ( $net === '::ffff:0:0' ) {
-                $mapped_v4 = substr( $ip_bin, 12, 4 );
-                $mapped_long = unpack( 'N', $mapped_v4 )[1];
-                foreach ( $ipv4_ranges as $v4_range ) {
-                    list( $v4_net, $v4_mask ) = explode( '/', $v4_range );
-                    $v4_net_long  = ip2long( $v4_net );
-                    $v4_mask_long = ~( ( 1 << ( 32 - (int) $v4_mask ) ) - 1 );
-                    if ( ( $mapped_long & $v4_mask_long ) === ( $v4_net_long & $v4_mask_long ) ) {
-                        return true;
-                    }
-                }
-                continue; // Mapped to a public v4 — not private.
-            }
-            return true;
-        }
-    }
-
-    return false;
+	return ! \WickedEvolutions\Mycelium\Security\GlobalIpAddress::is_global( $ip );
 }
 
 /**
@@ -496,7 +432,7 @@ function wp_abilities_is_private_ip( $ip ) {
  * @return bool True if the IP is private/internal.
  */
 function abilities_for_ai_is_private_ip( string $ip ): bool {
-    return wp_abilities_is_private_ip( $ip );
+	return wp_abilities_is_private_ip( $ip );
 }
 
 /**
@@ -508,20 +444,66 @@ function abilities_for_ai_is_private_ip( string $ip ): bool {
  * or host resolves into a private/internal range).
  *
  * @internal
- * @param string         $url      URL to fetch.
- * @param callable|null  $resolver Optional resolver, signature `function( string $host ): string`.
- *                                 Defaults to PHP's gethostbyname(). Test-only seam — production
- *                                 callers (wp_abilities_safe_remote_get / wp_abilities_safe_download_url)
- *                                 always use the default.
- * @return array{filter: callable, url: string}|WP_Error
+ * @param string        $url           URL to fetch.
+ * @param callable|null $resolver      Optional hostname resolver. Test-only seam.
+ * @param callable|null $curl_setter   Optional curl_setopt replacement. Test-only seam.
+ * @param callable|null $proxy_checker         Optional proxy detector. Test-only seam.
+ * @param callable|null $curl_transport_tester Optional Requests cURL capability tester. Test-only seam.
+ * @return array{args_filter: callable, curl_action: callable, requests_action: callable, hook_state: object, resolve: string, url: string}|WP_Error
  */
-function wp_abilities_prepare_safe_fetch( string $url, ?callable $resolver = null ) {
-    $resolver = $resolver ?? 'gethostbyname';
-    $url    = esc_url_raw( $url );
-    $parsed = wp_parse_url( $url );
-    if ( ! $parsed || ! in_array( $parsed['scheme'] ?? '', array( 'http', 'https' ), true ) ) {
-        return new WP_Error( 'ability_invalid_input', 'Only http and https URLs are allowed.' );
-    }
+function wp_abilities_prepare_safe_fetch(
+	string $url,
+	?callable $resolver = null,
+	?callable $curl_setter = null,
+	?callable $proxy_checker = null,
+	?callable $curl_transport_tester = null
+) {
+	if (
+		! function_exists( 'curl_init' )
+		|| ! function_exists( 'curl_setopt' )
+		|| ! defined( 'CURLOPT_RESOLVE' )
+		|| ! defined( 'CURLOPT_FOLLOWLOCATION' )
+		|| ! defined( 'CURLOPT_PROXY' )
+		|| ! defined( 'CURLOPT_NOPROXY' )
+	) {
+		return new WP_Error( 'http_request_failed', 'Secure remote fetch requires the cURL transport for DNS pinning.' );
+	}
+
+	$resolver      = $resolver ?? 'gethostbyname';
+	$curl_setter   = $curl_setter ?? 'curl_setopt';
+	$url           = esc_url_raw( $url );
+	$parsed        = wp_parse_url( $url );
+	if ( ! $parsed || ! in_array( $parsed['scheme'] ?? '', array( 'http', 'https' ), true ) ) {
+		return new WP_Error( 'ability_invalid_input', 'Only http and https URLs are allowed.' );
+	}
+
+	$curl_transport_tester = $curl_transport_tester ?? static function ( bool $needs_ssl ): bool {
+		if (
+			! class_exists( '\\WpOrg\\Requests\\Transport\\Curl' )
+			|| ( ! class_exists( '\\WpOrg\\Requests\\Capability' ) && ! interface_exists( '\\WpOrg\\Requests\\Capability' ) )
+		) {
+			return false;
+		}
+		$capabilities = array( \WpOrg\Requests\Capability::SSL => $needs_ssl );
+		return true === \WpOrg\Requests\Transport\Curl::test( $capabilities );
+	};
+	if ( ! $curl_transport_tester( 'https' === $parsed['scheme'] ) ) {
+		return new WP_Error( 'http_request_failed', 'Secure remote fetch requires a capable Requests cURL transport.' );
+	}
+
+	$proxy_checker = $proxy_checker ?? static function ( string $request_url ): bool {
+		if ( ! class_exists( 'WP_HTTP_Proxy' ) ) {
+			return false;
+		}
+		$proxy = new WP_HTTP_Proxy();
+		return $proxy->is_enabled() && $proxy->send_through_proxy( $request_url );
+	};
+	if ( $proxy_checker( $url ) ) {
+		return new WP_Error(
+			'http_request_failed',
+			'Secure remote fetch cannot use a configured HTTP proxy because it would bypass DNS pinning.'
+		);
+	}
 
     $host = $parsed['host'] ?? '';
     if ( $host === '' ) {
@@ -542,32 +524,99 @@ function wp_abilities_prepare_safe_fetch( string $url, ?callable $resolver = nul
         }
     }
 
-    if ( wp_abilities_is_private_ip( $resolved_ip ) ) {
+	if ( wp_abilities_is_private_ip( $resolved_ip ) ) {
         return new WP_Error(
             'rest_forbidden',
             'URL resolves to a private/internal IP address. Requests to private networks are blocked to prevent SSRF.'
         );
-    }
+	}
+	$port          = isset( $parsed['port'] ) ? (int) $parsed['port'] : ( 'https' === $parsed['scheme'] ? 443 : 80 );
+	$curl_host     = $host_for_ip;
+	$curl_ip       = false !== strpos( $resolved_ip, ':' ) ? '[' . $resolved_ip . ']' : $resolved_ip;
+	$resolve_entry = "{$curl_host}:{$port}:{$curl_ip}";
 
-    $pin_dns = function ( $args ) use ( $host, $resolved_ip, &$pin_dns ) {
-        remove_filter( 'http_request_args', $pin_dns, 1 );
-        if ( ! isset( $args['curl'] ) || ! is_array( $args['curl'] ) ) {
-            $args['curl'] = array();
-        }
-        $args['curl'][ CURLOPT_RESOLVE ] = array(
-            "{$host}:443:{$resolved_ip}",
-            "{$host}:80:{$resolved_ip}",
-        );
-        // We follow redirects manually in wp_abilities_safe_remote_get(), so
-        // disable curl's native CURLOPT_FOLLOWLOCATION as well as WP's outer
-        // redirection counter — both are set to 0 here, defensively.
-        $args['curl'][ CURLOPT_FOLLOWLOCATION ] = false;
-        $args['reject_unsafe_urls']             = true;
-        $args['redirection']                    = 0;
-        return $args;
-    };
+	$request_args_filter = static function ( $args, $request_url ) use ( $url ) {
+		if ( $request_url !== $url ) {
+			return $args;
+		}
+		$args['reject_unsafe_urls'] = true;
+		$args['redirection']        = 0;
+		return $args;
+	};
 
-    return array( 'filter' => $pin_dns, 'url' => $url );
+	$hook_state = (object) array(
+		'registered'       => false,
+		'transport_forced' => false,
+		'pin_applied'      => false,
+	);
+
+	$requests_action = static function ( &$request_url, &$headers, &$data, &$type, &$options ) use ( $url, $hook_state ) {
+		if ( (string) $request_url !== $url ) {
+			return;
+		}
+		$options['transport']         = \WpOrg\Requests\Transport\Curl::class;
+		$hook_state->transport_forced = true;
+	};
+
+	$curl_action = static function ( $handle, $request_args, $request_url ) use ( $url, $resolve_entry, $curl_setter, $hook_state ) {
+		if ( $request_url !== $url ) {
+			return;
+		}
+		$options = array(
+			CURLOPT_RESOLVE        => array( $resolve_entry ),
+			CURLOPT_FOLLOWLOCATION => false,
+			CURLOPT_PROXY          => '',
+			CURLOPT_NOPROXY        => '*',
+		);
+		foreach ( $options as $option => $value ) {
+			if ( true !== $curl_setter( $handle, $option, $value ) ) {
+				throw new RuntimeException( 'The cURL transport could not apply the required DNS pin and proxy protections.' );
+			}
+		}
+		$hook_state->pin_applied = true;
+	};
+
+	return array(
+		'args_filter'     => $request_args_filter,
+		'curl_action'     => $curl_action,
+		'requests_action' => $requests_action,
+		'hook_state'      => $hook_state,
+		'resolve'         => $resolve_entry,
+		'url'             => $url,
+	);
+}
+
+/**
+ * Execute one prepared safe-fetch request with strictly scoped HTTP hooks.
+ *
+ * @internal
+ * @param array         $prepared Prepared transport data.
+ * @param array         $args     WordPress HTTP request arguments.
+ * @param callable|null $transport Optional transport. Test-only seam.
+ * @return array|WP_Error
+ */
+function wp_abilities_execute_prepared_safe_fetch( array $prepared, array $args, ?callable $transport = null ) {
+	$transport = $transport ?? 'wp_safe_remote_get';
+	$priority  = PHP_INT_MAX;
+
+	add_filter( 'http_request_args', $prepared['args_filter'], $priority, 2 );
+	add_action( 'requests-requests.before_request', $prepared['requests_action'], $priority, 5 );
+	add_action( 'http_api_curl', $prepared['curl_action'], $priority, 3 );
+	$prepared['hook_state']->registered = true;
+	try {
+		$response = $transport( $prepared['url'], $args );
+		if ( ! $prepared['hook_state']->transport_forced || ! $prepared['hook_state']->pin_applied ) {
+			return new WP_Error( 'http_request_failed', 'Secure remote fetch was not sent through the pinned Requests cURL transport.' );
+		}
+		return $response;
+	} catch ( Throwable $error ) {
+		return new WP_Error( 'http_request_failed', 'Secure remote fetch transport failed: ' . $error->getMessage() );
+	} finally {
+		remove_filter( 'http_request_args', $prepared['args_filter'], $priority );
+		remove_action( 'requests-requests.before_request', $prepared['requests_action'], $priority );
+		remove_action( 'http_api_curl', $prepared['curl_action'], $priority );
+		$prepared['hook_state']->registered = false;
+	}
 }
 
 /**
@@ -580,8 +629,41 @@ function wp_abilities_prepare_safe_fetch( string $url, ?callable $resolver = nul
  */
 const WP_ABILITIES_SAFE_FETCH_MAX_REDIRECTS = 5;
 
+/** Maximum body size accepted by SSRF-guarded remote fetches (10 MiB). */
+const WP_ABILITIES_SAFE_FETCH_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
 /**
- * SSRF-guarded wp_remote_get() with manual per-hop validation.
+ * Reject a safe-fetch response that declares or contains too many bytes.
+ *
+ * @internal
+ * @param array $response       WordPress HTTP response.
+ * @param int   $maximum_bytes Maximum accepted body size.
+ * @return true|WP_Error
+ */
+function wp_abilities_validate_safe_fetch_response_size( array $response, int $maximum_bytes = WP_ABILITIES_SAFE_FETCH_MAX_RESPONSE_BYTES ) {
+	$content_length = wp_remote_retrieve_header( $response, 'content-length' );
+	if ( is_scalar( $content_length ) ) {
+		$content_length = trim( (string) $content_length );
+		if ( '' !== $content_length && ctype_digit( $content_length ) && (float) $content_length > $maximum_bytes ) {
+			return new WP_Error(
+				'http_response_too_large',
+				sprintf( 'Remote response exceeds the maximum allowed size of %d bytes.', $maximum_bytes )
+			);
+		}
+	}
+
+	if ( strlen( wp_remote_retrieve_body( $response ) ) > $maximum_bytes ) {
+		return new WP_Error(
+			'http_response_too_large',
+			sprintf( 'Remote response exceeds the maximum allowed size of %d bytes.', $maximum_bytes )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * SSRF-guarded wp_safe_remote_get() with manual per-hop validation.
  *
  * On every hop (initial request and each Location redirect), runs
  * wp_abilities_prepare_safe_fetch() — re-resolving the host, rejecting
@@ -592,14 +674,17 @@ const WP_ABILITIES_SAFE_FETCH_MAX_REDIRECTS = 5;
  * but-not-absolute-path.
  *
  * @param string $url  Remote URL (http or https).
- * @param array  $args Extra args forwarded to wp_remote_get(). 'redirection' is
+ * @param array  $args Extra args forwarded to wp_safe_remote_get(). 'redirection' is
  *                     overridden to 0 internally; the helper uses
  *                     WP_ABILITIES_SAFE_FETCH_MAX_REDIRECTS for the cap.
- * @return array|WP_Error wp_remote_get() response or WP_Error.
+ * @return array|WP_Error wp_safe_remote_get() response or WP_Error.
  */
 function wp_abilities_safe_remote_get( string $url, array $args = array() ) {
     $hop_limit = WP_ABILITIES_SAFE_FETCH_MAX_REDIRECTS;
     unset( $args['redirection'] );
+	// Fetch one byte beyond the ceiling so a chunked or dishonest response is
+	// distinguishable from a valid response whose size is exactly the limit.
+	$args['limit_response_size'] = WP_ABILITIES_SAFE_FETCH_MAX_RESPONSE_BYTES + 1;
 
     for ( $hop = 0; $hop <= $hop_limit; $hop++ ) {
         $prep = wp_abilities_prepare_safe_fetch( $url );
@@ -607,13 +692,16 @@ function wp_abilities_safe_remote_get( string $url, array $args = array() ) {
             return $prep;
         }
 
-        add_filter( 'http_request_args', $prep['filter'], 1 );
-        $response = wp_remote_get( $prep['url'], $args );
-        remove_filter( 'http_request_args', $prep['filter'], 1 );
+		$response = wp_abilities_execute_prepared_safe_fetch( $prep, $args );
 
-        if ( is_wp_error( $response ) ) {
-            return $response;
-        }
+		if ( is_wp_error( $response ) ) {
+			return $response;
+		}
+
+		$size_check = wp_abilities_validate_safe_fetch_response_size( $response );
+		if ( is_wp_error( $size_check ) ) {
+			return $size_check;
+		}
 
         $code = (int) wp_remote_retrieve_response_code( $response );
         if ( $code < 300 || $code >= 400 ) {

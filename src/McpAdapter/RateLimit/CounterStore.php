@@ -45,30 +45,71 @@ class CounterStore {
 	 */
 	public function increment( string $key, int $ttl_seconds ): int {
 		if ( self::BACKEND_OBJECT_CACHE === $this->backend ) {
-			$value = function_exists( 'wp_cache_incr' ) ? wp_cache_incr( $key, 1, self::CACHE_GROUP ) : false;
-			if ( false === $value || null === $value ) {
-				if ( function_exists( 'wp_cache_add' ) ) {
+			try {
+				$value = function_exists( 'wp_cache_incr' ) ? wp_cache_incr( $key, 1, self::CACHE_GROUP ) : false;
+				if ( false === $value || null === $value ) {
+					if ( ! function_exists( 'wp_cache_add' ) || ! function_exists( 'wp_cache_incr' ) ) {
+						return PHP_INT_MAX;
+					}
+
 					$added = wp_cache_add( $key, 1, self::CACHE_GROUP, $ttl_seconds );
 					if ( $added ) {
 						return 1;
 					}
-					$value = function_exists( 'wp_cache_incr' ) ? wp_cache_incr( $key, 1, self::CACHE_GROUP ) : false;
+
+					// A failed add may mean another request initialized the key. One
+					// atomic retry distinguishes that race from persistence failure.
+					$value = wp_cache_incr( $key, 1, self::CACHE_GROUP );
 				}
+
+				return is_int( $value ) ? $value : PHP_INT_MAX;
+			} catch ( \Throwable ) {
+				return PHP_INT_MAX;
 			}
-			if ( ! is_int( $value ) ) {
-				return 1;
-			}
-			return $value;
 		}
 
-		// Transient fallback. Minute-precision is acceptable per spec.
-		$current = function_exists( 'get_transient' ) ? get_transient( $key ) : 0;
-		$current = is_numeric( $current ) ? (int) $current : 0;
-		$new     = $current + 1;
-		if ( function_exists( 'set_transient' ) ) {
-			set_transient( $key, $new, $ttl_seconds );
+		// WordPress has no atomic transient increment. Serialize the read/write
+		// with a database advisory lock when wpdb is available; failure returns a
+		// deliberately over-limit value so admission fails closed.
+		global $wpdb;
+		$lock_name = 'abmcp_rl_' . substr( hash( 'sha256', $key ), 0, 40 );
+		$locked    = false;
+		if ( ! is_object( $wpdb ) || ! is_callable( array( $wpdb, 'prepare' ) ) || ! is_callable( array( $wpdb, 'get_var' ) ) ) {
+			return PHP_INT_MAX;
 		}
-		return $new;
+
+		try {
+			$query = $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 1 );
+			if ( ! is_string( $query ) || '' === $query || '1' !== (string) $wpdb->get_var( $query ) ) {
+				return PHP_INT_MAX;
+			}
+			$locked = true;
+		} catch ( \Throwable ) {
+			return PHP_INT_MAX;
+		}
+
+		try {
+			$current = function_exists( 'get_transient' ) ? get_transient( $key ) : 0;
+			$current = is_numeric( $current ) ? (int) $current : 0;
+			$new     = $current + 1;
+			if ( ! function_exists( 'set_transient' ) || ! set_transient( $key, $new, $ttl_seconds ) ) {
+				return PHP_INT_MAX;
+			}
+			return $new;
+		} catch ( \Throwable ) {
+			return PHP_INT_MAX;
+		} finally {
+			if ( $locked ) {
+				try {
+					$release = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
+					if ( is_string( $release ) && '' !== $release ) {
+						$wpdb->get_var( $release );
+					}
+				} catch ( \Throwable ) {
+					// The database connection closing releases advisory locks.
+				}
+			}
+		}
 	}
 
 	/**

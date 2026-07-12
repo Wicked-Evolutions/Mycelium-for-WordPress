@@ -14,9 +14,10 @@
  *     "abilities": [ { slug, category, operation, tier,
  *                      input_schema, output_schema, meta } ] }
  *
- * operation is derived from meta.annotations (readonly->read,
- * destructive->delete, else->write) and tier from meta.tier — the same fields
- * the kernel Registrar emits. The snapshot drives:
+ * operation prefers the Registrar's explicit meta.annotations.permission value,
+ * then falls back to readonly/destructive hints for inherited registrations.
+ * This keeps authorization class separate from a stricter MCP safety hint.
+ * Tier comes from meta.tier. The snapshot drives:
  *   - check_abilities.py: scoped slug/category/operation/tier diff vs the
  *     category-scoped subset of afa-abilities.json,
  *   - check_schemas.py: strict draft-2020-12 meta-validation of every emitted
@@ -101,14 +102,20 @@ $registry->register_categories();
 do_action( 'wp_abilities_api_init' );
 
 /**
- * Derive the operation type (read/write/delete) from the emitted annotations,
- * exactly as the static extractor and the fixtures encode it.
+ * Resolve the authorization operation from emitted annotations.
+ *
+ * Registrar-authored abilities carry an explicit permission value. Prefer it
+ * because destructive is also an MCP safety hint: a write may legitimately be
+ * marked destructive without becoming a delete permission.
  *
  * @param array $meta The ability's meta block.
  * @return string
  */
 function myc_operation_from_meta( array $meta ) {
 	$ann = $meta['annotations'] ?? array();
+	if ( isset( $ann['permission'] ) && in_array( $ann['permission'], array( 'read', 'write', 'delete' ), true ) ) {
+		return $ann['permission'];
+	}
 	if ( ! empty( $ann['readonly'] ) ) {
 		return 'read';
 	}

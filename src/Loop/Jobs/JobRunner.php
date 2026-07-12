@@ -14,9 +14,14 @@
  * (deny-and-record), never an indefinite pause. A job whose agent policy would
  * pause a write simply does not perform that write and records why on its
  * transcript. Reads still flow; a remembered ALLOW (pre-approved out of band by an
- * operator via mycelium/approvals/grant) still allows — that is the ONLY way a job performs
+ * operator via mycelium/approvals-grant) still allows — that is the ONLY way a job performs
  * a write its policy would otherwise pause. This is the brief's "DEFER =
  * deny-and-record, never an indefinite pause."
+ *
+ * An autonomous run also requires an existing, positive `wp_user_binding`. The
+ * runner switches to that user only while TurnEngine executes and always restores
+ * the ambient user before delivery. Missing, malformed, zero, or deleted bindings
+ * fail closed before the provider is contacted.
  *
  * ── Delivery ──────────────────────────────────────────────────────────────────
  * The result is handed to the JobDelivery for the job's configured target. The
@@ -63,6 +68,9 @@ final class JobRunner {
 	/** @var JobDelivery[] Injected/extra deliveries, keyed by target(). */
 	private $deliveries = array();
 
+	/** @var JobExecutionGuard Per-job concurrency lease. */
+	private $execution_guard;
+
 	/**
 	 * @param ProviderSeam|null $provider   The model provider (default: the live
 	 *                                      WpAiClientProvider). Tests inject a fake.
@@ -70,6 +78,7 @@ final class JobRunner {
 	 */
 	public function __construct( $provider = null, array $deliveries = array() ) {
 		$this->provider = $provider instanceof ProviderSeam ? $provider : null;
+		$this->execution_guard = new JobExecutionGuard();
 		foreach ( $deliveries as $d ) {
 			if ( $d instanceof JobDelivery ) {
 				$this->deliveries[ $d->target() ] = $d;
@@ -143,11 +152,43 @@ final class JobRunner {
 	 * @return array { job_slug, outcome, delivery } — a record of what happened.
 	 */
 	public function run_job( array $job ) {
+		$lease = $this->execution_guard->acquire( $job );
+		if ( null === $lease ) {
+			return array(
+				'job_slug' => (string) ( $job['slug'] ?? '' ),
+				'outcome'  => 'already_running',
+				'delivery' => null,
+			);
+		}
+
+		try {
+			return $this->run_locked_job( $job );
+		} finally {
+			$this->execution_guard->release( $lease );
+		}
+	}
+
+	/**
+	 * Execute and deliver one job after its per-job lease has been acquired.
+	 *
+	 * @param array $job
+	 * @return array
+	 */
+	private function run_locked_job( array $job ) {
 		$agent = $this->load_agent( (string) ( $job['agent_slug'] ?? '' ) );
 		if ( null === $agent ) {
 			return array(
 				'job_slug' => (string) ( $job['slug'] ?? '' ),
 				'outcome'  => 'agent_not_found',
+				'delivery' => null,
+			);
+		}
+
+		$execution_user_id = $this->execution_user_id( $agent );
+		if ( null === $execution_user_id ) {
+			return array(
+				'job_slug' => (string) ( $job['slug'] ?? '' ),
+				'outcome'  => 'invalid_user_binding',
 				'delivery' => null,
 			);
 		}
@@ -170,7 +211,20 @@ final class JobRunner {
 			'session_key'      => 'job:' . (string) ( $job['slug'] ?? $agent['name'] ?? '' ),
 		) );
 
-		$result = ( new TurnEngine() )->run( $agent, (string) ( $job['objective'] ?? '' ), $ctx );
+		$previous_user_id = (int) get_current_user_id();
+		try {
+			wp_set_current_user( $execution_user_id );
+			if ( $execution_user_id !== (int) get_current_user_id() ) {
+				return array(
+					'job_slug' => (string) ( $job['slug'] ?? '' ),
+					'outcome'  => 'invalid_user_binding',
+					'delivery' => null,
+				);
+			}
+			$result = ( new TurnEngine() )->run( $agent, (string) ( $job['objective'] ?? '' ), $ctx );
+		} finally {
+			wp_set_current_user( $previous_user_id );
+		}
 
 		$delivery = $this->deliver( $job, $result );
 
@@ -214,6 +268,34 @@ final class JobRunner {
 			return null;
 		}
 		return $doc->metadata;
+	}
+
+	/**
+	 * Resolve the existing WordPress user that owns an autonomous run.
+	 *
+	 * Scheduled jobs never inherit the cron request's ambient user. The stored
+	 * binding must retain the Agent contract's integer shape, be positive, and
+	 * still resolve to that exact user before the provider can be contacted.
+	 *
+	 * @param array $agent Stored agent metadata.
+	 * @return int|null
+	 */
+	private function execution_user_id( array $agent ) {
+		if ( ! array_key_exists( 'wp_user_binding', $agent )
+			|| ! is_int( $agent['wp_user_binding'] )
+			|| $agent['wp_user_binding'] <= 0
+			|| ! function_exists( 'get_user_by' )
+			|| ! function_exists( 'get_current_user_id' )
+			|| ! function_exists( 'wp_set_current_user' ) ) {
+			return null;
+		}
+
+		$user = get_user_by( 'id', $agent['wp_user_binding'] );
+		if ( ! is_object( $user ) || ! isset( $user->ID ) || $agent['wp_user_binding'] !== (int) $user->ID ) {
+			return null;
+		}
+
+		return $agent['wp_user_binding'];
 	}
 
 	/**

@@ -87,11 +87,14 @@ if ( ! function_exists( 'mycelium_boot_knowledge_layer' ) ) {
 						return;
 					}
 					switch_to_blog( (int) $new_site->blog_id );
-					\WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
-					if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
-						\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+					try {
+						$schema_ready = \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
+						if ( $schema_ready && class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
+							\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+						}
+					} finally {
+						restore_current_blog();
 					}
-					restore_current_blog();
 				},
 				200
 			);

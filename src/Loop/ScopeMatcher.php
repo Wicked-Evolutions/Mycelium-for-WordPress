@@ -7,18 +7,18 @@
  * GrantStore (remembered allow/deny patterns), and PreconditionStore (rule target
  * patterns). All three implemented a `<name>/*` wildcard as a pure SLUG-PREFIX
  * test (`0 === strpos( $slug, "<name>/" )`). That was correct while native slugs
- * were two-segment (`agents/list`), but the C1 rename made them three-segment
- * (`mycelium/agents/list`): the first path segment is now `mycelium`, so a
+ * originally used category-prefixed names (`agents/list`), but the C1 rename
+ * moved them under the `mycelium` namespace (`mycelium/agents-list`), so a
  * `agents/*` wildcard — whose intent is "every ability in the AGENTS category" —
  * stopped resolving the very natives it names. The category and the first slug
  * segment are no longer the same string, and prefix matching conflated them.
  *
- * ── The fixed semantics (superset-only) ───────────────────────────────────────
+ * ── Ordinary category wildcard semantics (superset-only) ─────────────────────
  * A `<name>/*` category wildcard matches a slug S when EITHER:
  *
  *   (i)  S's REGISTERED category equals `<name>`  — the authoritative signal
  *        (`WP_Ability::get_category()`); this is what resumes native wildcards
- *        (`agents/*` → `mycelium/agents/list`, whose registered category is
+ *        (`agents/*` → `mycelium/agents-list`, whose registered category is
  *        `agents`), and
  *   (ii) S has the string prefix `<name>/`        — the legacy, byte-identical
  *        path; every match that resolved before this fix still resolves.
@@ -32,6 +32,13 @@
  * `content/*`) clauses (i) and (ii) select the identical slug set, so those
  * results are byte-identical to before.
  *
+ * A stored pre-release native wildcard (`mycelium/<group>/*`) is different: its
+ * original meaning was the native slug group only. AbilityName canonicalises it
+ * to the internal pattern `mycelium/<group>-*`, which matches that canonical slug
+ * prefix and never the registered category. This prevents, for example, a legacy
+ * `mycelium/settings/*` grant from reaching unrelated `settings/update` abilities
+ * merely because both are registered in the `settings` category.
+ *
  * A literal (non-wildcard) pattern matches by exact string equality, unchanged.
  * A bare `*` is NOT special-cased here — the historical call sites never passed
  * one to their per-slug matcher (Agent handles `*` in its own set-expansion, and
@@ -43,9 +50,11 @@
  * unavailable — a pure-unit context, or the abilities registry not yet booted —
  * the resolver returns '' and matching falls back to clause (ii) PREFIX-ONLY. This
  * is the DOCUMENTED degraded mode: it is never a throw and never a fatal, it
- * simply cannot resolve a category-that-differs-from-its-prefix (i.e. the natives)
- * until a live registry is present. The ENGINE path always supplies categories via
- * live_category_resolver(), so runtime scope resolution is never degraded.
+ * simply cannot resolve an ordinary category wildcard where the category differs
+ * from the slug prefix until a live registry is present. Canonical native-prefix
+ * wildcards do not need category metadata. The ENGINE path always supplies
+ * categories via live_category_resolver(), so runtime scope resolution is never
+ * degraded.
  *
  * The category source is passed in (a slug→category map, or a resolver callable,
  * or null for degraded) so the matcher stays a PURE function of its arguments —
@@ -71,11 +80,13 @@ final class ScopeMatcher {
 	 *   `<name>/*`  — CATEGORY WILDCARD. Matches when S's registered category is
 	 *                 `<name>` (clause i, needs $category_of), OR S is prefixed
 	 *                 `<name>/` (clause ii, always available). Superset-only.
-	 *   `<literal>` — exact slug equality (`$pattern === $slug`).
+	 *   `mycelium/<native-group>-*` — canonical legacy-native wildcard. Matches
+	 *                 only the corresponding canonical native slug prefix.
+	 *   `<literal>` — exact slug equality after pre-release native-name migration.
 	 *   '' (empty)  — never matches (returns false), mirroring the three historical
 	 *                 copies which all short-circuited an empty pattern.
 	 *
-	 * @param string                    $pattern     A literal slug or a `<name>/*` wildcard.
+	 * @param string                    $pattern     A literal, category wildcard, or native wildcard.
 	 * @param string                    $slug        The ability slug to test.
 	 * @param callable|array|null $category_of A category source used by clause (i):
 	 *        - callable  fn( string $slug ): string   — returns the registered
@@ -85,11 +96,19 @@ final class ScopeMatcher {
 	 * @return bool True when the pattern matches the slug.
 	 */
 	public static function matches( $pattern, $slug, $category_of = null ) {
-		$pattern = (string) $pattern;
-		$slug    = (string) $slug;
+		$pattern = AbilityName::canonical( $pattern );
+		$slug    = AbilityName::canonical( $slug );
 
 		if ( '' === $pattern ) {
 			return false;
+		}
+
+		// A pre-release `mycelium/<group>/*` meant the native group, not every
+		// ability sharing its registered category. Its canonical `-*` form is an
+		// internal prefix wildcard and deliberately bypasses category matching.
+		$native_prefix = AbilityName::native_wildcard_prefix( $pattern );
+		if ( '' !== $native_prefix ) {
+			return 0 === strpos( $slug, $native_prefix );
 		}
 
 		// Category wildcard `<name>/*`.
@@ -103,7 +122,8 @@ final class ScopeMatcher {
 				return true;
 			}
 
-			// (i) REGISTERED CATEGORY — resumes native `mycelium/*` wildcards.
+			// (i) REGISTERED CATEGORY — lets ordinary category wildcards reach
+			// namespaced native slugs whose string prefix differs from the category.
 			// Only ever ADDS matches (superset); guarded so an unknown/empty
 			// category never matches an empty-name wildcard.
 			if ( null !== $category_of ) {

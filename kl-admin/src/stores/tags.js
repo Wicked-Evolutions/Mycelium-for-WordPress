@@ -1,6 +1,21 @@
 import { defineStore } from 'pinia'
 import { api } from '../api.js'
 
+export function tagRequest(data) {
+  const payload = { ...data }
+  if (payload.title === undefined && payload.name !== undefined) {
+    payload.title = payload.name
+  }
+  delete payload.name
+  return payload
+}
+
+function tagResponse(tag) {
+  return tag && tag.name === undefined
+    ? { ...tag, name: tag.title }
+    : tag
+}
+
 export const useTagsStore = defineStore('tags', {
   state: () => ({
     items: [],
@@ -14,9 +29,9 @@ export const useTagsStore = defineStore('tags', {
       if (this.fetched && !force) return
       this.loading = true
       try {
-        const data = await api.get('tags', { per_page: 100 })
-        this.items = Array.isArray(data) ? data : (data.items || [])
-        this.total = Array.isArray(data) ? data.length : (data.total || 0)
+        const result = await api.getCollection('tags', { per_page: 100 })
+        this.items = result.items.map(tagResponse)
+        this.total = result.total
         this.fetched = true
       } finally {
         this.loading = false
@@ -24,17 +39,17 @@ export const useTagsStore = defineStore('tags', {
     },
 
     async createTag(data) {
-      const tag = await api.post('tags', data)
+      const tag = await api.post('tags', tagRequest(data))
       this.fetched = false
       await this.fetchTags(true)
-      return tag
+      return tagResponse(tag)
     },
 
     async updateTag(id, data) {
-      const tag = await api.put(`tags/${id}`, data)
+      const tag = await api.put(`tags/${id}`, tagRequest(data))
       this.fetched = false
       await this.fetchTags(true)
-      return tag
+      return tagResponse(tag)
     },
 
     async deleteTag(id) {

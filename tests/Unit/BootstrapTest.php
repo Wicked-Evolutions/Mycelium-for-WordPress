@@ -45,11 +45,10 @@ class BootstrapTest extends TestCase {
 		$this->assertMatchesRegularExpression( '/Network:\s*true/', $contents );
 	}
 
-	public function test_license_header_line_is_deferred_with_tbd() {
+	public function test_license_header_declares_gpl_2_or_later() {
 		$contents = file_get_contents( $this->main_file() );
-		// Slot 4 deferred: no active "License: GPL-..." header line yet, a TBD note instead.
-		$this->assertStringContainsString( 'License: TBD', $contents );
-		$this->assertDoesNotMatchRegularExpression( '/^\s*\*\s*License:\s*GPL-2\.0/m', $contents );
+		$this->assertMatchesRegularExpression( '/^\s*\*\s*License:\s*GPL-2\.0-or-later/m', $contents );
+		$this->assertStringContainsString( 'https://www.gnu.org/licenses/gpl-2.0.html', $contents );
 	}
 
 	public function test_constants_are_guarded() {

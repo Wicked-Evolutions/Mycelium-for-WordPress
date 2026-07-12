@@ -44,6 +44,7 @@
 namespace WickedEvolutions\AbilitiesForAI\Knowledge;
 
 use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
+use WickedEvolutions\Mycelium\Loop\AbilityName;
 use WickedEvolutions\Mycelium\Settings\FallbackPolicy;
 
 defined( 'ABSPATH' ) || exit;
@@ -69,9 +70,12 @@ class Agent {
 	 *      `unknown` if not in $known_slugs); a `category/*` wildcard expands to
 	 *      every known slug whose REGISTERED category equals `category` OR whose
 	 *      slug is prefixed `category/` (the shared ScopeMatcher rule — see #35;
-	 *      the category clause is what resolves the three-segment natives such as
-	 *      `mycelium/agents/list` from an `agents/*` wildcard); a bare `*` expands
+	 *      the category clause is what resolves namespaced natives such as
+	 *      `mycelium/agents-list` from an `agents/*` wildcard); a bare `*` expands
 	 *      to ALL known slugs.
+	 *      A stored pre-release `mycelium/<group>/*` wildcard keeps its narrower
+	 *      native-only meaning and expands only canonical `mycelium/<group>-...`
+	 *      slugs, even when non-native abilities share the registered category.
 	 *   2. Expand `denied_abilities` the same way (literal or wildcard). A denied
 	 *      literal slug that is unknown is still honoured as a deny (deny is a
 	 *      constraint, not a grant — an unknown deny narrows nothing but is not an
@@ -172,12 +176,11 @@ class Agent {
 	 * Expand one allow/deny pattern against the known-slug set.
 	 *
 	 * Bare `*` and the literal/unknown signalling are this function's own set
-	 * semantics; the `category/*` wildcard's per-slug decision is delegated to the
-	 * shared ScopeMatcher (issue #35) so all three matcher call sites agree — a
-	 * wildcard matches a known slug by REGISTERED CATEGORY or by slug PREFIX (see
-	 * ScopeMatcher::matches()). When $categories is null the category clause is
-	 * skipped and matching is prefix-only (degraded mode, byte-identical to the
-	 * pre-#35 behaviour).
+	 * semantics; category and canonical native-prefix wildcard decisions are
+	 * delegated to the shared ScopeMatcher (issue #35) so all three matcher call
+	 * sites agree. Ordinary category wildcards match by REGISTERED CATEGORY or slug
+	 * PREFIX; legacy native wildcards match only their canonical native slug prefix.
+	 * When $categories is null, ordinary category matching is prefix-only.
 	 *
 	 * @param string                    $pattern     A literal slug, a `category/*` wildcard, or `*`.
 	 * @param string[]                  $known       Known slugs (ordered).
@@ -188,15 +191,17 @@ class Agent {
 	 *                       slug that is not in the registry (caller flags unknown).
 	 */
 	private static function expand_pattern( $pattern, array $known, array $known_index, $categories = null ) {
+		$pattern = AbilityName::canonical( $pattern );
+
 		// Bare `*` — every known slug.
 		if ( '*' === $pattern ) {
 			return $known;
 		}
 
-		// Category wildcard `category/*` — the shared matcher decides membership
-		// (registered category OR slug prefix); we keep the set-building + the
-		// "empty match is NOT unknown" semantics here.
-		if ( '/*' === substr( $pattern, -2 ) ) {
+		// Category wildcard `category/*` or canonical legacy-native wildcard
+		// `mycelium/<group>-*`. The shared matcher owns their distinct semantics;
+		// this method only expands the matching set.
+		if ( '/*' === substr( $pattern, -2 ) || '' !== AbilityName::native_wildcard_prefix( $pattern ) ) {
 			$out = array();
 			foreach ( $known as $slug ) {
 				if ( ScopeMatcher::matches( $pattern, $slug, $categories ) ) {

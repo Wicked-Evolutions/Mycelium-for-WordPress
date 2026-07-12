@@ -31,8 +31,6 @@ onMounted(() => applyTheme(theme.value))
 </script>
 
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Syne:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap');
-
 /* ── Scope all KL styles under #abilities-kl-app to avoid WP admin conflicts ── */
 #abilities-kl-app {
   /* Tokens */
@@ -87,8 +85,8 @@ onMounted(() => applyTheme(theme.value))
   --obs-deferred:     #FFB74D;
 
   /* Fonts */
-  --font-display: 'Syne', sans-serif;
-  --font-mono:    'JetBrains Mono', monospace;
+  --font-display: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --font-body:    -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
 
   /* Layout */

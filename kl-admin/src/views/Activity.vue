@@ -388,9 +388,9 @@ async function fetchTimeline() {
       page: timelinePage.value,
       per_page: timelinePerPage.value,
     }
-    const data = await api.get('timeline', params)
-    timelineItems.value = Array.isArray(data) ? data : (data.items || [])
-    timelineTotal.value = Array.isArray(data) ? data.length : (data.total || 0)
+    const result = await api.getCollection('timeline', params)
+    timelineItems.value = result.items
+    timelineTotal.value = result.total
   } catch (e) {
     timelineItems.value = []
   } finally {

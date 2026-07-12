@@ -17,6 +17,7 @@ namespace WickedEvolutions\McpAdapter\Auth\OAuth\Endpoints;
 
 use WickedEvolutions\McpAdapter\Auth\OAuth\AuthorizationCodeStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\TokenStore;
 
 /**
@@ -62,31 +63,46 @@ final class TokenEndpoint {
 		}
 
 		// Verify client exists (invalid_client → 401).
-		$client = ClientRegistry::find( $client_id );
+		try {
+			$client = ClientRegistry::find( $client_id );
+		} catch ( OAuthStorageException $e ) {
+			self::storage_error( $e, $client_id, 'boundary.oauth_token_client_lookup_failed' );
+		}
 		if ( ! $client ) {
 			\token_error( 'invalid_client', 'Client not found or revoked.', 401 );
 		}
 
 		// Consume code: verifies PKCE + client_id + redirect_uri bindings (H.1.1).
-		$code_row = AuthorizationCodeStore::consume( $code, $client_id, $redirect_uri, $code_verifier );
+		try {
+			$code_row = AuthorizationCodeStore::consume( $code, $client_id, $redirect_uri, $code_verifier );
+		} catch ( OAuthStorageException $e ) {
+			self::storage_error( $e, $client_id, 'boundary.oauth_token_code_consume_failed' );
+		}
 		if ( ! $code_row ) {
 			\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
 		}
 
 		// Issue token pair. Carry through any operator-selected role from
-		// consent (#88) — empty string when the user is single-role or when
-		// the code came from an auto-approve flow (no consent form rendered).
+		// consent (#88). Silent consent preserves the role from the prior grant.
 		$selected_role = isset( $code_row->selected_role ) ? (string) $code_row->selected_role : '';
-		$token = TokenStore::issue(
-			$client_id,
-			(int) $code_row->user_id,
-			$code_row->scope,
-			$code_row->resource,
-			TokenStore::ACCESS_TTL,
-			TokenStore::REFRESH_TTL,
-			null,
-			$selected_role
-		);
+		try {
+			$token = TokenStore::issue(
+				$client_id,
+				(int) $code_row->user_id,
+				$code_row->scope,
+				$code_row->resource,
+				TokenStore::ACCESS_TTL,
+				TokenStore::REFRESH_TTL,
+				null,
+				$selected_role
+			);
+		} catch ( OAuthStorageException $e ) {
+			\oauth_log_boundary( 'boundary.oauth_token_issue_failed', [
+				'client_id' => $client_id,
+				'operation' => $e->operation,
+			] );
+			\token_error( 'server_error', 'The authorization server could not issue the token.', 500 );
+		}
 
 		\oauth_log_boundary( 'boundary.oauth_token_issued', [
 			'client_id' => $client_id,
@@ -105,12 +121,24 @@ final class TokenEndpoint {
 			\token_error( 'invalid_request', 'refresh_token and client_id are required.', 400 );
 		}
 
-		$client = ClientRegistry::find( $client_id );
+		try {
+			$client = ClientRegistry::find( $client_id );
+		} catch ( OAuthStorageException $e ) {
+			self::storage_error( $e, $client_id, 'boundary.oauth_token_client_lookup_failed' );
+		}
 		if ( ! $client ) {
 			\token_error( 'invalid_client', 'Client not found or revoked.', 401 );
 		}
 
-		$result = TokenStore::rotate( $refresh_token, $client_id );
+		try {
+			$result = TokenStore::rotate( $refresh_token, $client_id );
+		} catch ( OAuthStorageException $e ) {
+			\oauth_log_boundary( 'boundary.oauth_token_refresh_failed', [
+				'client_id' => $client_id,
+				'operation' => $e->operation,
+			] );
+			\token_error( 'server_error', 'The authorization server could not refresh the token.', 500 );
+		}
 
 		if ( $result === null ) {
 			\oauth_log_boundary( 'boundary.oauth_token_revoked', [ 'client_id' => $client_id, 'reason' => 'refresh_replay_or_invalid' ] );
@@ -123,5 +151,14 @@ final class TokenEndpoint {
 		\oauth_log_boundary( 'boundary.oauth_token_refreshed', [ 'client_id' => $client_id ] );
 
 		\token_success( $result );
+	}
+
+	/** Convert persistence failures into an OAuth server error without leaking DB details. */
+	private static function storage_error( OAuthStorageException $error, string $client_id, string $event ): never {
+		\oauth_log_boundary( $event, [
+			'client_id' => $client_id,
+			'operation' => $error->operation,
+		] );
+		\token_error( 'server_error', 'The authorization server is temporarily unavailable.', 500 );
 	}
 }

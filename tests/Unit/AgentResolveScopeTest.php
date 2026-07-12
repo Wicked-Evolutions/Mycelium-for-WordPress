@@ -27,9 +27,23 @@ class AgentResolveScopeTest extends TestCase {
 			'media/delete-file',
 			'site-health/status',
 			'cron/list-events',
-			'mycelium/skills/list',
-			'mycelium/agents/list',
+			'mycelium/skills-list',
+			'mycelium/agents-list',
 		);
+	}
+
+	/** Native and non-native abilities deliberately sharing one category. */
+	private function settings_known(): array {
+		return array(
+			'mycelium/settings-get-models',
+			'mycelium/settings-set-default-model',
+			'settings/update',
+			'settings/delete',
+		);
+	}
+
+	private function settings_categories(): array {
+		return array_fill_keys( $this->settings_known(), 'settings' );
 	}
 
 	// ── Literal allow ─────────────────────────────────────────────────────────
@@ -39,6 +53,12 @@ class AgentResolveScopeTest extends TestCase {
 		$this->assertSame( array( 'content/list-posts' ), $r['resolved'] );
 		$this->assertSame( array(), $r['unknown'] );
 		$this->assertSame( array(), $r['denied'] );
+	}
+
+	public function test_pre_release_native_literal_resolves_to_canonical_registry_name() {
+		$r = Agent::resolve_scope( array( 'mycelium/skills/list' ), array(), $this->known() );
+		$this->assertSame( array( 'mycelium/skills-list' ), $r['resolved'] );
+		$this->assertSame( array(), $r['unknown'] );
 	}
 
 	public function test_unknown_literal_allow_is_flagged_not_granted() {
@@ -62,6 +82,49 @@ class AgentResolveScopeTest extends TestCase {
 		$r = Agent::resolve_scope( array( 'surecart/*' ), array(), $this->known() );
 		$this->assertSame( array(), $r['resolved'] );
 		$this->assertSame( array(), $r['unknown'], 'An absent category is skipped, not unknown.' );
+	}
+
+	public function test_legacy_native_wildcard_grants_only_the_native_group() {
+		$r = Agent::resolve_scope(
+			array( 'mycelium/settings/*' ),
+			array(),
+			$this->settings_known(),
+			$this->settings_categories()
+		);
+
+		$this->assertSame(
+			array( 'mycelium/settings-get-models', 'mycelium/settings-set-default-model' ),
+			$r['resolved']
+		);
+		$this->assertSame( array(), $r['unknown'], 'The canonical native wildcard remains a wildcard.' );
+	}
+
+	public function test_legacy_native_deny_does_not_remove_same_category_non_natives() {
+		$r = Agent::resolve_scope(
+			array( '*' ),
+			array( 'mycelium/settings/*' ),
+			$this->settings_known(),
+			$this->settings_categories()
+		);
+
+		$this->assertSame( array( 'settings/delete', 'settings/update' ), $r['resolved'] );
+		$this->assertSame(
+			array( 'mycelium/settings-get-models', 'mycelium/settings-set-default-model' ),
+			$r['denied']
+		);
+	}
+
+	public function test_ordinary_settings_category_wildcard_keeps_broad_semantics() {
+		$r = Agent::resolve_scope(
+			array( 'settings/*' ),
+			array(),
+			$this->settings_known(),
+			$this->settings_categories()
+		);
+
+		$expected = $this->settings_known();
+		sort( $expected );
+		$this->assertSame( $expected, $r['resolved'] );
 	}
 
 	public function test_bare_star_grants_all_known() {

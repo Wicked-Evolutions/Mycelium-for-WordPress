@@ -164,7 +164,14 @@ class HelpersTest extends TestCase {
 		$this->assertArrayHasKey( 'delete', $perms );
 	}
 
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
 	public function test_get_permissions_unknown_module_defaults_to_read() {
+		require_once dirname( __DIR__, 2 ) . '/tests/stubs/wordpress-stubs.php';
+		require_once dirname( __DIR__, 2 ) . '/includes/abilities/support/helpers.php';
+		$this->assertFalse( function_exists( 'mycelium_permission_store' ) );
 		$perms = abilities_for_ai_get_permissions( 'nonexistent-module' );
 		$this->assertTrue( $perms['read'] );
 		$this->assertArrayNotHasKey( 'write', $perms );

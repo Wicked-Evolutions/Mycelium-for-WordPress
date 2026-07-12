@@ -58,12 +58,12 @@ class McpValidatorTest extends TestCase {
 		$this->assertTrue( McpValidator::validate_ability_name( 'content/list' ) );
 	}
 
-	public function test_validate_ability_name_accepts_three_segments(): void {
-		$this->assertTrue( McpValidator::validate_ability_name( 'fluent-crm/contacts/list' ) );
+	public function test_validate_ability_name_rejects_three_segments(): void {
+		$this->assertFalse( McpValidator::validate_ability_name( 'fluent-crm/contacts/list' ) );
 	}
 
-	public function test_validate_ability_name_accepts_four_segments(): void {
-		$this->assertTrue( McpValidator::validate_ability_name( 'a/b/c/d' ) );
+	public function test_validate_ability_name_rejects_four_segments(): void {
+		$this->assertFalse( McpValidator::validate_ability_name( 'a/b/c/d' ) );
 	}
 
 	public function test_validate_ability_name_rejects_one_segment(): void {

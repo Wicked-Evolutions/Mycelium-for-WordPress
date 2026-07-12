@@ -29,7 +29,7 @@
  * (issue #35): a grant's `ability` is a literal slug or a `category/*` wildcard.
  * A `category/*` wildcard matches a call whose REGISTERED category is `category`
  * OR whose slug is prefixed `category/` — so a remembered `agents/*` decision
- * resolves the three-segment natives (`mycelium/agents/*`), degrading to
+ * resolves namespaced natives (`mycelium/agents-*`), degrading to
  * prefix-only when no registry is present. DENY WINS over ALLOW when both match.
  * Grants are scoped to one agent (by `agent_slug`); a `*` agent scope is intentionally
  * NOT supported (a grant is always for a named agent — no privileged-agent
@@ -63,8 +63,8 @@ final class GrantStore {
 	 * Category source for the shared ScopeMatcher (issue #35). A `category/*`
 	 * grant pattern matches a call whose REGISTERED category is `category` OR whose
 	 * slug is prefixed `category/`. Defaults to a live-registry resolver so a
-	 * remembered `agents/*` deny resolves the three-segment natives (e.g.
-	 * `mycelium/agents/update`) at run time; degrades to prefix-only when the
+	 * remembered `agents/*` deny resolves namespaced natives (e.g.
+	 * `mycelium/agents-update`) at run time; degrades to prefix-only when the
 	 * registry is absent (a pure-unit context) — never a fatal.
 	 *
 	 * @var callable|array
@@ -102,10 +102,14 @@ final class GrantStore {
 	 *
 	 * @param string $agent_slug The agent the call belongs to.
 	 * @param string $ability    The requested ability slug.
-	 * @return string|null self::ALLOW | self::DENY, or null when nothing matches.
+	 * @return string|null|\WP_Error self::ALLOW | self::DENY, null when nothing
+	 *         matches, or an error when the persistent store cannot be read.
 	 */
 	public function decision_for( $agent_slug, $ability ) {
 		$grants = $this->grants_for_agent( (string) $agent_slug );
+		if ( is_wp_error( $grants ) ) {
+			return $grants;
+		}
 		if ( empty( $grants ) ) {
 			return null;
 		}
@@ -137,16 +141,20 @@ final class GrantStore {
 	 * @param string $ability    Literal slug or `category/*` wildcard.
 	 * @param string $decision   self::ALLOW | self::DENY.
 	 * @param array  $extra       Optional { created_by, note }.
-	 * @return object|null The created/updated grant document, or null when unavailable.
+	 * @return object|null|\WP_Error The created/updated grant document, null when
+	 *         unavailable, or an error when validation or persistence fails.
 	 */
 	public function grant( $agent_slug, $ability, $decision, array $extra = array() ) {
+		if ( ! is_string( $decision ) || ! in_array( $decision, array( self::ALLOW, self::DENY ), true ) ) {
+			return new \WP_Error( 'mycelium_invalid_approval_decision', 'Decision must be exactly "allow" or "deny".' );
+		}
+
 		if ( ! $this->available() ) {
 			return null;
 		}
 
 		$agent_slug = (string) $agent_slug;
 		$ability    = (string) $ability;
-		$decision   = self::DENY === $decision ? self::DENY : self::ALLOW;
 		$slug       = $this->slug_for( $agent_slug, $ability );
 
 		$metadata = array(
@@ -157,14 +165,19 @@ final class GrantStore {
 			'note'       => isset( $extra['note'] ) ? (string) $extra['note'] : '',
 		);
 
+		global $wpdb;
+		$wpdb->last_error = '';
 		$existing = Document::find_by_slug( self::DOC_TYPE, $slug );
+		if ( '' !== (string) $wpdb->last_error ) {
+			return $this->read_error( 'find_grant_for_write' );
+		}
 		if ( $existing && isset( $existing->id ) ) {
 			$result = Document::update( (int) $existing->id, array(
 				'status'         => 'active',
 				'metadata'       => $metadata,
 				'change_summary' => 'Updated remembered approval decision.',
 			) );
-			return is_object( $result ) ? $result : null;
+			return $result;
 		}
 
 		$result = Document::create( array(
@@ -177,7 +190,7 @@ final class GrantStore {
 			'source'   => 'operator',
 			'metadata' => $metadata,
 		) );
-		return is_object( $result ) ? $result : null;
+		return $result;
 	}
 
 	/**
@@ -186,44 +199,72 @@ final class GrantStore {
 	 *
 	 * @param string $agent_slug
 	 * @param string $ability
-	 * @return bool True when a grant was found and archived.
+	 * @return true|false|null|\WP_Error True when a grant was archived, false
+	 *         when no grant exists, null when storage is unavailable, or an error
+	 *         when storage cannot be read or archiving fails.
 	 */
 	public function revoke( $agent_slug, $ability ) {
 		if ( ! $this->available() ) {
-			return false;
+			return null;
 		}
+		global $wpdb;
+
 		$slug     = $this->slug_for( (string) $agent_slug, (string) $ability );
+		$wpdb->last_error = '';
 		$existing = Document::find_by_slug( self::DOC_TYPE, $slug );
+		if ( '' !== (string) $wpdb->last_error ) {
+			return $this->read_error( 'find_grant_for_revoke' );
+		}
 		if ( ! $existing || ! isset( $existing->id ) ) {
 			return false;
 		}
-		$result = Document::archive( (int) $existing->id );
-		return true === $result;
+		return Document::archive( (int) $existing->id );
 	}
 
 	/**
 	 * List the active remembered grants for an agent (decoded to plain arrays).
 	 *
 	 * @param string $agent_slug
-	 * @return array[] [{ agent_slug, ability, decision }]
+	 * @return array[]|\WP_Error [{ agent_slug, ability, decision }], or an error
+	 *         when the persistent store cannot be read.
 	 */
 	public function grants_for_agent( $agent_slug ) {
 		if ( ! $this->available() ) {
 			return array();
 		}
 
-		$page  = Document::list_documents( array(
-			'doc_type' => self::DOC_TYPE,
-			'status'   => 'active',
-			'per_page' => 100,
-		) );
-		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+		global $wpdb;
+
+		$items       = array();
+		$page_number = 1;
+		do {
+			$offset = ( $page_number - 1 ) * 100;
+			$sql    = $wpdb->prepare(
+				'SELECT id FROM %i WHERE doc_type = %s AND status = %s ORDER BY id ASC LIMIT %d OFFSET %d',
+				$wpdb->prefix . 'kl_documents',
+				self::DOC_TYPE,
+				'active',
+				100,
+				$offset
+			);
+			$wpdb->last_error = '';
+			$batch            = $wpdb->get_results( $sql );
+			if ( '' !== (string) $wpdb->last_error || ! is_array( $batch ) ) {
+				return $this->read_error( 'list_grants' );
+			}
+			$items = array_merge( $items, $batch );
+			$page_number++;
+		} while ( 100 === count( $batch ) );
 
 		$out = array();
 		foreach ( $items as $row ) {
 			// list_documents() does not select metadata; re-fetch the full row so
 			// the decoded metadata (the match fields) is available.
-			$doc = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
+			$wpdb->last_error = '';
+			$doc              = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
+			if ( '' !== (string) $wpdb->last_error ) {
+				return $this->read_error( 'hydrate_grant' );
+			}
 			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
 				continue;
 			}
@@ -231,13 +272,31 @@ final class GrantStore {
 			if ( (string) ( $meta['agent_slug'] ?? '' ) !== (string) $agent_slug ) {
 				continue;
 			}
+			$decision = $meta['decision'] ?? null;
+			if ( ! is_string( $decision ) || ! in_array( $decision, array( self::ALLOW, self::DENY ), true ) ) {
+				continue;
+			}
 			$out[] = array(
 				'agent_slug' => (string) ( $meta['agent_slug'] ?? '' ),
 				'ability'    => (string) ( $meta['ability'] ?? '' ),
-				'decision'   => self::DENY === ( $meta['decision'] ?? '' ) ? self::DENY : self::ALLOW,
+				'decision'   => $decision,
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * Build a stable, non-sensitive storage read error.
+	 *
+	 * @param string $operation Failed read operation.
+	 * @return \WP_Error
+	 */
+	private function read_error( $operation ) {
+		return new \WP_Error(
+			'mycelium_approval_store_unreadable',
+			'Remembered approval controls could not be read.',
+			array( 'operation' => (string) $operation )
+		);
 	}
 
 	/**
@@ -246,7 +305,7 @@ final class GrantStore {
 	 * Delegates to the shared ScopeMatcher (issue #35): a `category/*` wildcard
 	 * matches by REGISTERED CATEGORY (via $this->category_resolver) OR by slug
 	 * PREFIX. Superset-only — every pre-#35 prefix match still matches; the
-	 * category clause additionally resolves the three-segment natives. With no
+	 * category clause additionally resolves namespaced natives. With no
 	 * registry (degraded mode) matching is prefix-only.
 	 *
 	 * @param string $pattern Grant ability pattern.

@@ -140,9 +140,10 @@ final class AgentJob {
 	 *
 	 * @param int   $id
 	 * @param array $input
+	 * @param int   $expected_version Version read by the caller.
 	 * @return object|\WP_Error
 	 */
-	public static function update( $id, array $input ) {
+	public static function update( $id, array $input, $expected_version ) {
 		if ( ! self::available() ) {
 			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site.' );
 		}
@@ -152,7 +153,7 @@ final class AgentJob {
 		}
 		$current = is_array( $doc->metadata ?? null ) ? $doc->metadata : array();
 		// Re-normalize the merge of current + incoming so partial updates keep shape.
-		$merged  = self::normalize( array_merge( $current, $input ) );
+		$merged  = self::normalize( self::deep_merge( $current, $input ) );
 
 		$update = array(
 			'metadata'       => $merged,
@@ -161,7 +162,7 @@ final class AgentJob {
 			'content'        => self::render_body( $merged ),
 			'change_summary' => 'Updated agent job definition.',
 		);
-		$res = Document::update( (int) $id, $update );
+		$res = Document::update( (int) $id, $update, false, (int) $expected_version );
 		return is_object( $res ) ? $res : ( $res instanceof \WP_Error ? $res : new \WP_Error( 'mycelium_job_update_failed', 'The agent job could not be updated.' ) );
 	}
 
@@ -169,13 +170,14 @@ final class AgentJob {
 	 * Soft-delete an agent-job document (status -> archived).
 	 *
 	 * @param int $id
+	 * @param int $expected_version Version read by the caller.
 	 * @return bool|\WP_Error
 	 */
-	public static function delete( $id ) {
+	public static function delete( $id, $expected_version ) {
 		if ( ! self::available() ) {
 			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site.' );
 		}
-		$res = Document::archive( (int) $id );
+		$res = Document::archive( (int) $id, (int) $expected_version );
 		return true === $res ? true : ( $res instanceof \WP_Error ? $res : false );
 	}
 
@@ -202,12 +204,20 @@ final class AgentJob {
 		if ( ! self::available() ) {
 			return array();
 		}
-		$page  = Document::list_documents( array(
-			'doc_type' => self::DOC_TYPE,
-			'status'   => 'active',
-			'per_page' => 100,
-		) );
-		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+		$items       = array();
+		$page_number = 1;
+		do {
+			$page  = Document::list_documents( array(
+				'doc_type' => self::DOC_TYPE,
+				'status'   => 'active',
+				'per_page' => 100,
+				'page'     => $page_number,
+			) );
+			$batch = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+			$items = array_merge( $items, $batch );
+			$total = isset( $page['total'] ) ? max( 0, (int) $page['total'] ) : null;
+			$page_number++;
+		} while ( ! empty( $batch ) && 100 === count( $batch ) && ( null === $total || count( $items ) < $total ) );
 
 		$out = array();
 		foreach ( $items as $row ) {
@@ -221,6 +231,29 @@ final class AgentJob {
 			$out[]      = $meta;
 		}
 		return $out;
+	}
+
+	/**
+	 * Recursively merge public job settings so a partial nested update does not erase
+	 * sibling schedule, delivery, option, or budget values.
+	 *
+	 * @param array $current
+	 * @param array $incoming
+	 * @return array
+	 */
+	private static function deep_merge( array $current, array $incoming ) {
+		foreach ( $incoming as $key => $value ) {
+			if ( isset( $current[ $key ] )
+				&& is_array( $current[ $key ] )
+				&& is_array( $value )
+				&& ! array_is_list( $current[ $key ] )
+				&& ! array_is_list( $value ) ) {
+				$current[ $key ] = self::deep_merge( $current[ $key ], $value );
+			} else {
+				$current[ $key ] = $value;
+			}
+		}
+		return $current;
 	}
 
 	/**

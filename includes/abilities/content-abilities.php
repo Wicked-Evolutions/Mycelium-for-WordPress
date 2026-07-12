@@ -682,7 +682,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'         => 'Render Page HTML',
 		'compiled'    => false,
 		'replaces'    => 'edit.php',
-		'description'   => 'Fetch the full rendered frontend HTML of a page via HTTP loopback — equivalent to what a browser or curl would receive. Returns the complete document including <html>, <head>, enqueued assets, <body class>, and template chrome. Accepts a URL (full or path) or a post_id. Useful for theme refactor baselines, visual regression checks, and verifying rendered output.',
+		'description'   => 'Fetch the full rendered frontend HTML of a page via an SSRF-guarded HTTP request. Returns the complete document including <html>, <head>, enqueued assets, <body class>, and template chrome. Accepts a URL (full or path) or a post_id. Private and loopback destinations are rejected.',
 		'input_schema'  => array(
 			'type'       => 'object',
 			'properties' => array(
@@ -718,6 +718,7 @@ add_action( 'wp_abilities_api_init', function() {
 			$url     = $input['url'] ?? null;
 			$post_id = isset( $input['post_id'] ) ? (int) $input['post_id'] : 0;
 			$timeout = isset( $input['timeout'] ) ? (int) $input['timeout'] : 20;
+			$timeout = max( 1, min( 60, $timeout ) );
 
 			if ( ! $url && ! $post_id ) {
 				return new WP_Error(
@@ -738,22 +739,28 @@ add_action( 'wp_abilities_api_init', function() {
 				$url = $permalink;
 			}
 
+			if ( ! is_string( $url ) ) {
+				return new WP_Error( 'ability_invalid_input', 'URL must be a string.' );
+			}
+
 			// Relative path → absolute URL.
 			if ( strpos( $url, '/' ) === 0 ) {
 				$url = home_url( $url );
 			}
 
-			$response = wp_remote_get( $url, array(
-				'timeout'     => $timeout,
-				'redirection' => 3,
-				'sslverify'   => false,
+			$response = wp_abilities_safe_remote_get( $url, array(
+				'timeout'   => $timeout,
+				'sslverify' => true,
 			) );
 
 			if ( is_wp_error( $response ) ) {
+				if ( in_array( $response->get_error_code(), array( 'rest_forbidden', 'ability_invalid_input' ), true ) ) {
+					return $response;
+				}
 				return new WP_Error(
 					'loopback_failed',
 					sprintf(
-						'HTTP loopback request failed: %s. This can happen on shared hosting (CageFS/CloudLinux) that blocks self-requests. URL attempted: %s',
+						'HTTP render request failed: %s. URL attempted: %s',
 						$response->get_error_message(),
 						$url
 					),

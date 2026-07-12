@@ -10,12 +10,12 @@
  *     transcript reads back;
  *   - the interactive approval posture + remembered-grant resume: a write DEFERs
  *     (the session pauses with a pending action), the admin answers via the
- *     reused mycelium/approvals/respond (a remembered allow), then the next send-turn
+ *     reused mycelium/approvals-respond (a remembered allow), then the next send-turn
  *     RESUMES and the write executes (the run completes);
  *   - the chat surface uses the SAME stable engine session across turns (so the
  *     transcript is the session's record and a paused run resumes against it).
  *
- * The approval answer REUSES mycelium/approvals/respond (GrantStore) — there is no
+ * The approval answer REUSES mycelium/approvals-respond (GrantStore) — there is no
  * chat/respond-approval; this test asserts the reuse path resolves a chat pause.
  *
  * @package WickedEvolutions\Mycelium\Tests\Unit
@@ -27,13 +27,21 @@ use WickedEvolutions\Mycelium\Observability\ActivityListener;
 use WickedEvolutions\Mycelium\Observability\MemorySink;
 use WickedEvolutions\Mycelium\Loop\TurnResult;
 use WickedEvolutions\Mycelium\Loop\FakeProvider;
+use WickedEvolutions\Mycelium\Loop\ProviderSeam;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\GrantStore;
 use WickedEvolutions\Mycelium\Loop\CostBudgetMeter;
 use WickedEvolutions\Mycelium\Loop\Chat\ChatSession;
+use WickedEvolutions\Mycelium\Loop\Chat\ChatSessionLease;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
+
+if ( ! function_exists( 'maybe_serialize' ) ) {
+	function maybe_serialize( $value ) {
+		return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value;
+	}
+}
 
 class CockpitChatTest extends TestCase {
 
@@ -41,10 +49,13 @@ class CockpitChatTest extends TestCase {
 	private $sink;
 
 	protected function setUp(): void {
-		global $_wp_registered_abilities, $_wp_test_action_callbacks;
+		global $_wp_registered_abilities, $_wp_test_action_callbacks, $_wp_options_store;
 		$_wp_registered_abilities  = array();
 		$_wp_test_action_callbacks = array();
+		$_wp_options_store         = array();
 		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
+		$held = new ReflectionProperty( ChatSessionLease::class, 'held' );
+		$held->setValue( null, array() );
 
 		// A default model so the engine's model resolution succeeds (Stage A1 hard-
 		// errors when neither a per-agent nor a global default model is set).
@@ -79,7 +90,7 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( ChatSession::STATUS_OPEN, $read['session']['status'] );
 	}
 
-	// ── interactive pause + remembered-grant resume (reusing mycelium/approvals/respond) ───
+	// ── interactive pause + remembered-grant resume (reusing mycelium/approvals-respond) ───
 
 	public function test_defer_pauses_then_approvals_respond_resumes_the_chat() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
@@ -102,7 +113,7 @@ class CockpitChatTest extends TestCase {
 		$this->assertSame( ChatSession::STATUS_PAUSED, $read['session']['status'] );
 		$this->assertSame( 'content/update', $read['session']['pending']['ability'] );
 
-		// The admin answers via the REUSED mycelium/approvals/respond path: a remembered allow
+		// The admin answers via the REUSED mycelium/approvals-respond path: a remembered allow
 		// for the agent + ability from the pending action.
 		( new GrantStore() )->grant( 'editor', $turn1['pending']['ability'], GrantStore::ALLOW );
 
@@ -149,6 +160,218 @@ class CockpitChatTest extends TestCase {
 		$turn = $chat->send_turn( (int) $session->id, 'too late' );
 		$this->assertTrue( is_wp_error( $turn ) );
 		$this->assertSame( 'mycelium_chat_session_closed', $turn->get_error_code() );
+	}
+
+	public function test_reentrant_send_is_rejected_before_provider_or_tool_execution_and_release_permits_later_work() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$tool_calls      = 0;
+		( new Registrar( 'content', 'content' ) )->write( 'content/update', array(
+			'label'       => 'T',
+			'description' => 'A write ability.',
+			'callback'    => static function () use ( &$tool_calls ) {
+				++$tool_calls;
+				return array( 'written' => true );
+			},
+		) );
+		$this->store_agent( 'editor', array( 'content/*' ), 'auto' );
+
+		$session         = ( new ChatSession() )->start( 'editor' );
+		$blocked_provider = new FakeProvider( array(
+			new ProviderResult( 'Editing.', array( new ToolCall( 'content/update', array( 'id' => 9 ) ) ) ),
+			new ProviderResult( 'Edited.' ),
+		) );
+		$blocked_chat    = new ChatSession( $blocked_provider );
+		$nested_result   = null;
+		$outer_provider  = new class(
+			static function () use ( &$nested_result, $blocked_chat, $session ) {
+				$nested_result = $blocked_chat->send_turn( (int) $session->id, 'nested mutation' );
+			}
+		) implements ProviderSeam {
+			private $during_generate;
+
+			public function __construct( $during_generate ) {
+				$this->during_generate = $during_generate;
+			}
+
+			public function is_available() {
+				return true;
+			}
+
+			public function generate( \WickedEvolutions\Mycelium\Loop\PromptSpec $spec ) {
+				call_user_func( $this->during_generate );
+				return new ProviderResult( 'Outer complete.' );
+			}
+
+			public function model_id() {
+				return 'fake/reentrant';
+			}
+		};
+
+		$outer_result = ( new ChatSession( $outer_provider ) )->send_turn( (int) $session->id, 'outer turn' );
+
+		$this->assertSame( TurnResult::COMPLETED, $outer_result['outcome'] );
+		$this->assertTrue( is_wp_error( $nested_result ) );
+		$this->assertSame( 'mycelium_chat_session_busy', $nested_result->get_error_code() );
+		$this->assertCount( 0, $blocked_provider->seen, 'The contending send never reached its provider.' );
+		$this->assertSame( 0, $tool_calls, 'The contending send never reached its tool callback.' );
+
+		$later_result = $blocked_chat->send_turn( (int) $session->id, 'later mutation' );
+		$this->assertSame( TurnResult::COMPLETED, $later_result['outcome'] );
+		$this->assertCount( 2, $blocked_provider->seen );
+		$this->assertSame( 1, $tool_calls, 'Lease release allowed the later turn to execute.' );
+	}
+
+	public function test_close_cannot_race_an_active_turn_but_succeeds_after_release() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$session       = ( new ChatSession() )->start( 'diag' );
+		$close_result  = null;
+		$outer_provider = new class(
+			static function () use ( &$close_result, $session ) {
+				$close_result = ( new ChatSession() )->close( (int) $session->id );
+			}
+		) implements ProviderSeam {
+			private $during_generate;
+
+			public function __construct( $during_generate ) {
+				$this->during_generate = $during_generate;
+			}
+
+			public function is_available() {
+				return true;
+			}
+
+			public function generate( \WickedEvolutions\Mycelium\Loop\PromptSpec $spec ) {
+				call_user_func( $this->during_generate );
+				return new ProviderResult( 'Complete.' );
+			}
+
+			public function model_id() {
+				return 'fake/close-race';
+			}
+		};
+
+		$turn = ( new ChatSession( $outer_provider ) )->send_turn( (int) $session->id, 'active turn' );
+
+		$this->assertSame( TurnResult::COMPLETED, $turn['outcome'] );
+		$this->assertTrue( is_wp_error( $close_result ) );
+		$this->assertSame( 'mycelium_chat_session_busy', $close_result->get_error_code() );
+		$this->assertSame( ChatSession::STATUS_OPEN, ( new ChatSession() )->get_transcript( (int) $session->id )['session']['status'] );
+
+		$later_close = ( new ChatSession() )->close( (int) $session->id );
+		$this->assertSame( ChatSession::STATUS_CLOSED, $later_close['status'] );
+	}
+
+	public function test_send_and_close_fail_with_typed_error_when_atomic_lease_storage_is_unavailable() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'unreached' ) ) );
+		$chat     = new ChatSession( $provider );
+		$session  = $chat->start( 'diag' );
+		$GLOBALS['wpdb']->chat_lock_storage_available = false;
+
+		$turn  = $chat->send_turn( (int) $session->id, 'must fail closed' );
+		$close = $chat->close( (int) $session->id );
+
+		$this->assertTrue( is_wp_error( $turn ) );
+		$this->assertSame( 'mycelium_chat_lease_storage_error', $turn->get_error_code() );
+		$this->assertTrue( is_wp_error( $close ) );
+		$this->assertSame( 'mycelium_chat_lease_storage_error', $close->get_error_code() );
+		$this->assertCount( 0, $provider->seen );
+	}
+
+	public function test_successful_turn_reports_lock_release_failure_without_inviting_an_automatic_retry() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$provider = new FakeProvider( array( new ProviderResult( 'completed once' ) ) );
+		$chat     = new ChatSession( $provider );
+		$session  = $chat->start( 'diag' );
+		$GLOBALS['wpdb']->fail_chat_lock_release = true;
+
+		$result = $chat->send_turn( (int) $session->id, 'run once' );
+
+		$this->assertTrue( is_wp_error( $result ) );
+		$this->assertSame( 'mycelium_chat_lease_release_error', $result->get_error_code() );
+		$this->assertTrue( $result->get_error_data()['operation_may_have_completed'] );
+		$this->assertCount( 1, $provider->seen );
+	}
+
+	public function test_database_reconnect_after_model_call_aborts_before_tool_execution() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$tool_calls      = 0;
+		( new Registrar( 'content', 'content' ) )->write( 'content/update', array(
+			'label'       => 'T',
+			'description' => 'A write ability.',
+			'callback'    => static function () use ( &$tool_calls ) {
+				++$tool_calls;
+				return array( 'written' => true );
+			},
+		) );
+		$this->store_agent( 'editor', array( 'content/*' ), 'auto' );
+		$session = ( new ChatSession() )->start( 'editor' );
+		$provider = new class( $GLOBALS['wpdb'] ) implements ProviderSeam {
+			private $database;
+			public function __construct( $database ) {
+				$this->database = $database;
+			}
+			public function is_available() {
+				return true;
+			}
+			public function generate( \WickedEvolutions\Mycelium\Loop\PromptSpec $spec ) {
+				$this->database->simulate_chat_reconnect();
+				return new ProviderResult( 'write', array( new ToolCall( 'content/update', array( 'id' => 7 ) ) ) );
+			}
+			public function model_id() {
+				return 'fake/reconnect';
+			}
+		};
+
+		$result = ( new ChatSession( $provider ) )->send_turn( (int) $session->id, 'write once' );
+
+		$this->assertTrue( is_wp_error( $result ) );
+		$this->assertSame( 'mycelium_chat_lease_release_error', $result->get_error_code() );
+		$this->assertSame( 0, $tool_calls );
+	}
+
+	public function test_close_propagates_session_persistence_failure() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$chat    = new ChatSession( new FakeProvider( array( new ProviderResult( 'ok' ) ) ) );
+		$session = $chat->start( 'diag' );
+		$GLOBALS['wpdb']->fail_document_update = true;
+
+		$result = $chat->close( (int) $session->id );
+
+		$this->assertTrue( is_wp_error( $result ) );
+		$this->assertSame( 'db_update_error', $result->get_error_code() );
+		$GLOBALS['wpdb']->fail_document_update = false;
+		$stored = $chat->get_transcript( (int) $session->id );
+		$this->assertSame( ChatSession::STATUS_OPEN, $stored['session']['status'] );
+	}
+
+	public function test_send_turn_propagates_outcome_persistence_failure() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$this->store_agent( 'diag', array( 'diagnostic/*' ), 'auto' );
+
+		$chat    = new ChatSession( new FakeProvider( array( new ProviderResult( 'ok' ) ) ) );
+		$session = $chat->start( 'diag' );
+		$GLOBALS['wpdb']->fail_document_update = true;
+
+		$result = $chat->send_turn( (int) $session->id, 'Run a turn.' );
+
+		$this->assertTrue( is_wp_error( $result ) );
+		$this->assertSame( 'db_update_error', $result->get_error_code() );
+		$this->assertTrue( $result->get_error_data()['operation_may_have_completed'] );
+		$this->assertSame( 503, $result->get_error_data()['status'] );
+		$this->assertStringContainsString( 'do not retry automatically', $result->get_error_message() );
+		$GLOBALS['wpdb']->fail_document_update = false;
+		$stored = $chat->get_transcript( (int) $session->id );
+		$this->assertSame( ChatSession::STATUS_OPEN, $stored['session']['status'] );
+		$this->assertSame( 0, $stored['session']['turn_count'] );
 	}
 
 	public function test_start_rejects_an_unknown_agent() {
@@ -364,10 +587,16 @@ class CockpitChatTest extends TestCase {
 	private function kl_wpdb() {
 		return new class {
 			public $prefix = 'wp_';
+			public $options = 'wp_options';
 			public $insert_id = 0;
-			public $last_error = '';
-			private $rows = array();
-			private $next_id = 1;
+				public $last_error = '';
+				public $fail_document_update = false;
+				public $chat_lock_storage_available = true;
+				public $fail_chat_lock_release = false;
+				public $chat_connection_id = 101;
+				private $rows = array();
+				private $next_id = 1;
+				private $chat_locks = array();
 
 			public function prepare( $query, ...$args ) {
 				if ( 1 === count( $args ) && is_array( $args[0] ) ) {
@@ -401,8 +630,22 @@ class CockpitChatTest extends TestCase {
 			}
 
 			public function update( $table, $data, $where ) {
+				if ( $table === $this->options ) {
+					global $_wp_options_store;
+					$key = (string) ( $where['option_name'] ?? '' );
+					if ( ! array_key_exists( $key, $_wp_options_store )
+						|| maybe_serialize( $_wp_options_store[ $key ] ) !== ( $where['option_value'] ?? null ) ) {
+						return 0;
+					}
+					$_wp_options_store[ $key ] = unserialize( $data['option_value'], array( 'allowed_classes' => false ) );
+					return 1;
+				}
 				if ( false !== strpos( $table, 'kl_revisions' ) ) {
 					return 1;
+				}
+				if ( $this->fail_document_update ) {
+					$this->last_error = 'forced chat session update failure';
+					return false;
 				}
 				$id = (int) ( $where['id'] ?? 0 );
 				if ( ! isset( $this->rows[ $id ] ) ) {
@@ -411,6 +654,20 @@ class CockpitChatTest extends TestCase {
 				foreach ( $data as $k => $v ) {
 					$this->rows[ $id ][ $k ] = $v;
 				}
+				return 1;
+			}
+
+			public function delete( $table, $where, $where_format = null ) {
+				global $_wp_options_store;
+				if ( $table !== $this->options ) {
+					return 0;
+				}
+				$key = (string) ( $where['option_name'] ?? '' );
+				if ( ! array_key_exists( $key, $_wp_options_store )
+					|| maybe_serialize( $_wp_options_store[ $key ] ) !== ( $where['option_value'] ?? null ) ) {
+					return 0;
+				}
+				unset( $_wp_options_store[ $key ] );
 				return 1;
 			}
 
@@ -451,8 +708,40 @@ class CockpitChatTest extends TestCase {
 				return $out;
 			}
 
-			public function get_var( $query ) {
-				if ( 0 === strpos( ltrim( $query ), 'SELECT COUNT' ) ) {
+				public function get_var( $query ) {
+					if ( false !== strpos( $query, 'CASE WHEN CONNECTION_ID()' ) ) {
+						preg_match( "/IS_USED_LOCK\('([^']+)'\)/", $query, $match );
+						$key = (string) ( $match[1] ?? '' );
+						return isset( $this->chat_locks[ $key ] ) && $this->chat_locks[ $key ] === $this->chat_connection_id ? '1' : '0';
+					}
+					if ( 'SELECT CONNECTION_ID()' === trim( $query ) ) {
+						return $this->chat_lock_storage_available ? (string) $this->chat_connection_id : null;
+					}
+					if ( false !== strpos( $query, 'GET_LOCK' ) ) {
+						if ( ! $this->chat_lock_storage_available ) {
+							return null;
+						}
+						preg_match( "/GET_LOCK\('([^']+)'/", $query, $match );
+						$key = (string) ( $match[1] ?? '' );
+						if ( isset( $this->chat_locks[ $key ] ) ) {
+							return '0';
+						}
+						$this->chat_locks[ $key ] = $this->chat_connection_id;
+						return '1';
+					}
+					if ( false !== strpos( $query, 'RELEASE_LOCK' ) ) {
+						if ( $this->fail_chat_lock_release ) {
+							return null;
+						}
+						preg_match( "/RELEASE_LOCK\('([^']+)'/", $query, $match );
+						$key = (string) ( $match[1] ?? '' );
+						if ( ! isset( $this->chat_locks[ $key ] ) || $this->chat_locks[ $key ] !== $this->chat_connection_id ) {
+							return null;
+						}
+						unset( $this->chat_locks[ $key ] );
+						return '1';
+					}
+					if ( 0 === strpos( ltrim( $query ), 'SELECT COUNT' ) ) {
 					return count( $this->get_results( $query ) );
 				}
 				return 0;
@@ -461,6 +750,15 @@ class CockpitChatTest extends TestCase {
 			public function get_col( $query ) {
 				return array();
 			}
-		};
+
+				public function query( $query ) {
+					return 1;
+				}
+
+				public function simulate_chat_reconnect() {
+					++$this->chat_connection_id;
+					$this->chat_locks = array();
+				}
+			};
 	}
 }

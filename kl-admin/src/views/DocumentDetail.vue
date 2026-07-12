@@ -137,6 +137,9 @@
 
       <!-- Tab: Sessions -->
       <div v-if="activeTab === 'sessions'" class="kl-view-body">
+        <p v-if="sessionHistory.truncated" style="color:var(--text-muted);">
+          Showing {{ sessions.length }} of {{ sessionHistory.total }} linked sessions.
+        </p>
         <div v-if="sessions.length" class="kl-feed">
           <div v-for="s in sessions" :key="s.id || s.session_id" class="kl-feed-item">
             <div class="kl-feed-body">
@@ -156,6 +159,12 @@
 
       <!-- Tab: Observations -->
       <div v-if="activeTab === 'observations'" class="kl-view-body">
+        <p v-if="observationHistory.truncated" style="color:var(--text-muted);">
+          Showing {{ observations.length }} of {{ observationHistory.total }} observations for this session page.
+        </p>
+        <p v-else-if="observationHistory.session_scope_truncated" style="color:var(--text-muted);">
+          Observations shown here cover {{ sessions.length }} of {{ sessionHistory.total }} linked sessions.
+        </p>
         <div v-if="observations.length" class="kl-feed">
           <div v-for="obs in observations" :key="obs.id" class="kl-feed-item">
             <div class="kl-feed-body">
@@ -194,7 +203,7 @@
             v-for="tag in availableTags"
             :key="tag.id"
             :label="tag.name"
-            :value="tag.slug"
+            :value="tag.id"
           />
         </el-select>
         <template #footer>
@@ -334,10 +343,12 @@ const metaFields = computed(() => {
 
 const sessions = computed(() => doc.value?.sessions || [])
 const observations = computed(() => doc.value?.observations || [])
+const sessionHistory = computed(() => doc.value?.history?.sessions || {})
+const observationHistory = computed(() => doc.value?.history?.observations || {})
 
 const availableTags = computed(() => {
-  const existingSlugs = (doc.value?.tags || []).map(t => t.slug)
-  return tagsStore.items.filter(t => !existingSlugs.includes(t.slug))
+  const existingIds = new Set((doc.value?.tags || []).map(t => Number(t.id)))
+  return tagsStore.items.filter(t => !existingIds.has(Number(t.id)))
 })
 
 async function loadDocument() {
@@ -350,12 +361,12 @@ async function loadDocument() {
   tagsStore.fetchTags()
 }
 
-function changeStatus(status) {
-  store.updateDocument(route.params.id, { status })
+async function changeStatus(status) {
+  await store.updateDocument(route.params.id, { status }, doc.value.version)
 }
 
 async function saveContent() {
-  await store.updateDocument(route.params.id, { content: editContent.value })
+  await store.updateDocument(route.params.id, { content: editContent.value }, doc.value.version)
   editing.value = false
 }
 
@@ -367,22 +378,24 @@ async function forkDoc() {
 }
 
 async function removeTag(tag) {
-  const currentTags = (doc.value.tags || []).filter(t => t.slug !== tag.slug).map(t => t.slug)
-  await store.updateDocument(route.params.id, { tags: currentTags })
+  const tagIds = (doc.value.tags || [])
+    .filter(t => Number(t.id) !== Number(tag.id))
+    .map(t => Number(t.id))
+  await store.updateDocument(route.params.id, { tag_ids: tagIds }, doc.value.version)
 }
 
 async function addTag() {
   if (!tagToAdd.value) return
-  const currentTags = (doc.value.tags || []).map(t => t.slug)
-  currentTags.push(tagToAdd.value)
-  await store.updateDocument(route.params.id, { tags: currentTags })
+  const tagIds = new Set((doc.value.tags || []).map(t => Number(t.id)))
+  tagIds.add(Number(tagToAdd.value))
+  await store.updateDocument(route.params.id, { tag_ids: [...tagIds] }, doc.value.version)
   showTagPicker.value = false
   tagToAdd.value = ''
 }
 
 async function restoreRevision(rev) {
-  await store.updateDocument(route.params.id, { restore_version: rev.version })
-  loadDocument()
+  await store.restoreRevision(route.params.id, rev.version, doc.value.version)
+  await loadDocument()
 }
 
 function resolveObservation(obs) {
@@ -402,6 +415,7 @@ async function publishDoc() {
   try {
     const method = doc.value.wp_post_id ? 'put' : 'post'
     const result = await api[method](`documents/${route.params.id}/publish`, {
+      expected_version: doc.value.version,
       post_title: pubTitle.value,
       post_excerpt: pubExcerpt.value,
       post_status: pubStatus.value,

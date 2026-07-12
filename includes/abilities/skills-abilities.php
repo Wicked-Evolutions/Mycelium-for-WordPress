@@ -6,14 +6,14 @@
  * managed THROUGH registered abilities (Registry First — PRINCIPLES). Eight
  * slugs in the Mycelium-native `skills` namespace (ledger Slot 7):
  *
- *   mycelium/skills/list     read   — list skill documents (filters)
- *   mycelium/skills/get      read   — get one skill by id or slug
- *   mycelium/skills/create   write  — create from frontmatter fields or a raw SKILL.md
- *   mycelium/skills/update   write  — update an existing skill
- *   mycelium/skills/archive  delete — soft-delete (status -> archived)
- *   mycelium/skills/import   write  — import a raw SKILL.md document (round-trip in)
- *   mycelium/skills/export   read   — export a skill to a byte-faithful SKILL.md (round-trip out)
- *   mycelium/skills/resolve  read   — resolve a skill's required_abilities vs the live registry
+ *   mycelium/skills-list     read   — list skill documents (filters)
+ *   mycelium/skills-get      read   — get one skill by id or slug
+ *   mycelium/skills-create   write  — create from frontmatter fields or a raw SKILL.md
+ *   mycelium/skills-update   write  — update an existing skill
+ *   mycelium/skills-archive  delete — soft-delete (status -> archived)
+ *   mycelium/skills-import   write  — import a raw SKILL.md document (round-trip in)
+ *   mycelium/skills-export   read   — export a skill to a byte-faithful SKILL.md (round-trip out)
+ *   mycelium/skills-resolve  read   — resolve a skill's required_abilities vs the live registry
  *
  * These are OUR FIRST authored schemas — frozen public contracts the day they
  * ship (PRINCIPLES 10, Stable Ability Contracts). Class A discipline is enforced
@@ -49,9 +49,9 @@ add_action(
 		}
 		$reg = new Registrar( 'skills', 'skills', $args );
 
-		// ── mycelium/skills/list ──────────────────────────────────────────────────────
+		// ── mycelium/skills-list ──────────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/skills/list',
+			'mycelium/skills-list',
 			array(
 				'label'        => 'List Skills',
 				'description'  => 'List stored Skill documents, optionally filtered by status or search term.',
@@ -65,10 +65,10 @@ add_action(
 					),
 				),
 				// Document::list_documents() SELECTs the summary columns only —
-				// content and metadata are NOT included (mycelium/skills/get returns
+				// content and metadata are NOT included (mycelium/skills-get returns
 				// the full document). Shape verified against Document.php's
 				// list_documents() (the SELECT + the { items, total, page, per_page }
-				// return) — identical projection to mycelium/agents/list.
+				// return) — identical projection to mycelium/agents-list.
 				'output_schema' => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -93,7 +93,7 @@ add_action(
 									'updated_at' => array( 'type' => 'string', 'description' => 'MySQL datetime (UTC).' ),
 								),
 							),
-							'description' => 'Skill documents for the current page. content and metadata are NOT included here — use mycelium/skills/get for the full document.',
+							'description' => 'Skill documents for the current page. content and metadata are NOT included here — use mycelium/skills-get for the full document.',
 						),
 						'total'    => array( 'type' => 'integer', 'description' => 'Total matching documents across all pages.' ),
 						'page'     => array( 'type' => 'integer', 'description' => 'Current page number.' ),
@@ -108,9 +108,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/get ───────────────────────────────────────────────────────
+		// ── mycelium/skills-get ───────────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/skills/get',
+			'mycelium/skills-get',
 			array(
 				'label'        => 'Get Skill',
 				'description'  => 'Get a single Skill document by id, or by slug.',
@@ -123,7 +123,7 @@ add_action(
 				),
 				// The full Document row (Document::find() / find_by_slug(), decoded),
 				// cast to array by the callback below — same projection as
-				// mycelium/agents/get and mycelium/jobs/get.
+				// mycelium/agents-get and mycelium/jobs-get.
 				'output_schema' => array(
 					'type'       => 'object',
 					'properties' => array(
@@ -159,9 +159,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/create ────────────────────────────────────────────────────
+		// ── mycelium/skills-create ────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/skills/create',
+			'mycelium/skills-create',
 			array(
 				'label'        => 'Create Skill',
 				'description'  => 'Create a Skill document from the convergent frontmatter fields. The body is the procedure in prose.',
@@ -210,22 +210,23 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/update ────────────────────────────────────────────────────
+		// ── mycelium/skills-update ────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/skills/update',
+			'mycelium/skills-update',
 			array(
 				'label'        => 'Update Skill',
 				'description'  => 'Update an existing Skill document. Creates a revision. Rejects locked (bundled) skills — fork through the Knowledge Layer instead.',
 				'input_schema' => array(
 					'type'       => 'object',
-					'required'   => array( 'id' ),
+					'required'   => array( 'id', 'expected_version' ),
 					'properties' => array(
-						'id'      => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
-						'title'   => array( 'type' => 'string', 'description' => 'New title.' ),
-						'body'    => array( 'type' => 'string', 'description' => 'New procedure body (markdown).' ),
-						'excerpt' => array( 'type' => 'string', 'description' => 'New excerpt.' ),
-						'status'  => array( 'type' => 'string', 'description' => 'New status.' ),
-						'metadata' => array( 'type' => 'object', 'description' => 'Frontmatter/curation fields to merge.' ),
+						'id'               => array( 'type' => 'integer', 'description' => 'Skill document ID.' ),
+						'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Document version read by the caller.' ),
+						'title'            => array( 'type' => 'string', 'description' => 'New title.' ),
+						'body'             => array( 'type' => 'string', 'description' => 'New procedure body (markdown).' ),
+						'excerpt'          => array( 'type' => 'string', 'description' => 'New excerpt.' ),
+						'status'           => array( 'type' => 'string', 'description' => 'New status.' ),
+						'metadata'         => array( 'type' => 'object', 'description' => 'Frontmatter/curation fields to merge.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
@@ -234,7 +235,8 @@ add_action(
 						$update['content'] = $input['body'];
 						unset( $update['body'] );
 					}
-					$res = Document::update( (int) $input['id'], $update );
+					unset( $update['expected_version'] );
+					$res = Document::update( (int) $input['id'], $update, false, (int) $input['expected_version'] );
 					if ( is_wp_error( $res ) ) {
 						return $res;
 					}
@@ -243,21 +245,22 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/archive ───────────────────────────────────────────────────
+		// ── mycelium/skills-archive ───────────────────────────────────────────────────
 		$reg->delete(
-			'mycelium/skills/archive',
+			'mycelium/skills-archive',
 			array(
 				'label'        => 'Archive Skill',
 				'description'  => 'Soft-delete a Skill document (status -> archived). Locked (bundled) skills cannot be archived.',
 				'input_schema' => array(
 					'type'       => 'object',
-					'required'   => array( 'id' ),
+					'required'   => array( 'id', 'expected_version' ),
 					'properties' => array(
-						'id' => array( 'type' => 'integer', 'description' => 'Skill document ID to archive.' ),
+						'id'               => array( 'type' => 'integer', 'description' => 'Skill document ID to archive.' ),
+						'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Document version read by the caller.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
-					$res = Document::archive( (int) $input['id'] );
+					$res = Document::archive( (int) $input['id'], (int) $input['expected_version'] );
 					if ( is_wp_error( $res ) ) {
 						return $res;
 					}
@@ -266,9 +269,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/import ────────────────────────────────────────────────────
+		// ── mycelium/skills-import ────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/skills/import',
+			'mycelium/skills-import',
 			array(
 				'label'        => 'Import Skill',
 				'description'  => 'Import a raw SKILL.md document (YAML frontmatter + body). Stored under doc_type skill; unresolved required_abilities are flagged, never rejected.',
@@ -299,9 +302,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/export ────────────────────────────────────────────────────
+		// ── mycelium/skills-export ────────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/skills/export',
+			'mycelium/skills-export',
 			array(
 				'label'        => 'Export Skill',
 				'description'  => 'Export a Skill document to a byte-faithful SKILL.md string (frontmatter + body).',
@@ -333,9 +336,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/skills/resolve ───────────────────────────────────────────────────
+		// ── mycelium/skills-resolve ───────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/skills/resolve',
+			'mycelium/skills-resolve',
 			array(
 				'label'        => 'Resolve Skill Required Abilities',
 				'description'  => "Resolve a skill's required_abilities against the live ability registry. Returns the resolved set, the unresolved set, and whether all required abilities are present.",
@@ -403,7 +406,7 @@ if ( ! function_exists( 'mycelium_skill_compose_md' ) ) {
 	 * create-then-export round-trips the authored fields. The body is the `body`
 	 * field (or empty).
 	 *
-	 * @param array $input The mycelium/skills/create input.
+	 * @param array $input The mycelium/skills-create input.
 	 * @return string Raw SKILL.md.
 	 */
 	function mycelium_skill_compose_md( array $input ) {

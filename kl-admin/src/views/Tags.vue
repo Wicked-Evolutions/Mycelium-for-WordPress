@@ -53,7 +53,7 @@
     </div>
 
     <div class="kl-pagination">
-      <span class="kl-pagination-info">{{ store.items.length }} tags</span>
+      <span class="kl-pagination-info">{{ store.total }} tags</span>
       <div class="kl-pagination-pages"></div>
     </div>
 

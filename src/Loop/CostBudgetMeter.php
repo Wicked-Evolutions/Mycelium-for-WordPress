@@ -199,6 +199,25 @@ final class CostBudgetMeter implements BudgetMeter {
 		$this->tool_calls++;
 	}
 
+	/**
+	 * Whether an atomic tool group fits without crossing the configured call cap.
+	 *
+	 * TurnEngine uses this optional preflight seam for meta-dispatch batches. Rejecting
+	 * before the wrapper executes is essential because a partial batch cannot be rolled
+	 * back after its inner abilities have run.
+	 *
+	 * @param int $count Number of effective leaf calls in the group.
+	 * @return bool
+	 */
+	public function can_dispatch_tool_calls( $count = 1 ) {
+		$count = max( 1, (int) $count );
+		if ( null !== $this->max_tool_calls && ( $this->tool_calls + $count ) > $this->max_tool_calls ) {
+			$this->reason = 'max_tool_calls';
+			return false;
+		}
+		return true;
+	}
+
 	/** @return int The effective turn cap. */
 	public function max_turns() {
 		return $this->max_turns;

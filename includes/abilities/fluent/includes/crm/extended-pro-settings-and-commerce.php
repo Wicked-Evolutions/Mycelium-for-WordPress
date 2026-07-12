@@ -76,7 +76,8 @@ function fluent_abilities_crm_register_extended_pro_settings_and_commerce() {
 			'from_number' => array( 'type' => array( 'string', 'null' ) ),
 		) ),
 		'callback'      => function ( $input ) use ( $proxy ) {
-			return $proxy( 'GET', '/fluent-crm/v2/campaign-pro-settings/sms' );
+			$result = $proxy( 'GET', '/fluent-crm/v2/campaign-pro-settings/sms' );
+			return is_wp_error( $result ) ? $result : fluent_abilities_redact_secret_fields( $result );
 		},
 	) );
 

@@ -21,7 +21,7 @@
  *
  * Canonical vocabulary (agents-api, Stage C2): the WP_Agent_Conversation_Store.
  * "transcript" is already canonical (Transcript/Session); the DOC_TYPE VALUE
- * `'transcript'` is a stored + slug key (read by mycelium/chat/get-transcript), so
+ * `'transcript'` is a stored + slug key (read by mycelium/chat-get-transcript), so
  * it is frozen — the mapping is note-only (NOTE — C2 Vocabulary Symbol Map).
  *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
@@ -99,7 +99,7 @@ final class TranscriptStore implements TranscriptSink {
 		);
 
 		// UPSERT on the stable per-session slug. The slug is deliberately stable
-		// (one transcript document per engine session — mycelium/chat/get-transcript reads
+		// (one transcript document per engine session — mycelium/chat-get-transcript reads
 		// by it), but Document::create rejects duplicate slugs — so from the
 		// SECOND run of a session onward, create failed and the run's transcript
 		// was silently dropped (transcript_id: null). Found live on the A2 run:

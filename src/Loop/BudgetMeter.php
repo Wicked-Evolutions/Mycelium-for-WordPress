@@ -22,6 +22,9 @@
  *   record_tool_call( ToolCall $call, array $dispatch, int $duration_ms, int $turn ): void
  * which the engine calls after each dispatched tool result. The engine detects it
  * via method_exists, so older turn/cost meters stay valid.
+ * A tool-limiting meter MAY additionally implement
+ *   can_dispatch_tool_calls( int $count ): bool
+ * so an atomic meta-dispatch batch can be rejected before any inner call executes.
  *
  * Copyright (C) 2026 Influencentricity | Wicked Evolutions
  * License: GPL-2.0-or-later

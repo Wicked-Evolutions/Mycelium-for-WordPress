@@ -8,8 +8,8 @@
  *
  * After fix:
  *   - Object-cache path: wp_cache_add (atomic init) + wp_cache_incr (atomic incr).
- *   - Fallback path: get_site_transient + set_site_transient — network-wide on
- *     multisite; non-atomic but best-effort; hard site_cap_reached() is backstop.
+ *   - Fallback path: one DB advisory lock spans both network-wide site-transient
+ *     counters, and lock uncertainty denies admission.
  *
  * @package WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth
  */
@@ -22,8 +22,10 @@ use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\RateLimiter;
 
 final class RateLimiterAtomicTest extends TestCase {
+	private object $original_wpdb;
 
 	protected function setUp(): void {
+		$this->original_wpdb = $GLOBALS['wpdb'];
 		$GLOBALS['wp_test_site_transients'] = array();
 		$GLOBALS['wp_test_transients']      = array();
 		$GLOBALS['wp_test_object_cache']    = array();
@@ -31,10 +33,135 @@ final class RateLimiterAtomicTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->original_wpdb;
 		$GLOBALS['wp_test_site_transients'] = array();
 		$GLOBALS['wp_test_transients']      = array();
 		$GLOBALS['wp_test_object_cache']    = array();
 		wp_using_ext_object_cache( false );
+	}
+
+	public function test_site_transient_admission_consumes_both_windows_under_one_lock(): void {
+		$db = $this->locking_wpdb();
+		$GLOBALS['wpdb'] = $db;
+		$ip = '198.51.100.30';
+
+		$this->assertTrue( RateLimiter::admit_dcr( $ip ) );
+		$this->assertSame( 1, (int) get_site_transient( 'abilities_oauth_dcr_rpm_' . md5( $ip ) ) );
+		$this->assertSame( 1, (int) get_site_transient( 'abilities_oauth_dcr_rph_' . md5( $ip ) ) );
+		$this->assertCount( 1, array_filter( $db->queries, fn( string $q ): bool => str_contains( $q, 'GET_LOCK' ) ) );
+		$this->assertCount( 1, array_filter( $db->queries, fn( string $q ): bool => str_contains( $q, 'RELEASE_LOCK' ) ) );
+	}
+
+	public function test_site_transient_admission_allows_exactly_ten_per_minute(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb();
+		$ip = '198.51.100.31';
+
+		for ( $i = 0; $i < 10; ++$i ) {
+			$this->assertTrue( RateLimiter::admit_dcr( $ip ) );
+		}
+		$this->assertSame( 60, RateLimiter::admit_dcr( $ip ) );
+		$this->assertSame( 10, (int) get_site_transient( 'abilities_oauth_dcr_rpm_' . md5( $ip ) ) );
+	}
+
+	public function test_site_transient_admission_preserves_hour_retry_semantics(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb();
+		$ip = '198.51.100.32';
+		set_site_transient( 'abilities_oauth_dcr_rph_' . md5( $ip ), 100, 3600 );
+
+		$this->assertSame( 3600, RateLimiter::admit_dcr( $ip ) );
+	}
+
+	public function test_site_transient_admission_fails_closed_when_lock_cannot_be_acquired(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb( false );
+		$ip = '198.51.100.33';
+
+		$this->assertSame( 60, RateLimiter::admit_dcr( $ip ) );
+		$this->assertFalse( get_site_transient( 'abilities_oauth_dcr_rpm_' . md5( $ip ) ) );
+		$this->assertFalse( get_site_transient( 'abilities_oauth_dcr_rph_' . md5( $ip ) ) );
+	}
+
+	public function test_site_transient_admission_fails_closed_when_lock_release_is_uncertain(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb( true, false );
+		$this->assertSame( 60, RateLimiter::admit_dcr( '198.51.100.34' ) );
+	}
+
+	public function test_object_cache_admission_uses_atomic_values_and_blocks_eleventh_request(): void {
+		wp_using_ext_object_cache( true );
+		$ip = '198.51.100.35';
+
+		for ( $i = 0; $i < 10; ++$i ) {
+			$this->assertTrue( RateLimiter::admit_dcr( $ip ) );
+		}
+		$this->assertSame( 60, RateLimiter::admit_dcr( $ip ) );
+		$this->assertSame( 11, (int) wp_cache_get( 'abilities_oauth_dcr_rpm_' . md5( $ip ), 'oauth_rate' ) );
+		$this->assertSame( 10, (int) wp_cache_get( 'abilities_oauth_dcr_rph_' . md5( $ip ), 'oauth_rate' ) );
+	}
+
+	public function test_revoke_site_transient_admission_allows_only_final_slot(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb();
+		$ip      = '198.51.100.36';
+		$key_min = 'abilities_oauth_rev_rpm_' . md5( $ip );
+		$key_hr  = 'abilities_oauth_rev_rph_' . md5( $ip );
+		set_site_transient( $key_min, 19, 60 );
+		set_site_transient( $key_hr, 199, 3600 );
+
+		$this->assertTrue( RateLimiter::admit_revoke( $ip ) );
+		$this->assertSame( 60, RateLimiter::admit_revoke( $ip ) );
+		$this->assertSame( 20, (int) get_site_transient( $key_min ) );
+		$this->assertSame( 200, (int) get_site_transient( $key_hr ) );
+	}
+
+	public function test_revoke_object_cache_admission_allows_only_final_slot(): void {
+		wp_using_ext_object_cache( true );
+		$ip      = '198.51.100.37';
+		$key_min = 'abilities_oauth_rev_rpm_' . md5( $ip );
+		$key_hr  = 'abilities_oauth_rev_rph_' . md5( $ip );
+		wp_cache_set( $key_min, 19, 'oauth_rate' );
+		wp_cache_set( $key_hr, 199, 'oauth_rate' );
+
+		$this->assertTrue( RateLimiter::admit_revoke( $ip ) );
+		$this->assertSame( 60, RateLimiter::admit_revoke( $ip ) );
+		$this->assertSame( 21, (int) wp_cache_get( $key_min, 'oauth_rate' ) );
+		$this->assertSame( 200, (int) wp_cache_get( $key_hr, 'oauth_rate' ) );
+	}
+
+	public function test_revoke_site_transient_admission_fails_closed_on_lock_failure(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb( false );
+		$ip = '198.51.100.38';
+
+		$this->assertSame( 60, RateLimiter::admit_revoke( $ip ) );
+		$this->assertFalse( get_site_transient( 'abilities_oauth_rev_rpm_' . md5( $ip ) ) );
+		$this->assertFalse( get_site_transient( 'abilities_oauth_rev_rph_' . md5( $ip ) ) );
+	}
+
+	public function test_revoke_site_transient_admission_fails_closed_on_release_failure(): void {
+		$GLOBALS['wpdb'] = $this->locking_wpdb( true, false );
+
+		$this->assertSame( 60, RateLimiter::admit_revoke( '198.51.100.39' ) );
+	}
+
+	public function test_revoke_object_cache_admission_fails_closed_on_increment_failure(): void {
+		wp_using_ext_object_cache( true );
+		$GLOBALS['wp_test_cache_add_result']  = false;
+		$GLOBALS['wp_test_cache_incr_result'] = false;
+
+		$this->assertSame( 60, RateLimiter::admit_revoke( '198.51.100.40' ) );
+
+		unset( $GLOBALS['wp_test_cache_add_result'], $GLOBALS['wp_test_cache_incr_result'] );
+	}
+
+	private function locking_wpdb( bool $acquire = true, bool $release = true ): object {
+		return new class( $acquire, $release ) {
+			public array $queries = array();
+			public function __construct( private bool $acquire, private bool $release ) {}
+			public function prepare( $query, ...$args ) { return $query; }
+			public function get_var( $query ) {
+				$this->queries[] = (string) $query;
+				return str_contains( (string) $query, 'RELEASE_LOCK' )
+					? ( $this->release ? '1' : '0' )
+					: ( $this->acquire ? '1' : '0' );
+			}
+		};
 	}
 
 	// -------------------------------------------------------------------------

@@ -30,6 +30,7 @@ use WickedEvolutions\McpAdapter\Admin\AdapterAdminPage;
 use WickedEvolutions\McpAdapter\Admin\Bridges\BoundaryAuditBuffer;
 use WickedEvolutions\McpAdapter\Admin\Bridges\BridgeRowProjector;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 
@@ -319,7 +320,20 @@ final class ConnectedBridgesTab {
 			return;
 		}
 
-		ClientRegistry::revoke( $client_id );
+		try {
+			ClientRegistry::revoke( $client_id );
+		} catch ( OAuthStorageException $e ) {
+			\oauth_log_boundary( 'boundary.oauth_token_revoke_failed', array(
+				'client_id' => $client_id,
+				'user_id'   => (int) get_current_user_id(),
+				'operation' => $e->operation,
+			) );
+			if ( function_exists( 'wp_safe_redirect' ) ) {
+				wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'mcp_bridges_flash' => 'revoke_failed' ) ) );
+				exit;
+			}
+			return;
+		}
 
 		\oauth_log_boundary( 'boundary.oauth_token_revoked', array(
 			'client_id' => $client_id,
@@ -417,6 +431,14 @@ final class ConnectedBridgesTab {
 
 	/** Render an inline flash message after a revoke. */
 	private static function render_flash( string $flash ): void {
+		if ( 'revoke_failed' === $flash ) {
+			?>
+			<div class="notice notice-error">
+				<p><?php esc_html_e( 'Bridge revocation could not be completed. Please try again and verify the bridge status.', 'mcp-adapter' ); ?></p>
+			</div>
+			<?php
+			return;
+		}
 		if ( 'revoked' !== $flash ) {
 			return;
 		}

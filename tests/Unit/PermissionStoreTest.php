@@ -25,6 +25,12 @@ class PermissionStoreTest extends TestCase {
 		$_wp_options_store       = array();
 		$_wp_registered_abilities = array();
 		unset( $GLOBALS['_wp_test_is_multisite'] );
+		unset( $GLOBALS['_wp_test_fail_add_option'], $GLOBALS['_wp_test_fail_update_option'], $GLOBALS['_wp_test_fail_add_site_option'], $GLOBALS['_wp_test_throw_get_option'] );
+	}
+
+	protected function tearDown(): void {
+		unset( $GLOBALS['_wp_test_fail_add_option'], $GLOBALS['_wp_test_fail_update_option'], $GLOBALS['_wp_test_fail_add_site_option'], $GLOBALS['_wp_test_throw_get_option'] );
+		parent::tearDown();
 	}
 
 	/**
@@ -225,7 +231,7 @@ class PermissionStoreTest extends TestCase {
 		$existing = $store->default_permissions();
 
 		wp_register_ability(
-			'mycelium/skills/create',
+			'mycelium/skills-create',
 			array(
 				'category'            => 'skills',
 				'execute_callback'    => static function () {},
@@ -238,14 +244,14 @@ class PermissionStoreTest extends TestCase {
 
 		$input = array(
 			'skills'     => array( 'read' => '1', 'write' => '1' ),
-			'_overrides' => array( 'mycelium/skills/create' => '0' ),
+			'_overrides' => array( 'mycelium/skills-create' => '0' ),
 		);
 
 		$patched = $store->patch_permissions( $existing, $input );
-		$this->assertSame( false, $patched['_overrides']['mycelium/skills/create'] );
+		$this->assertSame( false, $patched['_overrides']['mycelium/skills-create'] );
 
 		update_option( PermissionStore::OPTION, $patched );
-		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills/create', 'skills', 'write' ) );
+		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills-create', 'skills', 'write' ) );
 	}
 
 	public function test_patch_drops_existing_native_override_when_live_ability_map_is_absent() {
@@ -255,7 +261,7 @@ class PermissionStoreTest extends TestCase {
 
 		$existing = $store->default_permissions();
 		$existing['_overrides'] = array(
-			'mycelium/skills/create' => false,
+			'mycelium/skills-create' => false,
 			'content/update-post'    => false,
 		);
 
@@ -264,8 +270,37 @@ class PermissionStoreTest extends TestCase {
 			array( 'skills' => array( 'read' => '1', 'write' => '1' ) )
 		);
 
-		$this->assertArrayNotHasKey( 'mycelium/skills/create', $patched['_overrides'] ?? array() );
+		$this->assertArrayNotHasKey( 'mycelium/skills-create', $patched['_overrides'] ?? array() );
 		$this->assertSame( false, $patched['_overrides']['content/update-post'] );
+	}
+
+	public function test_pre_release_native_override_applies_to_canonical_ability_name() {
+		$r = $this->build_registry();
+		$r->register( new Module( 'skills', array( 'categories' => array( 'skills' ), 'detection' => null ) ) );
+		$store = new PermissionStore( $r );
+
+		$stored = $store->default_permissions();
+		$stored['_overrides'] = array( 'mycelium/skills/create' => false );
+		update_option( PermissionStore::OPTION, $stored );
+
+		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills-create', 'skills', 'write' ) );
+	}
+
+	public function test_patch_rewrites_pre_release_native_override_to_canonical_name() {
+		$r = $this->build_registry();
+		$r->register( new Module( 'skills', array( 'categories' => array( 'skills' ), 'detection' => null ) ) );
+		$store = new PermissionStore( $r );
+
+		$patched = $store->patch_permissions(
+			$store->default_permissions(),
+			array(
+				'skills'     => array( 'read' => '1', 'write' => '1' ),
+				'_overrides' => array( 'mycelium/skills/create' => '0' ),
+			)
+		);
+
+		$this->assertArrayNotHasKey( 'mycelium/skills/create', $patched['_overrides'] );
+		$this->assertFalse( $patched['_overrides']['mycelium/skills-create'] );
 	}
 
 	// ── Unknown module is never silently write-enabled ────────────────────────
@@ -305,5 +340,48 @@ class PermissionStoreTest extends TestCase {
 		// The network option store is populated; the single-site option is not.
 		$this->assertIsArray( get_site_option( PermissionStore::OPTION, false ) );
 		$this->assertFalse( get_option( PermissionStore::OPTION, false ) );
+	}
+
+	public function test_failed_first_install_initialization_denies_every_operation() {
+		$GLOBALS['_wp_test_fail_add_option'][ PermissionStore::OPTION ] = true;
+		$store = $this->store();
+
+		$this->assertFalse( $store->can( 'content', 'read' ) );
+		$this->assertFalse( $store->can( 'content', 'write' ) );
+		$this->assertFalse( $store->is_ability_enabled( 'content/update-post', 'content', 'write' ) );
+	}
+
+	public function test_malformed_storage_fails_closed() {
+		global $_wp_options_store;
+		$_wp_options_store[ PermissionStore::OPTION ] = array( 'content' => 'enabled' );
+		$store = $this->store();
+
+		$this->assertFalse( $store->can( 'content', 'read' ) );
+		$this->assertFalse( $store->can( 'content', 'write' ) );
+	}
+
+	public function test_unreadable_storage_fails_closed_without_propagating_backend_error() {
+		$GLOBALS['_wp_test_throw_get_option'][ PermissionStore::OPTION ] = true;
+		$store = $this->store();
+
+		$this->assertFalse( $store->can( 'content', 'read' ) );
+		$this->assertFalse( $store->can( 'content', 'write' ) );
+	}
+
+	public function test_operator_disabled_permissions_remain_disabled() {
+		update_option( PermissionStore::OPTION, array( 'content' => array( 'read' => false, 'write' => false, 'delete' => false ) ) );
+		$store = $this->store();
+
+		$this->assertFalse( $store->can( 'content', 'read' ) );
+		$this->assertFalse( $store->can( 'content', 'write' ) );
+	}
+
+	public function test_failed_update_is_reported_and_not_cached_as_trusted() {
+		$store = $this->store();
+		$store->resolved();
+		$GLOBALS['_wp_test_fail_update_option'][ PermissionStore::OPTION ] = true;
+
+		$this->assertFalse( $store->update_option( array( 'content' => array( 'read' => false ) ) ) );
+		$this->assertFalse( $store->can( 'content', 'write' ) );
 	}
 }

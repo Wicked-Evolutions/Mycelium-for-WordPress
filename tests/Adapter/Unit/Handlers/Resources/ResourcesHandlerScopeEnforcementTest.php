@@ -103,7 +103,10 @@ final class ResourcesHandlerScopeEnforcementTest extends TestCase {
 		$result = $this->handler_with_resource( $resource )->read_resource( array( 'uri' => 'mcp://test/secret' ) );
 
 		$this->assertSame( 1, $ability->execute_calls );
-		$this->assertSame( 'EXECUTED', $result['contents'] );
+		$this->assertSame(
+			array( array( 'uri' => 'mcp://test/secret', 'text' => 'EXECUTED' ) ),
+			$result['contents']
+		);
 	}
 
 	public function test_oauth_request_with_required_scope_proceeds_to_execute(): void {
@@ -114,6 +117,32 @@ final class ResourcesHandlerScopeEnforcementTest extends TestCase {
 		$result = $this->handler_with_resource( $resource )->read_resource( array( 'uri' => 'mcp://test/secret' ) );
 
 		$this->assertSame( 1, $ability->execute_calls );
-		$this->assertSame( 'EXECUTED', $result['contents'] );
+		$this->assertSame(
+			array( array( 'uri' => 'mcp://test/secret', 'text' => 'EXECUTED' ) ),
+			$result['contents']
+		);
+	}
+
+	public function test_structured_domain_output_is_serialized_as_json_resource_content(): void {
+		$name = 'content/get-structured';
+		$ability = new class( $name, array( 'category' => 'content' ) ) extends \WP_Ability {
+			public function check_permissions( $args = null ) { return true; }
+			public function execute( $args = null ) { return array( 'answer' => 42 ); }
+		};
+		$GLOBALS['wp_test_abilities'][ $name ] = $ability;
+		$resource = new McpResource( $name, 'mcp://test/structured' );
+
+		$result = $this->handler_with_resource( $resource )->read_resource( array( 'uri' => 'mcp://test/structured' ) );
+
+		$this->assertSame(
+			array(
+				array(
+					'uri'      => 'mcp://test/structured',
+					'text'     => '{"answer":42}',
+					'mimeType' => 'application/json',
+				),
+			),
+			$result['contents']
+		);
 	}
 }

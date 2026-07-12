@@ -23,11 +23,30 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth\Consent;
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentDecision;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentScreenRenderer;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RenderedScopeNonce;
 
 final class ConsentScreenRendererTest extends TestCase {
+	private bool $had_original_wpdb;
+	private $original_wpdb;
 
 	protected function setUp(): void {
+		parent::setUp();
+		$this->had_original_wpdb = array_key_exists( 'wpdb', $GLOBALS );
+		$this->original_wpdb     = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_transients'] = array();
+		$GLOBALS['wpdb'] = new class {
+			public function prepare( $query, ...$args ): string { return (string) $query; }
+			public function get_var( $query ) { return '1'; }
+		};
+	}
+
+	protected function tearDown(): void {
+		if ( $this->had_original_wpdb ) {
+			$GLOBALS['wpdb'] = $this->original_wpdb;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
+		parent::tearDown();
 	}
 
 	/** Build a baseline params array a test can mutate. */
@@ -124,6 +143,16 @@ final class ConsentScreenRendererTest extends TestCase {
 		$html = ConsentScreenRenderer::build_html( $this->params( array( 'available_roles' => array( 'subscriber' ) ) ) );
 		$this->assertStringContainsString( 'name="' . ConsentScreenRenderer::ROLE_FIELD . '" value="subscriber"', $html );
 		$this->assertStringNotContainsString( '<select', $html, 'Single-role users get a hidden input, not a select.' );
+	}
+
+	public function test_confirmed_role_is_hidden_and_bound_into_nonce(): void {
+		$html = ConsentScreenRenderer::build_html( $this->params( array( 'selected_role' => 'author' ) ) );
+		$this->assertStringContainsString( 'name="' . ConsentScreenRenderer::ROLE_FIELD . '" value="author"', $html );
+		$this->assertStringNotContainsString( '<select', $html );
+
+		preg_match( '/name="' . ConsentScreenRenderer::NONCE_FIELD . '" value="([a-f0-9]{32})"/', $html, $matches );
+		$payload = RenderedScopeNonce::redeem( $matches[1] ?? '' );
+		$this->assertSame( 'author', $payload['selected_role'] ?? null );
 	}
 
 	// ─── No JavaScript on the consent screen (Appendix H.4.5) ───────────────────

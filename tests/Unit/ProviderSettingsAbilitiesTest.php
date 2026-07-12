@@ -23,8 +23,8 @@ use WickedEvolutions\Mycelium\Core\PermissionStore;
 
 class ProviderSettingsAbilitiesTest extends TestCase {
 
-	private const GET = 'mycelium/settings/get-provider-config';
-	private const SET = 'mycelium/settings/set-provider-key';
+	private const GET = 'mycelium/settings-get-provider-config';
+	private const SET = 'mycelium/settings-set-provider-key';
 
 	protected function setUp(): void {
 		global $_wp_options_store, $_wp_registered_abilities, $_wp_test_action_callbacks;

@@ -102,6 +102,7 @@ final class AuthorizationCodeStore {
 	 * @param string $redirect_uri  Must match stored redirect_uri exactly.
 	 * @param string $code_verifier PKCE verifier.
 	 * @return object|null Code row on success, null on any verification failure.
+	 * @throws OAuthStorageException When the lookup or consume update fails.
 	 */
 	public static function consume(
 		string $code,
@@ -114,15 +115,22 @@ final class AuthorizationCodeStore {
 		$code_hash = hash( 'sha256', $code );
 
 		// Fetch the code row first (read; no write yet).
-		$row = $wpdb->get_row(
-			$wpdb->prepare(
-				'SELECT * FROM `' . self::table() . '`
-				 WHERE code_hash = %s
-				   AND used = 0
-				   AND expires_at > UTC_TIMESTAMP()',
-				$code_hash
-			)
-		);
+		try {
+			$row = $wpdb->get_row(
+				$wpdb->prepare(
+					'SELECT * FROM `' . self::table() . '`
+					 WHERE code_hash = %s
+					   AND used = 0
+					   AND expires_at > UTC_TIMESTAMP()',
+					$code_hash
+				)
+			);
+		} catch ( \Throwable $e ) {
+			throw OAuthStorageException::from_wpdb( 'authorization_code_consume_lookup', $wpdb, $e );
+		}
+		if ( isset( $wpdb->last_error ) && '' !== (string) $wpdb->last_error ) {
+			throw OAuthStorageException::from_wpdb( 'authorization_code_consume_lookup', $wpdb );
+		}
 
 		if ( ! $row ) {
 			return null; // Not found, expired, or already used.
@@ -153,7 +161,10 @@ final class AuthorizationCodeStore {
 			[ '%s', '%d' ]
 		);
 
-		if ( ! $rows_affected ) {
+		if ( false === $rows_affected ) {
+			throw OAuthStorageException::from_wpdb( 'authorization_code_consume_update', $wpdb );
+		}
+		if ( 0 === $rows_affected ) {
 			return null; // Race lost.
 		}
 

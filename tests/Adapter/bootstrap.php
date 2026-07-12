@@ -67,6 +67,19 @@ if ( ! function_exists( 'get_option' ) ) {
 
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( $option, $value, $autoload = null ) {
+		if ( ! empty( $GLOBALS['wp_test_fail_update_option'][ $option ] ) ) {
+			return false;
+		}
+		$GLOBALS['wp_test_options'][ $option ] = $value;
+		return true;
+	}
+}
+
+if ( ! function_exists( 'add_option' ) ) {
+	function add_option( $option, $value = '', $deprecated = '', $autoload = 'yes' ) {
+		if ( ! empty( $GLOBALS['wp_test_fail_add_option'][ $option ] ) || array_key_exists( $option, $GLOBALS['wp_test_options'] ) ) {
+			return false;
+		}
 		$GLOBALS['wp_test_options'][ $option ] = $value;
 		return true;
 	}
@@ -87,6 +100,11 @@ if ( ! isset( $GLOBALS['wp_test_transients'] ) ) {
 
 if ( ! function_exists( 'set_transient' ) ) {
 	function set_transient( $key, $value, $ttl = 0 ) {
+		if ( array_key_exists( 'wp_test_set_transient_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_set_transient_result']
+		) {
+			return false;
+		}
 		$GLOBALS['wp_test_transients'][ $key ] = array(
 			'value'   => $value,
 			'expires' => time() + (int) $ttl,
@@ -111,6 +129,11 @@ if ( ! function_exists( 'get_transient' ) ) {
 
 if ( ! function_exists( 'delete_transient' ) ) {
 	function delete_transient( $key ) {
+		if ( array_key_exists( 'wp_test_delete_transient_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_delete_transient_result']
+		) {
+			return false;
+		}
 		unset( $GLOBALS['wp_test_transients'][ $key ] );
 		return true;
 	}
@@ -131,6 +154,81 @@ if ( ! function_exists( 'wp_json_encode' ) ) {
 if ( ! function_exists( 'get_current_user_id' ) ) {
 	function get_current_user_id() {
 		return $GLOBALS['wp_test_current_user'] ?? ( $GLOBALS['wp_test_user_id'] ?? 0 );
+	}
+}
+
+// In-memory user and user-meta stores for transport session tests.
+if ( ! isset( $GLOBALS['wp_test_users'] ) ) {
+	$GLOBALS['wp_test_users'] = array();
+}
+if ( ! isset( $GLOBALS['wp_test_user_meta'] ) ) {
+	$GLOBALS['wp_test_user_meta'] = array();
+}
+
+if ( ! function_exists( 'get_user_by' ) ) {
+	function get_user_by( $field, $value ) {
+		if ( 'id' !== $field && 'ID' !== $field ) {
+			return false;
+		}
+
+		$user_id = (int) $value;
+		if ( ! isset( $GLOBALS['wp_test_users'][ $user_id ] ) ) {
+			return false;
+		}
+
+		return (object) array_merge( array( 'ID' => $user_id ), (array) $GLOBALS['wp_test_users'][ $user_id ] );
+	}
+}
+
+if ( ! function_exists( 'get_user_meta' ) ) {
+	function get_user_meta( $user_id, $key = '', $single = false ) {
+		$value = $GLOBALS['wp_test_user_meta'][ (int) $user_id ][ $key ] ?? null;
+
+		if ( $single ) {
+			return null === $value ? '' : $value;
+		}
+
+		return null === $value ? array() : array( $value );
+	}
+}
+
+if ( ! function_exists( 'update_user_meta' ) ) {
+	function update_user_meta( $user_id, $key, $value, $previous_value = '' ) {
+		if ( array_key_exists( 'wp_test_update_user_meta_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_update_user_meta_result']
+		) {
+			return false;
+		}
+
+		$user_id = (int) $user_id;
+		if ( isset( $GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] )
+			&& $GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] === $value
+		) {
+			return false;
+		}
+
+		$GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] = $value;
+
+		return true;
+	}
+}
+
+if ( ! function_exists( 'delete_user_meta' ) ) {
+	function delete_user_meta( $user_id, $key, $value = '' ) {
+		if ( array_key_exists( 'wp_test_delete_user_meta_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_delete_user_meta_result']
+		) {
+			return false;
+		}
+
+		$user_id = (int) $user_id;
+		if ( ! isset( $GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] ) ) {
+			return false;
+		}
+
+		unset( $GLOBALS['wp_test_user_meta'][ $user_id ][ $key ] );
+
+		return true;
 	}
 }
 
@@ -282,6 +380,12 @@ if ( ! isset( $GLOBALS['wp_test_abilities'] ) ) {
 
 if ( ! function_exists( 'wp_register_ability' ) ) {
 	function wp_register_ability( $name, $args = array() ) {
+		if ( ! is_string( $name ) || ! preg_match( '/^[a-z0-9-]+\/[a-z0-9-]+$/', $name ) ) {
+			return new \WP_Error( 'invalid_ability_name', 'Ability names must use the namespace/name format required by WordPress core.' );
+		}
+		if ( isset( $GLOBALS['wp_test_abilities'][ $name ] ) ) {
+			return new \WP_Error( 'ability_already_registered', 'Ability names must be unique.' );
+		}
 		$ability = new \WP_Ability( $name, $args );
 		$GLOBALS['wp_test_abilities'][ $name ] = $ability;
 		return $ability;
@@ -354,6 +458,11 @@ if ( ! function_exists( 'wp_cache_get' ) ) {
 }
 if ( ! function_exists( 'wp_cache_add' ) ) {
 	function wp_cache_add( $key, $value, $group = '', $ttl = 0 ) {
+		if ( array_key_exists( 'wp_test_cache_add_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_cache_add_result']
+		) {
+			return false;
+		}
 		if ( isset( $GLOBALS['wp_test_object_cache'][ $group ][ $key ] ) ) {
 			return false;
 		}
@@ -369,6 +478,11 @@ if ( ! function_exists( 'wp_cache_set' ) ) {
 }
 if ( ! function_exists( 'wp_cache_incr' ) ) {
 	function wp_cache_incr( $key, $offset = 1, $group = '' ) {
+		if ( array_key_exists( 'wp_test_cache_incr_result', $GLOBALS )
+			&& false === $GLOBALS['wp_test_cache_incr_result']
+		) {
+			return false;
+		}
 		if ( ! isset( $GLOBALS['wp_test_object_cache'][ $group ][ $key ] ) ) {
 			return false;
 		}
@@ -390,6 +504,33 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 	class WP_REST_Request {
 		private array $headers = array();
 		private array $params  = array();
+		private string $method = 'GET';
+		private array $json_params = array();
+		private string $body = '';
+
+		public function set_method( string $method ): void {
+			$this->method = strtoupper( $method );
+		}
+
+		public function get_method(): string {
+			return $this->method;
+		}
+
+		public function set_json_params( array $params ): void {
+			$this->json_params = $params;
+		}
+
+		public function get_json_params(): array {
+			return $this->json_params;
+		}
+
+		public function set_body( string $body ): void {
+			$this->body = $body;
+		}
+
+		public function get_body(): string {
+			return $this->body;
+		}
 
 		public function set_header( string $name, string $value ): void {
 			$this->headers[ strtolower( $name ) ] = $value;
@@ -415,6 +556,20 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 		public function get_params(): array {
 			return $this->params;
 		}
+	}
+}
+
+if ( ! class_exists( 'WP_REST_Response' ) ) {
+	class WP_REST_Response {
+		private $data;
+		private int $status;
+		public function __construct( $data = null, int $status = 200 ) {
+			$this->data   = $data;
+			$this->status = $status;
+		}
+		public function get_data() { return $this->data; }
+		public function get_status(): int { return $this->status; }
+		public function header( $key, $value ) {}
 	}
 }
 

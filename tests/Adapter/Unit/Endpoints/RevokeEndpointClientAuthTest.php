@@ -34,15 +34,15 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 
 	protected function setUp(): void {
 		parent::setUp();
-		$this->original_wpdb        = $GLOBALS['wpdb'];
-		$GLOBALS['wp_test_transients'] = array();
+		$this->original_wpdb                  = $GLOBALS['wpdb'];
+		$GLOBALS['wp_test_site_transients']   = array();
 		unset( $_SERVER['REMOTE_ADDR'] );
 		$_SERVER['REMOTE_ADDR'] = '10.0.0.1';
 	}
 
 	protected function tearDown(): void {
-		$GLOBALS['wpdb']               = $this->original_wpdb;
-		$GLOBALS['wp_test_transients'] = array();
+		$GLOBALS['wpdb']                    = $this->original_wpdb;
+		$GLOBALS['wp_test_site_transients'] = array();
 		unset( $_SERVER['REMOTE_ADDR'] );
 		parent::tearDown();
 	}
@@ -60,10 +60,11 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 	 * Install a $wpdb stub whose get_row returns a pre-built access token meta row
 	 * (for find_token_meta) and records update() calls.
 	 */
-	private function install_access_token_meta( string $client_id = 'cl_abc' ): object {
+	private function install_access_token_meta( string $client_id = 'cl_abc', int $fail_get_row_at = 0 ): object {
 		$calls = new \stdClass();
 		$calls->update_count  = 0;
 		$calls->query_count   = 0;
+		$calls->get_row_count = 0;
 
 		$meta_row             = new \stdClass();
 		$meta_row->client_id  = $client_id;
@@ -73,38 +74,46 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 		$access_id_row        = new \stdClass();
 		$access_id_row->id    = 42;
 
-		$GLOBALS['wpdb'] = new class( $meta_row, $access_id_row, $calls ) {
+		$GLOBALS['wpdb'] = new class( $meta_row, $access_id_row, $calls, $fail_get_row_at ) {
 			public string $prefix = 'wp_';
+			public string $last_error = '';
 			private object $meta_row;
 			private object $access_id_row;
 			private object $calls;
+			private int    $fail_get_row_at;
 			private int    $get_row_call = 0;
 
-			public function __construct( object $m, object $a, object $c ) {
+			public function __construct( object $m, object $a, object $c, int $fail_get_row_at ) {
 				$this->meta_row      = $m;
 				$this->access_id_row = $a;
 				$this->calls         = $c;
+				$this->fail_get_row_at = $fail_get_row_at;
 			}
 
 			public function prepare( $q, ...$a ) { return $q; }
 
 			public function get_row( $q ) {
 				$this->get_row_call++;
-				// First call: find_token_meta refresh-table check → null (it's an access token).
-				// Second call: find_token_meta access-table check → meta_row.
-				// Third call (from revoke_by_plaintext): refresh-table cascade check → null.
-				// Fourth call (from revoke_by_plaintext): access-table id lookup → access_id_row.
+				$this->calls->get_row_count = $this->get_row_call;
+				$this->last_error = '';
+				if ( $this->get_row_call === $this->fail_get_row_at ) {
+					$this->last_error = 'injected read failure';
+					return null;
+				}
+				// First call: access metadata. Revocation then checks refresh family
+				// before resolving the access ID used for the paired-refresh update.
 				return match ( $this->get_row_call ) {
-					1 => null,           // not a refresh token
-					2 => $this->meta_row, // is an access token
-					3 => null,            // no paired refresh
-					4 => $this->access_id_row,
+					1 => $this->meta_row,
+					2 => null,
+					3 => $this->access_id_row,
 					default => null,
 				};
 			}
 
 			public function get_results( $q ) { return array(); }
-			public function get_var( $q )     { return null; }
+			public function get_var( $q ) {
+				return str_contains( (string) $q, 'GET_LOCK' ) || str_contains( (string) $q, 'RELEASE_LOCK' ) ? '1' : null;
+			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) {
 				$this->calls->update_count++;
 				return 1;
@@ -168,7 +177,7 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 	}
 
 	public function test_missing_token_returns_200_immediately(): void {
-		// No DB access needed — missing token should short-circuit.
+		$this->install_access_token_meta();
 		$req = $this->make_request( array() );
 
 		try {
@@ -184,10 +193,13 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 		// find_token_meta returns null for both tables → token not found.
 		$GLOBALS['wpdb'] = new class {
 			public string $prefix = 'wp_';
+			public string $last_error = '';
 			public function prepare( $q, ...$a ) { return $q; }
 			public function get_row( $q )         { return null; }
 			public function get_results( $q )     { return array(); }
-			public function get_var( $q )         { return null; }
+			public function get_var( $q ) {
+				return str_contains( (string) $q, 'GET_LOCK' ) || str_contains( (string) $q, 'RELEASE_LOCK' ) ? '1' : null;
+			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) { return 1; }
 			public function insert( $t, $d, $f = null ) { return 1; }
 			public function query( $sql ) { return true; }
@@ -201,5 +213,38 @@ final class RevokeEndpointClientAuthTest extends TestCase {
 		} catch ( TokenResponseSentinel $e ) {
 			$this->assertSame( 200, $e->status );
 		}
+	}
+
+	public function test_metadata_read_failure_returns_server_error_instead_of_unknown_token_success(): void {
+		$calls = $this->install_access_token_meta( 'cl_abc', 1 );
+		$req   = $this->make_request( array( 'token' => 'tok_plaintext', 'client_id' => 'cl_abc' ) );
+
+		try {
+			RevokeEndpoint::handle_post( $req );
+			$this->fail( 'Expected TokenResponseSentinel' );
+		} catch ( TokenResponseSentinel $e ) {
+			$this->assertSame( 500, $e->status );
+			$this->assertSame( 'server_error', $e->body['error'] );
+		}
+
+		$this->assertSame( 1, $calls->get_row_count );
+		$this->assertSame( 0, $calls->update_count );
+	}
+
+	public function test_paired_refresh_lookup_failure_returns_server_error_without_partial_revocation(): void {
+		$calls = $this->install_access_token_meta( 'cl_abc', 3 );
+		$req   = $this->make_request( array( 'token' => 'tok_plaintext', 'client_id' => 'cl_abc' ) );
+
+		try {
+			RevokeEndpoint::handle_post( $req );
+			$this->fail( 'Expected TokenResponseSentinel' );
+		} catch ( TokenResponseSentinel $e ) {
+			$this->assertSame( 500, $e->status );
+			$this->assertSame( 'server_error', $e->body['error'] );
+		}
+
+		$this->assertSame( 3, $calls->get_row_count );
+		$this->assertSame( 0, $calls->update_count, 'Access revocation must wait for a verified pair lookup.' );
+		$this->assertSame( 0, $calls->query_count, 'No revocation transaction should begin after the read failure.' );
 	}
 }

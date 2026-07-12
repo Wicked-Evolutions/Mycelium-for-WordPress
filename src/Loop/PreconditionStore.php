@@ -58,7 +58,7 @@ final class PreconditionStore {
 	 * Category source for the shared ScopeMatcher (issue #35). A rule's `target`
 	 * or `prerequisite` `category/*` pattern matches a call whose REGISTERED
 	 * category is `category` OR whose slug is prefixed `category/`. Defaults to a
-	 * live-registry resolver so a rule targeting `agents/*` gates the three-segment
+	 * live-registry resolver so a rule targeting `agents/*` gates namespaced
 	 * natives; degrades to prefix-only when no registry is present — never a fatal.
 	 *
 	 * @var callable|array
@@ -98,10 +98,15 @@ final class PreconditionStore {
 	 * @param string   $agent_slug The agent making the call.
 	 * @param string   $ability    The requested ability slug.
 	 * @param string[] $executed   Ability slugs already executed this session.
-	 * @return array|null { target, prerequisite } of the first unsatisfied rule, or null.
+	 * @return array|null|\WP_Error { target, prerequisite } of the first
+	 *         unsatisfied rule, null when none applies, or an error when the
+	 *         persistent store cannot be read.
 	 */
 	public function requirement_for( $agent_slug, $ability, array $executed ) {
 		$rules = $this->all_rules();
+		if ( is_wp_error( $rules ) ) {
+			return $rules;
+		}
 		if ( empty( $rules ) ) {
 			return null; // no rules = no gating.
 		}
@@ -175,22 +180,44 @@ final class PreconditionStore {
 	/**
 	 * All active precondition rules, decoded to plain arrays.
 	 *
-	 * @return array[] [{ target, prerequisite, scope }]
+	 * @return array[]|\WP_Error [{ target, prerequisite, scope }], or an error
+	 *         when the persistent store cannot be read.
 	 */
 	public function all_rules() {
 		if ( ! $this->available() ) {
 			return array();
 		}
-		$page  = Document::list_documents( array(
-			'doc_type' => self::DOC_TYPE,
-			'status'   => 'active',
-			'per_page' => 100,
-		) );
-		$items = is_array( $page['items'] ?? null ) ? $page['items'] : array();
+
+		global $wpdb;
+
+		$items       = array();
+		$page_number = 1;
+		do {
+			$offset = ( $page_number - 1 ) * 100;
+			$sql    = $wpdb->prepare(
+				'SELECT id FROM %i WHERE doc_type = %s AND status = %s ORDER BY id ASC LIMIT %d OFFSET %d',
+				$wpdb->prefix . 'kl_documents',
+				self::DOC_TYPE,
+				'active',
+				100,
+				$offset
+			);
+			$wpdb->last_error = '';
+			$batch            = $wpdb->get_results( $sql );
+			if ( '' !== (string) $wpdb->last_error || ! is_array( $batch ) ) {
+				return $this->read_error( 'list_preconditions' );
+			}
+			$items = array_merge( $items, $batch );
+			$page_number++;
+		} while ( 100 === count( $batch ) );
 
 		$out = array();
 		foreach ( $items as $row ) {
-			$doc = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
+			$wpdb->last_error = '';
+			$doc              = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
+			if ( '' !== (string) $wpdb->last_error ) {
+				return $this->read_error( 'hydrate_precondition' );
+			}
 			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
 				continue;
 			}
@@ -207,6 +234,20 @@ final class PreconditionStore {
 			);
 		}
 		return $out;
+	}
+
+	/**
+	 * Build a stable, non-sensitive storage read error.
+	 *
+	 * @param string $operation Failed read operation.
+	 * @return \WP_Error
+	 */
+	private function read_error( $operation ) {
+		return new \WP_Error(
+			'mycelium_precondition_store_unreadable',
+			'Precondition controls could not be read.',
+			array( 'operation' => (string) $operation )
+		);
 	}
 
 	/**

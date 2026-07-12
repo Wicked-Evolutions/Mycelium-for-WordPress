@@ -10,6 +10,7 @@ __pycache__/
 
 # JavaScript dependencies and local build products
 /kl-admin/node_modules/
+/.pnpm-store/
 /build/
 
 # PHPUnit

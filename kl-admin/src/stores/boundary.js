@@ -34,9 +34,9 @@ export const useBoundaryStore = defineStore('boundary', {
             params.date_from = from.toISOString().slice(0, 19).replace('T', ' ')
           }
         }
-        const data = await api.get('boundary', params)
-        this.items = Array.isArray(data) ? data : (data.items || [])
-        this.total = Array.isArray(data) ? data.length : (data.total || 0)
+        const result = await api.getCollection('boundary', params)
+        this.items = result.items
+        this.total = result.total
       } finally {
         this.loading = false
       }

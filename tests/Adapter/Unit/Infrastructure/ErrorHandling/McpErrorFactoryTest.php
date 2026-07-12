@@ -340,6 +340,17 @@ class McpErrorFactoryTest extends TestCase {
 		$this->assertIsArray( $result );
 	}
 
+	public function test_invalid_request_field_types_return_protocol_error(): void {
+		foreach ( array(
+			array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => array( 'tools/list' ) ),
+			array( 'jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => 'invalid' ),
+			array( 'jsonrpc' => '2.0', 'id' => true, 'method' => 'tools/list' ),
+		) as $message ) {
+			$result = McpErrorFactory::validate_jsonrpc_message( $message );
+			$this->assertSame( McpErrorFactory::INVALID_REQUEST, $result['error']['code'] );
+		}
+	}
+
 	public function test_response_without_id_returns_error(): void {
 		$result = McpErrorFactory::validate_jsonrpc_message( array( 'jsonrpc' => '2.0', 'result' => array() ) );
 		$this->assertIsArray( $result );

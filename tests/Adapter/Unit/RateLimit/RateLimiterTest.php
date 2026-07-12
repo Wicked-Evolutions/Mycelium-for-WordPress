@@ -12,13 +12,30 @@ use WickedEvolutions\McpAdapter\RateLimit\RateLimiter;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 class RateLimiterTest extends TestCase {
+	private bool $had_original_wpdb;
+	private $original_wpdb;
 
 	protected function set_up(): void {
 		parent::set_up();
+		$this->had_original_wpdb = array_key_exists( 'wpdb', $GLOBALS );
+		$this->original_wpdb     = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_transients']    = array();
 		$GLOBALS['wp_test_object_cache']  = array();
 		$GLOBALS['wp_test_using_ext_cache'] = false;
+		$GLOBALS['wpdb'] = new class {
+			public function prepare( $query, ...$args ): string { return (string) $query; }
+			public function get_var( $query ) { return '1'; }
+		};
 		remove_all_filters();
+	}
+
+	protected function tear_down(): void {
+		if ( $this->had_original_wpdb ) {
+			$GLOBALS['wpdb'] = $this->original_wpdb;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
+		parent::tear_down();
 	}
 
 	private function make_limiter(): RateLimiter {

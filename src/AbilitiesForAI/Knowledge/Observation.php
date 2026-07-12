@@ -89,6 +89,13 @@ class Observation {
 		if ( ! empty( $args['session_id'] ) ) {
 			$where[]  = 'session_id = %s';
 			$values[] = $args['session_id'];
+		} elseif ( ! empty( $args['session_ids'] ) ) {
+			$session_ids = array_values( array_filter( array_map( 'strval', (array) $args['session_ids'] ) ) );
+			if ( ! empty( $session_ids ) ) {
+				$placeholders = implode( ',', array_fill( 0, count( $session_ids ), '%s' ) );
+				$where[]      = "session_id IN ({$placeholders})";
+				$values       = array_merge( $values, $session_ids );
+			}
 		}
 
 		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
@@ -172,7 +179,7 @@ class Observation {
 			return new \WP_Error( 'not_found', 'Observation not found.' );
 		}
 
-		$wpdb->update(
+		$result = $wpdb->update(
 			self::table(),
 			array(
 				'status'          => $status,
@@ -182,6 +189,9 @@ class Observation {
 			),
 			array( 'id' => $id )
 		);
+		if ( false === $result ) {
+			return new \WP_Error( 'db_update_error', 'Failed to resolve observation: ' . $wpdb->last_error );
+		}
 
 		return self::find( $id );
 	}

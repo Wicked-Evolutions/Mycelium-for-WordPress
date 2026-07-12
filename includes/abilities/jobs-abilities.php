@@ -6,12 +6,12 @@
  * Agent jobs are managed THROUGH registered abilities (Registry First —
  * PRINCIPLES). Six slugs in the Mycelium-native `jobs` namespace:
  *
- *   mycelium/jobs/list      read   — list stored agent-job definitions
- *   mycelium/jobs/get       read   — get one job by id
- *   mycelium/jobs/create    write  — create a job (agent + objective + schedule + delivery)
- *   mycelium/jobs/update    write  — update an existing job (partial; re-normalized)
- *   mycelium/jobs/delete    delete — soft-delete a job (status -> archived)
- *   mycelium/jobs/run-now   write  — run a job once immediately (the same non-interactive
+ *   mycelium/jobs-list      read   — list stored agent-job definitions
+ *   mycelium/jobs-get       read   — get one job by id
+ *   mycelium/jobs-create    write  — create a job (agent + objective + schedule + delivery)
+ *   mycelium/jobs-update    write  — update an existing job (partial; re-normalized)
+ *   mycelium/jobs-delete    delete — soft-delete a job (status -> archived)
+ *   mycelium/jobs-run-now   write  — run a job once immediately (the same non-interactive
  *                           posture the cron fire uses), returns the run outcome +
  *                           the delivery record
  *
@@ -20,7 +20,7 @@
  * schemas. WordPress-native field names (`id`, `agent_slug` — reusing the
  * kl_documents identifiers, no invented convention; PRINCIPLES 4).
  *
- * These COMPOSE the engine: mycelium/jobs/run-now runs the agent through the SAME
+ * These COMPOSE the engine: mycelium/jobs-run-now runs the agent through the SAME
  * TurnEngine + gates an interactive run uses, with the binding difference that a
  * scheduled/non-interactive run gets a STRICTER posture (a DEFER becomes a DENY —
  * the NonInteractiveApprovalGate; no human to pause for). A job never widens an
@@ -45,9 +45,9 @@ add_action(
 		}
 		$reg = new Registrar( 'jobs', 'jobs', $args );
 
-		// ── mycelium/jobs/list ──────────────────────────────────────────────────────────
+		// ── mycelium/jobs-list ──────────────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/jobs/list',
+			'mycelium/jobs-list',
 			array(
 				'label'        => 'List Agent Jobs',
 				'description'  => 'List stored agent-job definitions (scheduled autonomous runs).',
@@ -117,9 +117,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/jobs/get ───────────────────────────────────────────────────────────
+		// ── mycelium/jobs-get ───────────────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/jobs/get',
+			'mycelium/jobs-get',
 			array(
 				'label'        => 'Get Agent Job',
 				'description'  => 'Get a single agent-job definition by id.',
@@ -131,9 +131,9 @@ add_action(
 					),
 				),
 				// The full Document row (Document::find(), decoded), cast to array by
-				// the callback below — same projection as mycelium/agents/get and
-				// mycelium/skills/get. metadata carries the AgentJob contract (see
-				// AgentJob::normalize(); typed precisely on mycelium/jobs/list, where
+				// the callback below — same projection as mycelium/agents-get and
+				// mycelium/skills-get. metadata carries the AgentJob contract (see
+				// AgentJob::normalize(); typed precisely on mycelium/jobs-list, where
 				// the callback flattens it into named fields instead of a raw row).
 				'output_schema' => array(
 					'type'       => 'object',
@@ -170,9 +170,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/jobs/create ──────────────────────────────────────────────────────────
+		// ── mycelium/jobs-create ──────────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/jobs/create',
+			'mycelium/jobs-create',
 			array(
 				'label'        => 'Create Agent Job',
 				'description'  => 'Create a scheduled autonomous run: an agent + objective + schedule interval + delivery target. The job runs under a non-interactive approval posture (a deferred write is denied-and-recorded, never an indefinite pause).',
@@ -221,26 +221,27 @@ add_action(
 			)
 		);
 
-		// ── mycelium/jobs/update ──────────────────────────────────────────────────────────
+		// ── mycelium/jobs-update ──────────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/jobs/update',
+			'mycelium/jobs-update',
 			array(
 				'label'        => 'Update Agent Job',
 				'description'  => 'Update an existing agent-job definition. Partial fields are merged and re-normalized.',
 				'input_schema' => array(
 					'type'       => 'object',
-					'required'   => array( 'id' ),
+					'required'   => array( 'id', 'expected_version' ),
 					'properties' => array(
-						'id'        => array( 'type' => 'integer', 'description' => 'Agent-job document ID.' ),
-						'objective' => array( 'type' => 'string', 'description' => 'New objective.' ),
-						'interval'  => array( 'type' => 'string', 'description' => 'New schedule interval.' ),
-						'target'    => array( 'type' => 'string', 'description' => 'New delivery target.' ),
-						'options'   => array( 'type' => 'object', 'description' => 'New delivery options.' ),
+						'id'               => array( 'type' => 'integer', 'description' => 'Agent-job document ID.' ),
+						'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Document version read by the caller.' ),
+						'objective'        => array( 'type' => 'string', 'description' => 'New objective.' ),
+						'interval'         => array( 'type' => 'string', 'description' => 'New schedule interval.' ),
+						'target'           => array( 'type' => 'string', 'description' => 'New delivery target.' ),
+						'options'          => array( 'type' => 'object', 'description' => 'New delivery options.' ),
 						'max_turns'        => array( 'type' => 'integer', 'description' => 'New turn budget.' ),
 						'max_cost'         => array( 'type' => 'integer', 'description' => 'New token budget.' ),
 						'max_tool_calls'   => array( 'type' => 'integer', 'description' => 'New dispatched tool-call budget.' ),
 						'max_wall_seconds' => array( 'type' => 'number', 'description' => 'New wall-clock budget in seconds.' ),
-						'enabled'   => array( 'type' => 'boolean', 'description' => 'Enable or disable the job.' ),
+						'enabled'          => array( 'type' => 'boolean', 'description' => 'Enable or disable the job.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
@@ -260,7 +261,7 @@ add_action(
 							$update['delivery']['options'] = is_array( $input['options'] ) ? $input['options'] : array();
 						}
 					}
-					$doc = AgentJob::update( (int) ( $input['id'] ?? 0 ), $update );
+					$doc = AgentJob::update( (int) ( $input['id'] ?? 0 ), $update, (int) ( $input['expected_version'] ?? 0 ) );
 					if ( is_wp_error( $doc ) ) {
 						return $doc;
 					}
@@ -270,22 +271,23 @@ add_action(
 			)
 		);
 
-		// ── mycelium/jobs/delete ────────────────────────────────────────────────────────
+		// ── mycelium/jobs-delete ────────────────────────────────────────────────────────
 		$reg->delete(
-			'mycelium/jobs/delete',
+			'mycelium/jobs-delete',
 			array(
 				'label'        => 'Delete Agent Job',
 				'description'  => 'Soft-delete an agent-job definition (status -> archived). The job stops running on schedule.',
 				'input_schema' => array(
 					'type'       => 'object',
-					'required'   => array( 'id' ),
+					'required'   => array( 'id', 'expected_version' ),
 					'properties' => array(
-						'id' => array( 'type' => 'integer', 'description' => 'Agent-job document ID to delete.' ),
+						'id'               => array( 'type' => 'integer', 'description' => 'Agent-job document ID to delete.' ),
+						'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Document version read by the caller.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
 					$input = is_array( $input ) ? $input : array();
-					$res   = AgentJob::delete( (int) ( $input['id'] ?? 0 ) );
+					$res   = AgentJob::delete( (int) ( $input['id'] ?? 0 ), (int) ( $input['expected_version'] ?? 0 ) );
 					if ( is_wp_error( $res ) ) {
 						return $res;
 					}
@@ -294,9 +296,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/jobs/run-now ──────────────────────────────────────────────────────────
+		// ── mycelium/jobs-run-now ──────────────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/jobs/run-now',
+			'mycelium/jobs-run-now',
 			array(
 				'label'        => 'Run Agent Job Now',
 				'description'  => 'Run a stored agent job once immediately, under the same non-interactive posture the scheduled fire uses (a deferred write is denied-and-recorded, never paused). Returns the run outcome and the delivery record.',

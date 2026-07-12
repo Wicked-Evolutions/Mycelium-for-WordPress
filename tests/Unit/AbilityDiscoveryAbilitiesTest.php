@@ -53,7 +53,7 @@ final class AbilityDiscoveryAbilitiesTest extends TestCase {
 			),
 		) );
 
-		$result = myc_test_execute_ability( 'mycelium/abilities/call', array(
+		$result = myc_test_execute_ability( 'mycelium/abilities-call', array(
 			'ability_name' => 'danger/secret',
 			'parameters'   => array(),
 		) );
@@ -63,5 +63,75 @@ final class AbilityDiscoveryAbilitiesTest extends TestCase {
 		$this->assertFalse( $result['success'] );
 		$this->assertSame( 'danger/secret', $result['target_ability'] );
 		$this->assertSame( 'mycelium_target_ability_permission_denied', $result['error_code'] );
+	}
+
+	public function test_discovery_prefers_write_permission_over_destructive_safety_hint(): void {
+		$abilities = array(
+			'filesystem/write-file' => 'filesystem',
+			'users/create'           => 'users',
+		);
+
+		foreach ( $abilities as $slug => $category ) {
+			wp_register_ability( $slug, array(
+				'label'            => $slug,
+				'description'      => 'Write-authorized ability with a destructive safety hint.',
+				'category'         => $category,
+				'execute_callback' => static function () {
+					return null;
+				},
+				'meta'             => array(
+					'annotations' => array(
+						'permission'  => 'write',
+						'readonly'    => false,
+						'destructive' => true,
+						'idempotent'  => false,
+					),
+				),
+			) );
+
+			$write_result = myc_test_execute_ability( 'mycelium/abilities-search', array(
+				'query'     => $slug,
+				'operation' => 'write',
+			) );
+			$this->assertSame( 1, $write_result['total'] );
+			$this->assertSame( 'write', $write_result['abilities'][0]['operation'] );
+			$this->assertFalse( $write_result['abilities'][0]['readonly'] );
+			$this->assertTrue( $write_result['abilities'][0]['destructive'] );
+
+			$delete_result = myc_test_execute_ability( 'mycelium/abilities-search', array(
+				'query'     => $slug,
+				'operation' => 'delete',
+			) );
+			$this->assertSame( 0, $delete_result['total'] );
+			$this->assertSame( array(), $delete_result['abilities'] );
+		}
+	}
+
+	public function test_invalid_permission_falls_back_to_safety_hints(): void {
+		$cases = array(
+			'readonly'    => array(
+				'annotations' => array( 'permission' => 'admin', 'readonly' => true, 'destructive' => true ),
+				'operation'   => 'read',
+			),
+			'destructive' => array(
+				'annotations' => array( 'permission' => 'admin', 'readonly' => false, 'destructive' => true ),
+				'operation'   => 'delete',
+			),
+			'write'       => array(
+				'annotations' => array( 'permission' => 'admin', 'readonly' => false, 'destructive' => false ),
+				'operation'   => 'write',
+			),
+		);
+
+		foreach ( $cases as $name => $case ) {
+			$entry = mycelium_ability_discovery_entry(
+				'legacy/' . $name,
+				array( 'meta' => array( 'annotations' => $case['annotations'] ) )
+			);
+
+			$this->assertSame( $case['operation'], $entry['operation'], $name );
+			$this->assertSame( $case['annotations']['readonly'], $entry['readonly'], $name );
+			$this->assertSame( $case['annotations']['destructive'], $entry['destructive'], $name );
+		}
 	}
 }

@@ -7,7 +7,7 @@
  * (the ability permission_callbacks fire as the logged-in admin — chat composes
  * the engine, it does not act as a service account) and an INTERACTIVE approval
  * posture: a DEFER is a REAL pause the admin answers, persisted as a remembered
- * grant via the 7b machinery (mycelium/approvals/respond), and the next send-turn resumes.
+ * grant via the 7b machinery (mycelium/approvals-respond), and the next send-turn resumes.
  *
  * This is the deliberate opposite of the JobRunner's non-interactive posture: a
  * job has no human, so a DEFER becomes a DENY; the cockpit HAS a human, so a DEFER
@@ -58,12 +58,16 @@ final class ChatSession {
 	/** @var ProviderSeam|null Injected provider (tests pass a FakeProvider). */
 	private $provider;
 
+	/** @var ChatSessionLease Per-session turn/close lease. */
+	private $lease_guard;
+
 	/**
 	 * @param ProviderSeam|null $provider The model provider (default: the live
 	 *                                    WpAiClientProvider). Tests inject a fake.
 	 */
 	public function __construct( $provider = null ) {
-		$this->provider = $provider instanceof ProviderSeam ? $provider : null;
+		$this->provider    = $provider instanceof ProviderSeam ? $provider : null;
+		$this->lease_guard = new ChatSessionLease();
 	}
 
 	/**
@@ -121,7 +125,7 @@ final class ChatSession {
 	 * Send a turn: run the engine for the session's agent against the objective,
 	 * under the interactive approval posture (DEFER pauses for real). When the run
 	 * pauses, the session is marked paused with the pending action recorded; the
-	 * admin answers via mycelium/approvals/respond, then send-turn again resumes (the
+	 * admin answers via mycelium/approvals-respond, then send-turn again resumes (the
 	 * remembered allow short-circuits the DEFER on the re-run).
 	 *
 	 * @param int    $session_id The chat-session document id.
@@ -129,6 +133,30 @@ final class ChatSession {
 	 * @return array|\WP_Error { outcome, final_text, pending, transcript_id, session }
 	 */
 	public function send_turn( $session_id, $objective ) {
+		$lease = $this->lease_guard->acquire( (int) $session_id );
+		if ( is_wp_error( $lease ) ) {
+			return $lease;
+		}
+
+		try {
+			$result = $this->send_locked_turn( (int) $session_id, (string) $objective, $lease );
+		} finally {
+			$released = $this->lease_guard->release( $lease );
+		}
+
+		return is_wp_error( $released ) ? $released : $result;
+	}
+
+	/**
+	 * Execute a turn after acquiring the session lease.
+	 *
+	 * @param int    $session_id
+	 * @param string $objective
+	 * @return array|\WP_Error
+	 */
+	private function send_locked_turn( $session_id, $objective, array $lease ) {
+		// The session is deliberately loaded under the lease. A pre-lease read can
+		// become closed or disappear while acquisition is in flight.
 		$session = $this->find( (int) $session_id );
 		if ( null === $session ) {
 			return new \WP_Error( 'mycelium_chat_session_not_found', 'Chat session not found.' );
@@ -164,12 +192,27 @@ final class ChatSession {
 			'max_turns'        => $budget['max_turns'] ?? null,
 			'max_cost'         => $budget['max_cost'] ?? null,
 			'max_tool_calls'   => $budget['max_tool_calls'] ?? null,
-			'max_wall_seconds' => $budget['max_wall_seconds'] ?? null,
-		) );
+				'max_wall_seconds' => $budget['max_wall_seconds'] ?? null,
+				'execution_guard'  => function () use ( $lease ) {
+					return $this->lease_guard->verify( $lease );
+				},
+			) );
 
 		$result = ( new TurnEngine() )->run( $agent, (string) $objective, $ctx );
 
-		$this->record_outcome( (int) $session->id, $meta, $result );
+		$recorded = $this->record_outcome( (int) $session->id, (int) $session->version, $meta, $result );
+			if ( is_wp_error( $recorded ) ) {
+				$data = $recorded->get_error_data();
+				$data = is_array( $data ) ? $data : array();
+				return new \WP_Error(
+					$recorded->get_error_code(),
+					$recorded->get_error_message() . ' The operation may have completed; do not retry automatically.',
+					array_merge( $data, array(
+						'status'                       => 503,
+						'operation_may_have_completed' => true,
+					) )
+				);
+		}
 
 		$response = array(
 			'session_id'    => (int) $session->id,
@@ -247,13 +290,49 @@ final class ChatSession {
 	 * @return array|\WP_Error
 	 */
 	public function close( $session_id ) {
+		$lease = $this->lease_guard->acquire( (int) $session_id );
+		if ( is_wp_error( $lease ) ) {
+			return $lease;
+		}
+
+		try {
+			$result = $this->close_locked( (int) $session_id, $lease );
+		} finally {
+			$released = $this->lease_guard->release( $lease );
+		}
+
+		return is_wp_error( $released ) ? $released : $result;
+	}
+
+	/**
+	 * Close a session after acquiring the same lease used by send_turn().
+	 *
+	 * @param int $session_id
+	 * @return array|\WP_Error
+	 */
+	private function close_locked( $session_id, array $lease ) {
 		$session = $this->find( (int) $session_id );
 		if ( null === $session ) {
 			return new \WP_Error( 'mycelium_chat_session_not_found', 'Chat session not found.' );
 		}
 		$meta           = (array) $session->metadata;
+		if ( self::STATUS_CLOSED === ( $meta['status'] ?? '' ) ) {
+			return new \WP_Error( 'mycelium_chat_session_closed', 'This chat session is closed.' );
+		}
+		$verified = $this->lease_guard->verify( $lease );
+		if ( is_wp_error( $verified ) ) {
+			return $verified;
+		}
 		$meta['status'] = self::STATUS_CLOSED;
-		Document::update( (int) $session->id, array( 'metadata' => $meta, 'change_summary' => 'Closed chat session.' ) );
+		$updated = Document::update(
+			(int) $session->id,
+			array( 'metadata' => $meta, 'change_summary' => 'Closed chat session.' ),
+			false,
+			(int) $session->version
+		);
+		if ( is_wp_error( $updated ) ) {
+			return $updated;
+		}
 		return array( 'session_id' => (int) $session->id, 'status' => self::STATUS_CLOSED );
 	}
 
@@ -265,18 +344,24 @@ final class ChatSession {
 	 * turn (a completed run is not closed — the conversation continues).
 	 *
 	 * @param int        $id
+	 * @param int        $expected_version Version loaded before the turn ran.
 	 * @param array      $meta
 	 * @param TurnResult $result
-	 * @return void
+	 * @return object|\WP_Error Updated session document or a typed persistence error.
 	 */
-	private function record_outcome( $id, array $meta, TurnResult $result ) {
+	private function record_outcome( $id, $expected_version, array $meta, TurnResult $result ) {
 		if ( ! self::available() ) {
-			return;
+			return new \WP_Error( 'mycelium_chat_unavailable', 'Chat sessions are unavailable on this site (the Knowledge Layer is not migrated).' );
 		}
 		$meta['status']     = TurnResult::PAUSED === $result->outcome ? self::STATUS_PAUSED : self::STATUS_OPEN;
 		$meta['pending']    = TurnResult::PAUSED === $result->outcome ? $result->pending : null;
 		$meta['turn_count'] = (int) ( $meta['turn_count'] ?? 0 ) + count( $result->turns );
-		Document::update( (int) $id, array( 'metadata' => $meta, 'change_summary' => 'Recorded chat turn outcome.' ) );
+		return Document::update(
+			(int) $id,
+			array( 'metadata' => $meta, 'change_summary' => 'Recorded chat turn outcome.' ),
+			false,
+			(int) $expected_version
+		);
 	}
 
 	/**

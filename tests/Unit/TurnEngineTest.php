@@ -37,6 +37,7 @@ use WickedEvolutions\Mycelium\Loop\FakeProvider;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Loop\TurnCapMeter;
+use WickedEvolutions\Mycelium\Loop\CostBudgetMeter;
 use WickedEvolutions\Mycelium\Loop\TranscriptStore;
 use WickedEvolutions\Mycelium\Loop\ConsentGate;
 use WickedEvolutions\Mycelium\Loop\RecentWindowConversationCompactor;
@@ -51,7 +52,7 @@ class TurnEngineTest extends TestCase {
 		global $_wp_registered_abilities, $_wp_test_action_callbacks;
 		$_wp_registered_abilities  = array();
 		$_wp_test_action_callbacks = array();
-		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_user_caps'] );
 
 		// A default model so the loop's model resolution succeeds. Stage A1 hard-errors
 		// mycelium_no_model_selected when neither a per-agent nor a global default model
@@ -133,7 +134,7 @@ class TurnEngineTest extends TestCase {
 	}
 
 	private function register_ability_call_dispatcher( &$outer_calls ) {
-		wp_register_ability( 'mycelium/abilities/call', array(
+		wp_register_ability( 'mycelium/abilities-call', array(
 			'label'            => 'Call Ability',
 			'description'      => 'Dispatcher wrapper.',
 			'category'         => 'abilities',
@@ -214,6 +215,27 @@ class TurnEngineTest extends TestCase {
 		) );
 	}
 
+	private function register_permission_probe( $name, callable $permission_callback, &$execution_count ) {
+		wp_register_ability( $name, array(
+			'label'               => 'Permission probe',
+			'description'         => 'A read ability used to exercise permission failures.',
+			'category'            => 'diagnostic',
+			'execute_callback'    => static function () use ( &$execution_count ) {
+				++$execution_count;
+				return array( 'ok' => true );
+			},
+			'permission_callback' => $permission_callback,
+			'meta'                => array(
+				'annotations' => array(
+					'readonly'    => true,
+					'destructive' => false,
+					'idempotent'  => true,
+					'permission'  => 'read',
+				),
+			),
+		) );
+	}
+
 	private function agent( array $overrides = array() ) {
 		return array_merge( array(
 			'name'              => 'maintainer',
@@ -254,6 +276,103 @@ class TurnEngineTest extends TestCase {
 		$this->assertCount( 1, $activity );
 		$this->assertSame( 'diagnostic/site-overview', $activity[0]['ability_name'] );
 		$this->assertSame( 'success', $activity[0]['status'] );
+	}
+
+	public function test_unauthorized_wordpress_user_cannot_execute_registered_ability() {
+		$execution_count                    = 0;
+		$GLOBALS['_test_current_user_id']   = 0;
+		$GLOBALS['_test_user_caps']         = array();
+		( new Registrar( 'diagnostic', 'diagnostic' ) )->read( 'diagnostic/site-overview', array(
+			'label'       => 'T',
+			'description' => 'A capability-protected read ability.',
+			'callback'    => static function () use ( &$execution_count ) {
+				++$execution_count;
+				return array( 'health' => 'green' );
+			},
+		) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'Permission denied.' ),
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->agent(), 'Check site health', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $execution_count, 'The execute callback must not run when WordPress denies permission.' );
+		$this->assertSame( array(), $result->executed );
+		$this->assertCount( 1, $result->denials );
+		$this->assertSame( 'permission_denied', $result->denials[0]['reason'] );
+		$this->assertSame( 'mycelium_ability_permission_denied', $result->denials[0]['error_code'] );
+		$this->assertCount( 0, $this->sink->activity(), 'Denied calls must not reach the registry execute path.' );
+	}
+
+	public function test_authorized_wordpress_user_executes_registered_ability() {
+		$execution_count                  = 0;
+		$GLOBALS['_test_current_user_id'] = 7;
+		$GLOBALS['_test_user_caps']       = array( 'manage_options' );
+		( new Registrar( 'diagnostic', 'diagnostic' ) )->read( 'diagnostic/site-overview', array(
+			'label'       => 'T',
+			'description' => 'A capability-protected read ability.',
+			'callback'    => static function () use ( &$execution_count ) {
+				++$execution_count;
+				return array( 'health' => 'green' );
+			},
+		) );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/site-overview' ) ) ),
+			new ProviderResult( 'The site is healthy.' ),
+		) );
+
+		$result = ( new TurnEngine() )->run( $this->agent(), 'Check site health', $this->ctx( $provider ) );
+
+		$this->assertSame( 1, $execution_count );
+		$this->assertSame( array( 'diagnostic/site-overview' ), $result->executed );
+		$this->assertSame( array(), $result->denials );
+	}
+
+	public function test_permission_wp_error_fails_closed_without_execution() {
+		$execution_count = 0;
+		$this->register_permission_probe(
+			'diagnostic/permission-error',
+			static function () {
+				return new \WP_Error( 'private_permission_detail', 'Sensitive permission detail.' );
+			},
+			$execution_count
+		);
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/permission-error' ) ) ),
+			new ProviderResult( 'Denied.' ),
+		) );
+		$result   = ( new TurnEngine() )->run( $this->agent(), 'Check permission', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $execution_count );
+		$this->assertSame( 'permission_denied', $result->denials[0]['reason'] );
+		$this->assertSame( 'mycelium_ability_permission_denied', $result->denials[0]['error_code'] );
+		$this->assertStringNotContainsString( 'Sensitive', $result->denials[0]['detail'] );
+	}
+
+	public function test_throwing_permission_callback_fails_closed_without_execution() {
+		$execution_count = 0;
+		$this->register_permission_probe(
+			'diagnostic/permission-throws',
+			static function () {
+				throw new \RuntimeException( 'Sensitive exception detail.' );
+			},
+			$execution_count
+		);
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Checking.', array( new ToolCall( 'diagnostic/permission-throws' ) ) ),
+			new ProviderResult( 'Denied.' ),
+		) );
+		$result   = ( new TurnEngine() )->run( $this->agent(), 'Check permission', $this->ctx( $provider ) );
+
+		$this->assertSame( 0, $execution_count );
+		$this->assertSame( 'permission_denied', $result->denials[0]['reason'] );
+		$this->assertSame( 'mycelium_ability_permission_denied', $result->denials[0]['error_code'] );
+		$this->assertStringNotContainsString( 'Sensitive', $result->denials[0]['detail'] );
 	}
 
 	// ── denial: out of scope ───────────────────────────────────────────────────────
@@ -313,7 +432,7 @@ class TurnEngineTest extends TestCase {
 
 		$provider = new FakeProvider( array(
 			new ProviderResult( 'Dispatching.', array(
-				new ToolCall( 'mycelium/abilities/call', array(
+				new ToolCall( 'mycelium/abilities-call', array(
 					'ability_name' => 'content/list',
 					'parameters'   => array(),
 				) ),
@@ -321,7 +440,7 @@ class TurnEngineTest extends TestCase {
 			new ProviderResult( 'Done.' ),
 		) );
 		$agent = $this->agent( array(
-			'allowed_abilities' => array( 'mycelium/abilities/call' ),
+			'allowed_abilities' => array( 'mycelium/abilities-call' ),
 			'approval_policy'   => 'auto',
 		) );
 
@@ -329,7 +448,7 @@ class TurnEngineTest extends TestCase {
 
 		$this->assertSame( 0, $outer_calls, 'The ability-call wrapper must not execute when its inner target is out of scope.' );
 		$this->assertSame( array(), $result->executed );
-		$this->assertSame( 'mycelium/abilities/call', $result->denials[0]['ability'] );
+		$this->assertSame( 'mycelium/abilities-call', $result->denials[0]['ability'] );
 		$this->assertSame( 'content/list', $result->denials[0]['target_ability'] );
 		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
 		$this->assertCount( 0, $this->sink->activity(), 'Neither wrapper nor inner target may hit the registry.' );
@@ -365,6 +484,65 @@ class TurnEngineTest extends TestCase {
 		$this->assertSame( 'users/list', $result->denials[0]['target_ability'] );
 		$this->assertSame( 'out_of_scope', $result->denials[0]['reason'] );
 		$this->assertCount( 0, $this->sink->activity() );
+	}
+
+	public function test_batch_meta_dispatcher_cannot_exceed_the_remaining_tool_budget() {
+		$outer_calls = 0;
+		$this->register_batch_dispatcher( $outer_calls );
+		$this->register_read( 'content/list', 'content' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching an oversized batch.', array(
+				new ToolCall( 'mcp-adapter/batch-execute', array(
+					'requests' => array(
+						array( 'name' => 'content-list', 'arguments' => array() ),
+						array( 'name' => 'content-list', 'arguments' => array() ),
+						array( 'name' => 'content-list', 'arguments' => array() ),
+					),
+				) ),
+			) ),
+		) );
+		$budget = new CostBudgetMeter( array( 'max_turns' => 5, 'max_tool_calls' => 2 ) );
+		$agent  = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/batch-execute', 'content/list' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use a bounded batch', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $result->outcome );
+		$this->assertSame( 0, $outer_calls, 'the atomic batch is rejected before its wrapper executes.' );
+		$this->assertSame( 0, $budget->tool_calls(), 'a rejected batch does not claim partially executed calls.' );
+		$this->assertSame( array(), $result->executed );
+	}
+
+	public function test_batch_meta_dispatcher_counts_each_inner_request_against_the_tool_budget() {
+		$outer_calls = 0;
+		$this->register_batch_dispatcher( $outer_calls );
+		$this->register_read( 'content/list', 'content' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Dispatching a full batch.', array(
+				new ToolCall( 'mcp-adapter/batch-execute', array(
+					'requests' => array(
+						array( 'name' => 'content-list', 'arguments' => array() ),
+						array( 'name' => 'content-list', 'arguments' => array() ),
+					),
+				) ),
+			) ),
+		) );
+		$budget = new CostBudgetMeter( array( 'max_turns' => 5, 'max_tool_calls' => 2 ) );
+		$agent  = $this->agent( array(
+			'allowed_abilities' => array( 'mcp-adapter/batch-execute', 'content/list' ),
+			'approval_policy'   => 'auto',
+		) );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Use the whole batch budget', $this->ctx( $provider, array( 'budget' => $budget ) ) );
+
+		$this->assertSame( TurnResult::MAX_TOOL_CALLS, $result->outcome );
+		$this->assertSame( 1, $outer_calls );
+		$this->assertSame( 2, $budget->tool_calls() );
+		$this->assertSame( array( 'mcp-adapter/batch-execute' ), $result->executed );
 	}
 
 	public function test_batch_meta_dispatcher_recursively_guards_nested_execute_ability_target() {
@@ -538,7 +716,7 @@ class TurnEngineTest extends TestCase {
 
 		$provider = new FakeProvider( array(
 			new ProviderResult( 'Dispatching write.', array(
-				new ToolCall( 'mycelium/abilities/call', array(
+				new ToolCall( 'mycelium/abilities-call', array(
 					'ability_name' => 'content/update',
 					'parameters'   => array( 'id' => 5 ),
 				) ),
@@ -546,7 +724,7 @@ class TurnEngineTest extends TestCase {
 			new ProviderResult( 'Done.' ),
 		) );
 		$agent = $this->agent( array(
-			'allowed_abilities' => array( 'mycelium/abilities/call', 'content/update' ),
+			'allowed_abilities' => array( 'mycelium/abilities-call', 'content/update' ),
 			'approval_policy'   => 'ask-on-write',
 		) );
 
@@ -554,7 +732,7 @@ class TurnEngineTest extends TestCase {
 
 		$this->assertSame( 0, $outer_calls, 'The wrapper must not execute before the inner write is approved.' );
 		$this->assertSame( TurnResult::PAUSED, $result->outcome );
-		$this->assertSame( 'mycelium/abilities/call', $result->denials[0]['ability'] );
+		$this->assertSame( 'mycelium/abilities-call', $result->denials[0]['ability'] );
 		$this->assertSame( 'content/update', $result->denials[0]['target_ability'] );
 		$this->assertSame( 'policy_deferred', $result->denials[0]['reason'] );
 		$this->assertSame( 'content/update', $result->pending['ability'], 'The operator approves the inner action, not the dispatcher wrapper.' );
@@ -1078,12 +1256,15 @@ class TurnEngineTest extends TestCase {
 			new ProviderResult( 'done' ),
 		) );
 
-		( new TurnEngine() )->run( $this->agent( array(
+		$result = ( new TurnEngine() )->run( $this->agent( array(
 			'allowed_abilities' => array( 'content/get' ),
 		) ), 'Fetch content', $this->ctx( $provider ) );
 
 		$messages = $provider->seen[1]->messages;
 		$decoded  = json_decode( $messages[ count( $messages ) - 1 ]['content'], true );
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 'execution_error', $result->denials[0]['reason'] );
+		$this->assertTrue( $decoded['denied'] );
 		$this->assertSame( 'tool_bad', $decoded['result']['error'] );
 		$this->assertStringContainsString( '[truncated]', $decoded['result']['message'] );
 		$this->assertTrue( $decoded['truncation']['truncated'] );
@@ -1233,6 +1414,7 @@ class TurnEngineTest extends TestCase {
 		foreach ( $provider->seen as $seen ) {
 			$this->assertLessThanOrEqual( 12, count( $seen->messages ) );
 			$this->assertNotSame( 'tool', $seen->messages[0]['role'] );
+			$this->assertSame( 'Check repeatedly', $seen->messages[0]['content'] );
 			$this->assertToolMessagesHaveAssistantAncestor( $seen->messages );
 		}
 	}
@@ -1379,6 +1561,7 @@ class TurnEngineTest extends TestCase {
 		$compact = ( new RecentWindowConversationCompactor( 4 ) )->compact( $messages );
 
 		$this->assertLessThanOrEqual( 4, count( $compact ) );
+		$this->assertSame( 'old objective', $compact[0]['content'] );
 		$this->assertSame( 'NEW USER REQUEST MUST STAY', $compact[2]['content'] );
 		$this->assertSame( 'NEW ASSISTANT CONTEXT MUST STAY', $compact[3]['content'] );
 		$this->assertStringContainsString( '"ability":"tool\/denied"', (string) $compact[1]['content'] );

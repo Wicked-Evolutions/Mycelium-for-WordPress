@@ -10,6 +10,37 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Security and release hardening for the 0.2.0 candidate
+
+- Enforced WordPress ability permission callbacks at the final TurnEngine
+  execution boundary, including scheduled and nested meta-dispatch paths.
+- Made filesystem writes, webhook delivery, OAuth registration/consent,
+  sessions, rate limits, approval decisions, and credential redaction fail
+  closed under symlink, DNS-rebinding, concurrency, and persistence failures.
+- Hardened MCP JSON-RPC initialization, session binding, scope enforcement,
+  tool projection, OAuth storage, and response redaction with adversarial tests.
+- Added deterministic, commit-attributed plugin packaging with clean-tree
+  enforcement, complete third-party notices, unsafe-archive rejection, locked
+  Composer/pnpm inputs, and an authenticated WordPress 6.9.4 MCP/OAuth smoke.
+- Pinned CI permissions, runner identity, actions, and smoke-test containers;
+  added PHP 8.4 coverage and made package publication depend on the unit,
+  adapter, contract, dependency, frontend, and WordPress integration gates.
+- Removed the admin dashboard's runtime Google Fonts request so the plugin does
+  not depend on an external font service or weaken strict CSP/privacy defaults.
+
+### Knowledge schema 0.7.2
+
+- Enforced InnoDB across all nine Knowledge tables on fresh installs and
+  migrations, with live verification before schema version or health is saved.
+- Added periodic schema integrity verification and repair for current-version
+  installations, including missing tables, the FULLTEXT index, and revision
+  uniqueness.
+- Added optimistic document write concurrency, unique document/version
+  revisions, database failure propagation, and duplicate-revision repair.
+- Fixed document tag persistence, disclosed bounded history pagination, and
+  made WordPress publishing compensate failed document linking by removing the
+  orphaned post.
+
 ### Added — Stage B2 backend: model catalog + capability flags + #28 fallback routing (services)
 
 The model-picker SERVICE layer and the #28 fallback router, behind the B1 settings
@@ -67,12 +98,12 @@ provider API keys in the SAME store the provider adapters authenticate from —
 the CREDENTIALS surface (ledger Slot 18; the model-list/picker surface lands
 separately). No screens in this slice.
 
-- **`mycelium/settings/get-provider-config`** (read, free) — per-provider config
+- **`mycelium/settings-get-provider-config`** (read, free) — per-provider config
   state: `provider_id`, `display_name`, `configured` (bool), `masked_preview`
   (`****last4`, never the full key), `key_source`, and `credentials_url`. Optional
   `provider_id` filter; otherwise every known provider. Full input AND output
   schemas (born enriched — ledger Slot 15 (b)).
-- **`mycelium/settings/set-provider-key`** (write, pro) — `{provider_id, api_key}`
+- **`mycelium/settings-set-provider-key`** (write, pro) — `{provider_id, api_key}`
   validated against the AI-client registry / connectors, written to
   `connectors_ai_{provider_id}_api_key`. An empty `api_key` CLEARS the key. Returns
   the same per-provider config shape; NEVER echoes the submitted key.
@@ -94,7 +125,7 @@ separately). No screens in this slice.
 The C1 rename (below) exposed a latent bug in three independent, byte-identical
 copies of the scope wildcard matcher: a `<name>/*` category wildcard was
 implemented as a pure slug-PREFIX test, so once the natives became three-segment
-(`mycelium/agents/list`, whose first segment is now `mycelium`) an `agents/*`
+(`mycelium/agents-list`, whose first segment is now `mycelium`) an `agents/*`
 wildcard — meaning "every ability in the AGENTS category" — stopped resolving
 them. Landed ON the C1 branch so the rename and its repair merge atomically; no
 commit ever ships broken native wildcards.
@@ -128,7 +159,7 @@ commit ever ships broken native wildcards.
 
 The 28 unreleased Mycelium-native ability slugs (agents 6, skills 8, chat 4,
 jobs 6, approvals 4) are now 3-segment `mycelium/*` names — `agents/list` ->
-`mycelium/agents/list`, and likewise for the skills, chat, jobs, and approvals
+`mycelium/agents-list`, and likewise for the skills, chat, jobs, and approvals
 categories. `knowledge/*` is NOT renamed (shipped Abilities for AI surface in
 the frozen contract fixture); the 1,498 shipped vendor/core slugs are
 untouched; no `memory/*` abilities exist. Categories, modules, OAuth scope

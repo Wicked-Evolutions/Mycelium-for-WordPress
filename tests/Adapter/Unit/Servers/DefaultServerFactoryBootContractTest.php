@@ -16,9 +16,15 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Tests\Unit\Servers;
 
+use WickedEvolutions\McpAdapter\Servers\DefaultServerFactory;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 class DefaultServerFactoryBootContractTest extends TestCase {
+
+	protected function set_up(): void {
+		parent::set_up();
+		$GLOBALS['wp_test_abilities'] = array();
+	}
 
 	private function factory_source(): string {
 		// FLAGGED test-glue divergence (Stage 3 move): the adapter src moved to
@@ -58,6 +64,34 @@ class DefaultServerFactoryBootContractTest extends TestCase {
 				$advertised,
 				implode( ', ', $registered_tools )
 			)
+		);
+	}
+
+	public function test_public_tool_discovery_deduplicates_default_meta_tools(): void {
+		$GLOBALS['wp_test_abilities'] = array(
+			'mcp-adapter/discover-abilities' => new \WP_Ability(
+				'mcp-adapter/discover-abilities',
+				array( 'meta' => array( 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) )
+			),
+			'content/list-posts' => new \WP_Ability(
+				'content/list-posts',
+				array( 'meta' => array( 'mcp' => array( 'public' => true, 'type' => 'tool' ) ) )
+			),
+		);
+
+		$config = DefaultServerFactory::configure_public_tools(
+			array(
+				'tools' => array(
+					'mcp-adapter/get-started',
+					'mcp-adapter/discover-abilities',
+					'mcp-adapter/discover-abilities',
+				),
+			)
+		);
+
+		$this->assertSame(
+			array( 'mcp-adapter/get-started', 'mcp-adapter/discover-abilities', 'content/list-posts' ),
+			$config['tools']
 		);
 	}
 }

@@ -138,19 +138,26 @@ add_action( 'wp_abilities_api_init', function() {
 		'description'  => 'Update an existing knowledge layer document. Creates a revision before updating. Rejects locked documents — use knowledge/fork instead.',
 		'input_schema' => array(
 			'type'       => 'object',
-			'required'   => array( 'id' ),
+			'required'   => array( 'id', 'expected_version' ),
 			'properties' => array(
-				'id'             => array( 'type' => 'integer', 'description' => 'Document ID.' ),
-				'title'          => array( 'type' => 'string', 'description' => 'New title.' ),
-				'content'        => array( 'type' => 'string', 'description' => 'New markdown content.' ),
-				'excerpt'        => array( 'type' => 'string', 'description' => 'New excerpt.' ),
-				'status'         => array( 'type' => 'string', 'description' => 'New status.' ),
-				'metadata'       => array( 'type' => 'object', 'description' => 'Metadata fields to merge with existing.' ),
-				'change_summary' => array( 'type' => 'string', 'description' => 'Brief description of the change (stored in revision).' ),
+				'id'               => array( 'type' => 'integer', 'description' => 'Document ID.' ),
+				'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Version loaded by the caller. The update fails if the document has changed.' ),
+				'title'            => array( 'type' => 'string', 'description' => 'New title.' ),
+				'content'          => array( 'type' => 'string', 'description' => 'New markdown content.' ),
+				'excerpt'          => array( 'type' => 'string', 'description' => 'New excerpt.' ),
+				'status'           => array( 'type' => 'string', 'description' => 'New status.' ),
+				'metadata'         => array( 'type' => 'object', 'description' => 'Metadata fields to merge with existing.' ),
+				'change_summary'   => array( 'type' => 'string', 'description' => 'Brief description of the change (stored in revision).' ),
 			),
 		),
 		'callback' => function( $input ) {
-			$result = Document::update( (int) $input['id'], $input );
+			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
+				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			}
+			$id               = (int) $input['id'];
+			$expected_version = (int) $input['expected_version'];
+			unset( $input['id'], $input['expected_version'] );
+			$result = Document::update( $id, $input, false, $expected_version );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
@@ -165,13 +172,17 @@ add_action( 'wp_abilities_api_init', function() {
 		'description'  => 'Soft-delete a document (status → archived). Locked documents cannot be archived.',
 		'input_schema' => array(
 			'type'       => 'object',
-			'required'   => array( 'id' ),
+			'required'   => array( 'id', 'expected_version' ),
 			'properties' => array(
-				'id' => array( 'type' => 'integer', 'description' => 'Document ID to archive.' ),
+				'id'               => array( 'type' => 'integer', 'description' => 'Document ID to archive.' ),
+				'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Version loaded by the caller. Archiving fails if the document has changed.' ),
 			),
 		),
 		'callback' => function( $input ) {
-			$result = Document::archive( (int) $input['id'] );
+			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
+				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			}
+			$result = Document::archive( (int) $input['id'], (int) $input['expected_version'] );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
@@ -469,14 +480,18 @@ add_action( 'wp_abilities_api_init', function() {
 		'description'  => 'Restore a document to a previous version. Creates a new revision of the current state before restoring.',
 		'input_schema' => array(
 			'type'       => 'object',
-			'required'   => array( 'document_id', 'version' ),
+			'required'   => array( 'document_id', 'version', 'expected_version' ),
 			'properties' => array(
-				'document_id' => array( 'type' => 'integer', 'description' => 'Document ID.' ),
-				'version'     => array( 'type' => 'integer', 'description' => 'Version number to restore.' ),
+				'document_id'     => array( 'type' => 'integer', 'description' => 'Document ID.' ),
+				'version'         => array( 'type' => 'integer', 'description' => 'Version number to restore.' ),
+				'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Current document version loaded by the caller. Restore fails if the document has changed.' ),
 			),
 		),
 		'callback' => function( $input ) {
-			$result = Revision::restore( (int) $input['document_id'], (int) $input['version'] );
+			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
+				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			}
+			$result = Revision::restore( (int) $input['document_id'], (int) $input['version'], (int) $input['expected_version'] );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}

@@ -44,8 +44,10 @@ class DashboardController extends \WP_REST_Controller {
 	public function get_stats() {
 		global $wpdb;
 
-		$docs_table = Document::table();
-		$obs_table  = Observation::table();
+		$docs_table     = Document::table();
+		$obs_table      = Observation::table();
+		$sessions_table = Session::table();
+		$taggables_table = $wpdb->prefix . 'kl_taggables';
 
 		// Documents by type.
 		$docs_by_type = $wpdb->get_results(
@@ -59,6 +61,8 @@ class DashboardController extends \WP_REST_Controller {
 
 		// Recent sessions (last 5).
 		$recent_sessions = Session::list_sessions( array( 'per_page' => 5, 'page' => 1 ) );
+		$recent_documents = Document::list_documents( array( 'status' => 'all', 'per_page' => 5, 'page' => 1 ) );
+		$open_observations = Observation::list_observations( array( 'status' => 'open', 'per_page' => 5, 'page' => 1 ) );
 
 		// Observations by severity (open only).
 		$obs_by_severity = $wpdb->get_results(
@@ -66,10 +70,13 @@ class DashboardController extends \WP_REST_Controller {
 		);
 
 		// Total counts.
-		$total_docs     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$docs_table} WHERE status != 'archived'" );
-		$total_sessions = Session::count();
-		$open_obs       = Observation::count_open();
-		$total_tags     = Tag::count();
+		$total_docs            = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$docs_table} WHERE status != 'archived'" );
+		$total_sessions        = Session::count();
+		$sessions_last_7d      = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$sessions_table} WHERE started_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY" );
+		$sessions_last_30d     = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$sessions_table} WHERE started_at >= UTC_TIMESTAMP() - INTERVAL 30 DAY" );
+		$open_obs              = Observation::count_open();
+		$total_tags            = Tag::count();
+		$total_tag_assignments = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$taggables_table}" );
 
 		// Activity stats (kl_activity table).
 		// v0.6.0 (issue #123) — extended with operational signal aggregations.
@@ -160,17 +167,22 @@ class DashboardController extends \WP_REST_Controller {
 				'total'     => $total_docs,
 				'by_type'   => $this->key_counts( $docs_by_type, 'doc_type' ),
 				'by_status' => $this->key_counts( $docs_by_status, 'status' ),
+				'recent'    => $recent_documents['items'],
 			),
 			'sessions' => array(
-				'total'  => $total_sessions,
-				'recent' => $recent_sessions['items'],
+				'total'    => $total_sessions,
+				'last_7d'  => $sessions_last_7d,
+				'last_30d' => $sessions_last_30d,
+				'recent'   => $recent_sessions['items'],
 			),
 			'observations' => array(
 				'open'        => $open_obs,
 				'by_severity' => $this->key_counts( $obs_by_severity, 'severity' ),
+				'recent'      => $open_observations['items'],
 			),
 			'tags' => array(
-				'total' => $total_tags,
+				'total'       => $total_tags,
+				'assignments' => $total_tag_assignments,
 			),
 			'activity' => $activity_data,
 		) );

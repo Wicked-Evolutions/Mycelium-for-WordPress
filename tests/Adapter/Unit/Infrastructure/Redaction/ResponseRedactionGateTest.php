@@ -170,6 +170,107 @@ class ResponseRedactionGateTest extends TestCase {
 		$this->assertSame( '[redacted:bucket_3]', $out['data']['customers'][0]['email'] );
 	}
 
+	/**
+	 * @dataProvider single_ability_dispatcher_provider
+	 */
+	public function test_dispatcher_exemption_cannot_exempt_inner_contact_data( string $wrapper_name, string $canonical_wrapper ): void {
+		$this->register_ability( $canonical_wrapper );
+		Repo::add_exemption( Repo::BUCKET_CONTACT, $canonical_wrapper );
+
+		$out = ResponseRedactionGate::apply(
+			$this->customer_response(),
+			'tools/call',
+			array(
+				'name'      => $wrapper_name,
+				'arguments' => array(
+					'ability_name' => 'fluent-cart/list-customers',
+					'parameters'   => array(),
+				),
+			),
+			1
+		);
+
+		$this->assertSame( '[redacted:bucket_3]', $out['data']['customers'][0]['email'] );
+		$this->assertSame( '[redacted:bucket_1]', $out['data']['customers'][0]['session_token'] );
+	}
+
+	public static function single_ability_dispatcher_provider(): array {
+		return array(
+			'execute slash form'   => array( 'mcp-adapter/execute-ability', 'mcp-adapter/execute-ability' ),
+			'execute wire form'    => array( 'mcp-adapter-execute-ability', 'mcp-adapter/execute-ability' ),
+			'mycelium slash form'  => array( 'mycelium/abilities-call', 'mycelium/abilities-call' ),
+			'mycelium wire form'   => array( 'mycelium-abilities-call', 'mycelium/abilities-call' ),
+		);
+	}
+
+	/**
+	 * @dataProvider mycelium_dispatch_names_provider
+	 */
+	public function test_mycelium_dispatch_honours_inner_ability_exemption( string $wrapper_name, string $inner_name ): void {
+		$this->register_ability( 'mycelium/abilities-call' );
+		$this->register_ability( 'fluent-cart/list-customers' );
+		Repo::add_exemption( Repo::BUCKET_CONTACT, 'fluent-cart/list-customers' );
+
+		$out = ResponseRedactionGate::apply(
+			$this->customer_response(),
+			'tools/call',
+			array(
+				'name'      => $wrapper_name,
+				'arguments' => array(
+					'ability_name' => $inner_name,
+					'parameters'   => array(),
+				),
+			),
+			1
+		);
+
+		$this->assertSame( 'jacob@willow.se', $out['data']['customers'][0]['email'] );
+		$this->assertSame( '[redacted:bucket_1]', $out['data']['customers'][0]['session_token'] );
+	}
+
+	public static function mycelium_dispatch_names_provider(): array {
+		return array(
+			'slash wrapper and slash target' => array( 'mycelium/abilities-call', 'fluent-cart/list-customers' ),
+			'slash wrapper and wire target'  => array( 'mycelium/abilities-call', 'fluent-cart-list-customers' ),
+			'wire wrapper and slash target'  => array( 'mycelium-abilities-call', 'fluent-cart/list-customers' ),
+			'wire wrapper and wire target'   => array( 'mycelium-abilities-call', 'fluent-cart-list-customers' ),
+		);
+	}
+
+	/**
+	 * @dataProvider nested_dispatcher_target_provider
+	 */
+	public function test_nested_dispatcher_target_never_uses_wrapper_exemption( string $target_name, string $canonical_target ): void {
+		$this->register_ability( $canonical_target );
+		Repo::add_exemption( Repo::BUCKET_CONTACT, $canonical_target );
+
+		$out = ResponseRedactionGate::apply(
+			$this->customer_response(),
+			'tools/call',
+			array(
+				'name'      => 'mcp-adapter-execute-ability',
+				'arguments' => array(
+					'ability_name' => $target_name,
+					'parameters'   => array(),
+				),
+			),
+			1
+		);
+
+		$this->assertSame( '[redacted:bucket_3]', $out['data']['customers'][0]['email'] );
+	}
+
+	public static function nested_dispatcher_target_provider(): array {
+		return array(
+			'execute slash form'   => array( 'mcp-adapter/execute-ability', 'mcp-adapter/execute-ability' ),
+			'execute wire form'    => array( 'mcp-adapter-execute-ability', 'mcp-adapter/execute-ability' ),
+			'mycelium slash form'  => array( 'mycelium/abilities-call', 'mycelium/abilities-call' ),
+			'mycelium wire form'   => array( 'mycelium-abilities-call', 'mycelium/abilities-call' ),
+			'batch slash form'     => array( 'mcp-adapter/batch-execute', 'mcp-adapter/batch-execute' ),
+			'batch wire form'      => array( 'mcp-adapter-batch-execute', 'mcp-adapter/batch-execute' ),
+		);
+	}
+
 	// ── batch-execute ───────────────────────────────────────────────────────
 
 	public function test_batch_execute_does_not_apply_per_ability_exemptions(): void {
@@ -202,6 +303,65 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame( '[redacted:bucket_3]', $out['results'][0]['structuredContent']['email'] );
+	}
+
+	public function test_batch_execute_reconciles_every_nested_serialized_channel(): void {
+		$raw_email   = 'nested.batch@example.com';
+		$raw_api_key = 'raw-api-key-value';
+		$raw_token   = 'raw-token-value';
+		$typed_data  = array(
+			'email'   => $raw_email,
+			'api_key' => $raw_api_key,
+			'token'   => $raw_token,
+		);
+		$image_part = array(
+			'type'     => 'image',
+			'data'     => 'iVBORw0KGgo=',
+			'mimeType' => 'image/png',
+		);
+		$batch_payload = array(
+			'results' => array(
+				array(
+					'content'           => array(
+						array( 'type' => 'text', 'text' => json_encode( $typed_data ) ),
+						$image_part,
+					),
+					'structuredContent' => $typed_data,
+				),
+			),
+		);
+
+		$out = ResponseRedactionGate::apply(
+			$this->tools_call_response( $batch_payload ),
+			'tools/call',
+			array(
+				'name'      => 'mcp-adapter-batch-execute',
+				'arguments' => array(
+					'requests' => array(
+						array( 'name' => 'users-list', 'arguments' => array() ),
+					),
+				),
+			),
+			1
+		);
+
+		$nested = $out['structuredContent']['results'][0];
+		$this->assertSame( '[redacted:bucket_3]', $nested['structuredContent']['email'] );
+		$this->assertSame( '[redacted:bucket_1]', $nested['structuredContent']['api_key'] );
+		$this->assertSame( '[redacted:bucket_1]', $nested['structuredContent']['token'] );
+
+		$inner_text = $nested['content'][0]['text'];
+		$outer_text = $out['content'][0]['text'];
+		foreach ( array( $raw_email, $raw_api_key, $raw_token ) as $raw_value ) {
+			$this->assertStringNotContainsString( $raw_value, $inner_text );
+			$this->assertStringNotContainsString( $raw_value, $outer_text );
+			$this->assertStringNotContainsString( $raw_value, json_encode( $out ) );
+		}
+
+		$this->assertSame( $nested['structuredContent'], json_decode( $inner_text, true ) );
+		$this->assertSame( $out['structuredContent'], json_decode( $outer_text, true ) );
+		$this->assertSame( $image_part, $nested['content'][1] );
+		$this->assertSame( array( 'content', 'structuredContent' ), array_keys( $out ) );
 	}
 
 	// ── Exempt-then-unexempt round-trip ─────────────────────────────────────
@@ -697,6 +857,33 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame( 'Hello world. No PII here.', $out['content'][0]['text'] );
+	}
+
+	public function test_structured_tool_error_details_are_redacted_in_both_channels(): void {
+		$response = array(
+			'content' => array(
+				array( 'type' => 'text', 'text' => '[failed] Request failed.' ),
+			),
+			'structuredContent' => array(
+				'error' => array(
+					'code'    => 'failed',
+					'message' => 'Request failed.',
+					'data'    => array( 'email' => 'person@example.com' ),
+				),
+			),
+			'isError' => true,
+		);
+
+		$out = ResponseRedactionGate::apply(
+			$response,
+			'tools/call',
+			array( 'name' => 'users-list', 'arguments' => array() ),
+			1
+		);
+
+		$this->assertSame( '[redacted:bucket_3]', $out['structuredContent']['error']['data']['email'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][0]['text'] );
+		$this->assertStringContainsString( '[redacted:bucket_3]', $out['content'][0]['text'] );
 	}
 
 	public function test_text_channel_multiple_text_parts_all_regenerate(): void {

@@ -26,7 +26,7 @@ use WickedEvolutions\Mycelium\Providers\ModelCatalogResult;
  * A spy standing in for the WordPress AI Client's Prompt_Builder. Records the model
  * preference (and whether it was set at all) and the model config passed for the
  * #28 fallback wiring, and returns an empty-candidates result so the provider's
- * translate_result yields a clean (non-error) ProviderResult.
+ * typed empty-response behavior can be exercised.
  */
 class WpAiClientSpyBuilder {
 
@@ -68,7 +68,7 @@ class WpAiClientSpyBuilder {
 		}
 		return new class {
 			public function getCandidates() {
-				return array(); // empty => provider yields ProviderResult('', []).
+				return array();
 			}
 		};
 	}
@@ -136,13 +136,22 @@ class WpAiClientProviderModelTest extends TestCase {
 		$spec   = new PromptSpec( 'system text', array( array( 'role' => 'user', 'content' => 'hi' ) ), array(), 'agent/preferred-model' );
 		$result = $provider->generate( $spec );
 
-		$this->assertFalse( $result->is_error(), 'a clean spy result is not an error.' );
+		$this->assertTrue( $result->is_error(), 'an empty candidate list is a typed provider failure.' );
+		$this->assertSame( 'mycelium_ai_client_empty', $result->error->get_error_code() );
 		$this->assertTrue( WpAiClientSpyBuilder::$captured['model_called'], 'using_model_preference() must be called.' );
 		$this->assertSame(
 			array( 'agent/preferred-model' ),
 			WpAiClientSpyBuilder::$captured['model_preference'],
 			'the resolved model is passed to using_model_preference() verbatim.'
 		);
+	}
+
+	public function test_empty_candidate_list_is_not_translated_as_blank_success() {
+		$result = ( new WpAiClientProvider() )->generate( $this->spec( 'agent/preferred-model' ) );
+
+		$this->assertTrue( $result->is_error() );
+		$this->assertFalse( $result->is_final() );
+		$this->assertSame( 502, $result->error->get_error_data()['status'] );
 	}
 
 	public function test_provider_does_not_call_using_model_preference_for_an_empty_model() {

@@ -14,6 +14,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\AuthorizationCodeStore;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 
 final class AuthorizationCodeStoreTest extends TestCase {
 
@@ -146,5 +147,51 @@ final class AuthorizationCodeStoreTest extends TestCase {
 			}
 		}
 		$this->assertTrue( true ); // No event found — pass.
+	}
+
+	public function test_consume_lookup_failure_is_not_invalid_grant(): void {
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public string $last_error = 'read failed';
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) { return null; }
+		};
+
+		try {
+			AuthorizationCodeStore::consume( 'code', 'client', 'https://client.example/cb', 'verifier' );
+			$this->fail( 'Expected OAuthStorageException.' );
+		} catch ( OAuthStorageException $e ) {
+			$this->assertSame( 'authorization_code_consume_lookup', $e->operation );
+		}
+	}
+
+	public function test_consume_update_failure_is_not_a_lost_race(): void {
+		$verifier  = str_repeat( 'v', 43 );
+		$challenge = AuthorizationCodeStore::compute_challenge( $verifier );
+		$GLOBALS['wpdb'] = new class( $challenge ) {
+			public string $prefix = 'wp_';
+			public string $last_error = '';
+			public function __construct( private string $challenge ) {}
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) {
+				return (object) array(
+					'client_id'      => 'client',
+					'redirect_uri'   => 'https://client.example/cb',
+					'code_challenge' => $this->challenge,
+				);
+			}
+			public function update( $table, $data, $where, $format = null, $where_format = null ) {
+				$this->last_error = 'write failed';
+				return false;
+			}
+		};
+
+		try {
+			AuthorizationCodeStore::consume( 'code', 'client', 'https://client.example/cb', $verifier );
+			$this->fail( 'Expected OAuthStorageException.' );
+		} catch ( OAuthStorageException $e ) {
+			$this->assertSame( 'authorization_code_consume_update', $e->operation );
+			$this->assertSame( 'write failed', $e->database_error );
+		}
 	}
 }

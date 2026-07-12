@@ -49,6 +49,7 @@ class Session {
 	 * @param array $args {
 	 *     @type string $agent_type Filter by agent type.
 	 *     @type string $since      ISO date — only sessions started after this.
+	 *     @type int    $document_id Only sessions that modified this document ID.
 	 *     @type int    $per_page   Items per page. Default 20.
 	 *     @type int    $page       Page number. Default 1.
 	 * }
@@ -71,6 +72,11 @@ class Session {
 			$values[] = $args['since'];
 		}
 
+		if ( ! empty( $args['document_id'] ) ) {
+			$where[]  = 'JSON_CONTAINS(documents_modified, %s)';
+			$values[] = wp_json_encode( (int) $args['document_id'] );
+		}
+
 		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
 		$page     = max( 1, intval( $args['page'] ?? 1 ) );
 		$offset   = ( $page - 1 ) * $per_page;
@@ -83,12 +89,12 @@ class Session {
 		) );
 
 		$rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT id, session_id, agent_type, model, started_at, ended_at, summary, whats_next, user_id, created_at FROM %i WHERE {$where_sql} ORDER BY started_at DESC LIMIT %d OFFSET %d",
+			"SELECT id, session_id, agent_type, model, started_at, ended_at, summary, protocols_run, documents_modified, findings, whats_next, user_id, created_at FROM %i WHERE {$where_sql} ORDER BY started_at DESC LIMIT %d OFFSET %d",
 			array_merge( array( $table ), $values, array( $per_page, $offset ) )
 		) );
 
 		return array(
-			'items'    => $rows ?: array(),
+			'items'    => array_map( array( self::class, 'decode' ), $rows ?: array() ),
 			'total'    => $total,
 			'page'     => $page,
 			'per_page' => $per_page,
@@ -146,6 +152,9 @@ class Session {
 	 */
 	public static function update( $session_id, $data ) {
 		global $wpdb;
+		if ( ! is_array( $data ) ) {
+			return new \WP_Error( 'no_fields', 'No updatable fields provided.', array( 'status' => 400 ) );
+		}
 
 		$session = self::find( $session_id );
 		if ( ! $session ) {
@@ -171,7 +180,7 @@ class Session {
 		}
 
 		if ( empty( $update ) ) {
-			return new \WP_Error( 'no_fields', 'No updatable fields provided.' );
+			return new \WP_Error( 'no_fields', 'No updatable fields provided.', array( 'status' => 400 ) );
 		}
 
 		$result = $wpdb->update( self::table(), $update, array( 'session_id' => $session_id ) );
@@ -240,6 +249,11 @@ class Session {
 	private static function decode( $row ) {
 		$row->id      = (int) $row->id;
 		$row->user_id = (int) $row->user_id;
+		$row->duration_minutes = null;
+		if ( ! empty( $row->started_at ) && ! empty( $row->ended_at ) ) {
+			$duration = strtotime( $row->ended_at ) - strtotime( $row->started_at );
+			$row->duration_minutes = max( 0, (int) round( $duration / 60 ) );
+		}
 
 		foreach ( array( 'protocols_run', 'documents_modified', 'findings' ) as $col ) {
 			if ( isset( $row->$col ) && is_string( $row->$col ) ) {

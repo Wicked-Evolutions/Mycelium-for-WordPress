@@ -7,14 +7,14 @@
  * abilities (Registry First — PRINCIPLES). Four slugs in the Mycelium-native
  * `approvals` namespace:
  *
- *   mycelium/approvals/list    read   — list remembered approval grants (per agent, or all)
- *   mycelium/approvals/grant   write  — remember an allow/deny for an agent + ability pattern
- *   mycelium/approvals/respond delete — answer a pending/deferred action in EITHER direction
+ *   mycelium/approvals-list    read   — list remembered approval grants (per agent, or all)
+ *   mycelium/approvals-grant   write  — remember an allow/deny for an agent + ability pattern
+ *   mycelium/approvals-respond delete — answer a pending/deferred action in EITHER direction
  *                              (allow it so the resumed run proceeds, or deny it so
  *                              future turns are blocked)
- *   mycelium/approvals/revoke  delete — forget a remembered decision (soft-delete the grant)
+ *   mycelium/approvals-revoke  delete — forget a remembered decision (soft-delete the grant)
  *
- * ── F1 decision (issue #22): mycelium/approvals/respond stays UNIFIED ──────────────────
+ * ── F1 decision (issue #22): mycelium/approvals-respond stays UNIFIED ──────────────────
  * The 7b review flagged that `respond` is a bidirectional verb (it accepts both
  * `allow` and `deny`) registered at the destructive (`delete`) tier. The decision
  * for 7c is to KEEP IT UNIFIED rather than split it into respond-allow (write) /
@@ -64,9 +64,9 @@ add_action(
 		}
 		$reg = new Registrar( 'approvals', 'approvals', $args );
 
-		// ── mycelium/approvals/list ───────────────────────────────────────────────────
+		// ── mycelium/approvals-list ───────────────────────────────────────────────────
 		$reg->read(
-			'mycelium/approvals/list',
+			'mycelium/approvals-list',
 			array(
 				'label'        => 'List Approval Grants',
 				'description'  => 'List remembered approval decisions (allow/deny) for an agent.',
@@ -99,14 +99,18 @@ add_action(
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$store = new GrantStore();
-					return array( 'grants' => $store->grants_for_agent( (string) ( $input['agent_slug'] ?? '' ) ) );
+					$grants = $store->grants_for_agent( (string) ( $input['agent_slug'] ?? '' ) );
+					if ( is_wp_error( $grants ) ) {
+						return $grants;
+					}
+					return array( 'grants' => $grants );
 				},
 			)
 		);
 
-		// ── mycelium/approvals/grant ──────────────────────────────────────────────────
+		// ── mycelium/approvals-grant ──────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/approvals/grant',
+			'mycelium/approvals-grant',
 			array(
 				'label'        => 'Grant Approval',
 				'description'  => 'Remember an allow or deny decision for an agent + ability pattern (literal slug or category/* wildcard). A remembered allow short-circuits the approval pause on future turns; a remembered deny is enforced. Deny wins over allow.',
@@ -116,14 +120,17 @@ add_action(
 					'properties' => array(
 						'agent_slug' => array( 'type' => 'string', 'description' => 'The agent the decision applies to.' ),
 						'ability'    => array( 'type' => 'string', 'description' => 'Ability slug or category/* wildcard the decision covers.' ),
-						'decision'   => array( 'type' => 'string', 'description' => 'allow | deny.' ),
+						'decision'   => array( 'type' => 'string', 'enum' => array( 'allow', 'deny' ), 'description' => 'allow | deny.' ),
 						'note'       => array( 'type' => 'string', 'description' => 'Optional operator note.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
 					$input    = is_array( $input ) ? $input : array();
-					$store    = new GrantStore();
-					$decision = ( 'deny' === ( $input['decision'] ?? '' ) ) ? GrantStore::DENY : GrantStore::ALLOW;
+					$decision = $input['decision'] ?? null;
+					if ( ! is_string( $decision ) || ! in_array( $decision, array( GrantStore::ALLOW, GrantStore::DENY ), true ) ) {
+						return new \WP_Error( 'mycelium_invalid_approval_decision', 'Decision must be exactly "allow" or "deny".' );
+					}
+					$store = new GrantStore();
 					$doc      = $store->grant(
 						(string) ( $input['agent_slug'] ?? '' ),
 						(string) ( $input['ability'] ?? '' ),
@@ -133,6 +140,9 @@ add_action(
 							'note'       => (string) ( $input['note'] ?? '' ),
 						)
 					);
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
 					if ( null === $doc ) {
 						return new \WP_Error( 'mycelium_grant_unavailable', 'Approval grants are unavailable on this site (the Knowledge Layer is not migrated).' );
 					}
@@ -146,14 +156,14 @@ add_action(
 			)
 		);
 
-		// ── mycelium/approvals/respond ──────────────────────────────────────────────────
+		// ── mycelium/approvals-respond ──────────────────────────────────────────────────
 		// Respond to a deferred/pending action: a `deny` records (or flips to) a
 		// remembered deny; an `allow` records a remembered allow so the resumed run
 		// proceeds. Same store as grant — `respond` is the operator's verb when
 		// answering a specific pause (the engine's TurnResult.pending names the
 		// ability + agent to pass here).
 		$reg->delete(
-			'mycelium/approvals/respond',
+			'mycelium/approvals-respond',
 			array(
 				'label'        => 'Respond to a Pending Approval',
 				'description'  => "Answer a paused action: allow it (so re-running the agent's session proceeds) or deny it (enforced on future turns). Pass the agent_slug + ability from the run's pending action.",
@@ -163,19 +173,25 @@ add_action(
 					'properties' => array(
 						'agent_slug' => array( 'type' => 'string', 'description' => 'The agent from the run\'s pending action.' ),
 						'ability'    => array( 'type' => 'string', 'description' => 'The ability slug from the run\'s pending action.' ),
-						'decision'   => array( 'type' => 'string', 'description' => 'allow | deny.' ),
+						'decision'   => array( 'type' => 'string', 'enum' => array( 'allow', 'deny' ), 'description' => 'allow | deny.' ),
 					),
 				),
 				'callback'     => static function ( $input ) {
 					$input    = is_array( $input ) ? $input : array();
-					$store    = new GrantStore();
-					$decision = ( 'deny' === ( $input['decision'] ?? '' ) ) ? GrantStore::DENY : GrantStore::ALLOW;
+					$decision = $input['decision'] ?? null;
+					if ( ! is_string( $decision ) || ! in_array( $decision, array( GrantStore::ALLOW, GrantStore::DENY ), true ) ) {
+						return new \WP_Error( 'mycelium_invalid_approval_decision', 'Decision must be exactly "allow" or "deny".' );
+					}
+					$store = new GrantStore();
 					$doc      = $store->grant(
 						(string) ( $input['agent_slug'] ?? '' ),
 						(string) ( $input['ability'] ?? '' ),
 						$decision,
 						array( 'created_by' => get_current_user_id() )
 					);
+					if ( is_wp_error( $doc ) ) {
+						return $doc;
+					}
 					if ( null === $doc ) {
 						return new \WP_Error( 'mycelium_grant_unavailable', 'Approval grants are unavailable on this site (the Knowledge Layer is not migrated).' );
 					}
@@ -189,9 +205,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/approvals/revoke ───────────────────────────────────────────────────
+		// ── mycelium/approvals-revoke ───────────────────────────────────────────────────
 		$reg->delete(
-			'mycelium/approvals/revoke',
+			'mycelium/approvals-revoke',
 			array(
 				'label'        => 'Revoke Approval Grant',
 				'description'  => 'Forget a remembered decision for an agent + ability pattern (soft-deletes the grant; the gate falls back to the agent\'s approval_policy).',
@@ -207,6 +223,12 @@ add_action(
 					$input   = is_array( $input ) ? $input : array();
 					$store   = new GrantStore();
 					$revoked = $store->revoke( (string) ( $input['agent_slug'] ?? '' ), (string) ( $input['ability'] ?? '' ) );
+					if ( is_wp_error( $revoked ) ) {
+						return $revoked;
+					}
+					if ( null === $revoked ) {
+						return new \WP_Error( 'mycelium_grant_unavailable', 'Approval grants are unavailable on this site (the Knowledge Layer is not migrated).' );
+					}
 					return array(
 						'agent_slug' => (string) ( $input['agent_slug'] ?? '' ),
 						'ability'    => (string) ( $input['ability'] ?? '' ),

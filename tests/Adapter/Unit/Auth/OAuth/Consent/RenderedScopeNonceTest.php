@@ -19,9 +19,26 @@ use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RenderedScopeNonce;
 
 final class RenderedScopeNonceTest extends TestCase {
+	private bool $had_original_wpdb;
+	private $original_wpdb;
 
 	protected function setUp(): void {
+		parent::setUp();
+		$this->had_original_wpdb = array_key_exists( 'wpdb', $GLOBALS );
+		$this->original_wpdb     = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_transients'] = array();
+		$GLOBALS['wpdb']               = $this->locking_database();
+		unset( $GLOBALS['wp_test_delete_transient_result'] );
+	}
+
+	protected function tearDown(): void {
+		if ( $this->had_original_wpdb ) {
+			$GLOBALS['wpdb'] = $this->original_wpdb;
+		} else {
+			unset( $GLOBALS['wpdb'] );
+		}
+		unset( $GLOBALS['wp_test_delete_transient_result'] );
+		parent::tearDown();
 	}
 
 	private const RENDERED  = array( 'abilities:content:read', 'abilities:content:write', 'abilities:taxonomies:read' );
@@ -29,10 +46,12 @@ final class RenderedScopeNonceTest extends TestCase {
 	private const CLIENT    = 'client-abc';
 	private const REDIRECT  = 'http://127.0.0.1/cb';
 	private const STATE     = 'state-xyz';
+	private const CHALLENGE = 'challenge-xyz';
+	private const RESOURCE  = 'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server';
+	private const ROLE      = 'editor';
 
 	public function test_issued_nonce_can_be_redeemed_with_matching_request(): void {
-		$nonce   = RenderedScopeNonce::issue( self::RENDERED, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE );
-		$payload = RenderedScopeNonce::redeem( $nonce );
+		$payload = $this->payload();
 
 		$this->assertIsArray( $payload );
 		$this->assertSame( self::USER_ID, $payload['user_id'] );
@@ -40,6 +59,11 @@ final class RenderedScopeNonceTest extends TestCase {
 		$this->assertSame( self::REDIRECT, $payload['redirect_uri'] );
 		$this->assertSame( hash( 'sha256', self::STATE ), $payload['state_hash'] );
 		$this->assertSame( self::RENDERED, $payload['rendered_scopes'] );
+		$this->assertSame( hash( 'sha256', self::CHALLENGE ), $payload['challenge_hash'] );
+		$this->assertSame( 'S256', $payload['code_method'] );
+		$this->assertSame( hash( 'sha256', self::RESOURCE ), $payload['resource_hash'] );
+		$this->assertSame( 'code', $payload['response_type'] );
+		$this->assertSame( self::ROLE, $payload['selected_role'] );
 	}
 
 	public function test_redeem_is_single_use(): void {
@@ -49,6 +73,45 @@ final class RenderedScopeNonceTest extends TestCase {
 
 		$this->assertIsArray( $first );
 		$this->assertNull( $second );
+	}
+
+	public function test_concurrent_redeemer_cannot_consume_nonce_while_lock_is_held(): void {
+		$nonce      = RenderedScopeNonce::issue( self::RENDERED, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE );
+		$concurrent = 'not-run';
+		$database   = $this->locking_database();
+		$database->on_acquire = static function () use ( $nonce, &$concurrent ): void {
+			$concurrent = RenderedScopeNonce::redeem( $nonce );
+		};
+		$GLOBALS['wpdb'] = $database;
+
+		$first = RenderedScopeNonce::redeem( $nonce );
+
+		$this->assertIsArray( $first );
+		$this->assertNull( $concurrent );
+		$this->assertNull( RenderedScopeNonce::redeem( $nonce ) );
+		$this->assertSame( 1, $database->max_simultaneous_holders );
+	}
+
+	public function test_lock_contention_fails_closed_without_consuming_nonce(): void {
+		$nonce            = RenderedScopeNonce::issue( self::RENDERED, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE );
+		$database         = $this->locking_database();
+		$database->locked = true;
+		$GLOBALS['wpdb']  = $database;
+
+		$this->assertNull( RenderedScopeNonce::redeem( $nonce ) );
+
+		$database->locked = false;
+		$this->assertIsArray( RenderedScopeNonce::redeem( $nonce ) );
+	}
+
+	public function test_delete_failure_never_returns_replayable_payload(): void {
+		$nonce = RenderedScopeNonce::issue( self::RENDERED, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE );
+		$GLOBALS['wp_test_delete_transient_result'] = false;
+
+		$this->assertNull( RenderedScopeNonce::redeem( $nonce ) );
+
+		unset( $GLOBALS['wp_test_delete_transient_result'] );
+		$this->assertIsArray( RenderedScopeNonce::redeem( $nonce ) );
 	}
 
 	public function test_redeem_returns_null_for_unknown_nonce(): void {
@@ -64,14 +127,14 @@ final class RenderedScopeNonceTest extends TestCase {
 	public function test_subset_is_valid_when_submitted_equals_rendered(): void {
 		$payload = $this->payload();
 		$this->assertTrue(
-			RenderedScopeNonce::submitted_subset_is_valid( $payload, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE, self::RENDERED )
+			RenderedScopeNonce::submitted_subset_is_valid( $payload, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE, self::RENDERED, self::CHALLENGE, 'S256', self::RESOURCE, 'code' )
 		);
 	}
 
 	public function test_subset_is_valid_when_submitted_is_proper_subset_of_rendered(): void {
 		$payload = $this->payload();
 		$this->assertTrue(
-			RenderedScopeNonce::submitted_subset_is_valid( $payload, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE, array( 'abilities:content:read' ) )
+			RenderedScopeNonce::submitted_subset_is_valid( $payload, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE, array( 'abilities:content:read' ), self::CHALLENGE, 'S256', self::RESOURCE, 'code' )
 		);
 	}
 
@@ -118,8 +181,110 @@ final class RenderedScopeNonceTest extends TestCase {
 		);
 	}
 
+	/** @dataProvider mutated_request_provider */
+	public function test_request_binding_rejects_security_relevant_mutation(
+		string $challenge,
+		string $method,
+		string $resource,
+		string $response_type
+	): void {
+		$this->assertFalse(
+			RenderedScopeNonce::submitted_subset_is_valid(
+				$this->payload(),
+				self::USER_ID,
+				self::CLIENT,
+				self::REDIRECT,
+				self::STATE,
+				self::RENDERED,
+				$challenge,
+				$method,
+				$resource,
+				$response_type
+			)
+		);
+	}
+
+	public static function mutated_request_provider(): array {
+		return array(
+			'pkce challenge' => array( 'different-challenge', 'S256', self::RESOURCE, 'code' ),
+			'pkce method'    => array( self::CHALLENGE, 'plain', self::RESOURCE, 'code' ),
+			'resource'       => array( self::CHALLENGE, 'S256', 'https://attacker.example/mcp', 'code' ),
+			'response type'  => array( self::CHALLENGE, 'S256', self::RESOURCE, 'token' ),
+		);
+	}
+
+	public function test_final_role_must_exactly_match_server_bound_role(): void {
+		$payload = $this->payload();
+		$this->assertTrue( RenderedScopeNonce::submitted_role_is_valid( $payload, self::ROLE ) );
+		$this->assertFalse( RenderedScopeNonce::submitted_role_is_valid( $payload, 'administrator' ) );
+		$this->assertFalse( RenderedScopeNonce::submitted_role_is_valid( $payload, 'author' ) );
+	}
+
+	public function test_unbound_role_requires_confirmation_and_cannot_authorize(): void {
+		$nonce = RenderedScopeNonce::issue(
+			self::RENDERED,
+			self::USER_ID,
+			self::CLIENT,
+			self::REDIRECT,
+			self::STATE,
+			self::CHALLENGE,
+			'S256',
+			self::RESOURCE,
+			'code',
+			null
+		);
+		$payload = RenderedScopeNonce::redeem( $nonce );
+
+		$this->assertTrue( RenderedScopeNonce::requires_role_confirmation( $payload ) );
+		$this->assertFalse( RenderedScopeNonce::submitted_role_is_valid( $payload, self::ROLE ) );
+	}
+
 	private function payload(): array {
-		$nonce = RenderedScopeNonce::issue( self::RENDERED, self::USER_ID, self::CLIENT, self::REDIRECT, self::STATE );
+		$nonce = RenderedScopeNonce::issue(
+			self::RENDERED,
+			self::USER_ID,
+			self::CLIENT,
+			self::REDIRECT,
+			self::STATE,
+			self::CHALLENGE,
+			'S256',
+			self::RESOURCE,
+			'code',
+			self::ROLE
+		);
 		return RenderedScopeNonce::redeem( $nonce );
+	}
+
+	private function locking_database(): object {
+		return new class {
+			public bool $locked = false;
+			public bool $callback_fired = false;
+			public int $max_simultaneous_holders = 0;
+			public $on_acquire = null;
+
+			public function prepare( $query, ...$args ): string {
+				return (string) $query;
+			}
+
+			public function get_var( $query ) {
+				$query = (string) $query;
+				if ( str_contains( $query, 'RELEASE_LOCK' ) ) {
+					$this->locked = false;
+					return '1';
+				}
+				if ( $this->locked ) {
+					return '0';
+				}
+
+				$this->locked                   = true;
+				$this->max_simultaneous_holders = max( $this->max_simultaneous_holders, 1 );
+				if ( is_callable( $this->on_acquire ) && ! $this->callback_fired ) {
+					$this->callback_fired = true;
+					( $this->on_acquire )();
+				}
+
+				return '1';
+			}
+		};
 	}
 }

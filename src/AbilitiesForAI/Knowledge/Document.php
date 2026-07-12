@@ -113,6 +113,8 @@ class Document {
 	 *     @type int[]  $tag_ids  Filter to documents tagged with ANY of the given tag IDs (OR-semantics).
 	 *     @type int    $per_page Items per page. Default 20.
 	 *     @type int    $page     Page number. Default 1.
+	 *     @type string $order_by Column to sort by. One of title, status, created_at, or updated_at. Default updated_at.
+	 *     @type string $order    Sort direction, asc or desc. Default desc.
 	 * }
 	 * @return array { 'items' => array, 'total' => int, 'page' => int, 'per_page' => int }
 	 */
@@ -168,6 +170,10 @@ class Document {
 		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
 		$page     = max( 1, intval( $args['page'] ?? 1 ) );
 		$offset   = ( $page - 1 ) * $per_page;
+		$order_by = in_array( $args['order_by'] ?? '', array( 'title', 'status', 'created_at', 'updated_at' ), true )
+			? $args['order_by']
+			: 'updated_at';
+		$order    = 'asc' === strtolower( (string) ( $args['order'] ?? 'desc' ) ) ? 'ASC' : 'DESC';
 
 		$where_sql = implode( ' AND ', $where );
 
@@ -176,7 +182,7 @@ class Document {
 		$total     = (int) $wpdb->get_var( $wpdb->prepare( $count_sql, array_merge( array( $table ), $values ) ) );
 
 		// Fetch page.
-		$query_sql = "SELECT id, slug, doc_type, title, excerpt, status, source, version, locked, author_id, parent_id, wp_post_id, created_at, updated_at FROM %i WHERE {$where_sql} ORDER BY updated_at DESC LIMIT %d OFFSET %d";
+		$query_sql = "SELECT id, slug, doc_type, title, excerpt, status, source, version, locked, author_id, parent_id, wp_post_id, created_at, updated_at FROM %i WHERE {$where_sql} ORDER BY {$order_by} {$order} LIMIT %d OFFSET %d";
 		$rows      = $wpdb->get_results( $wpdb->prepare( $query_sql, array_merge( array( $table ), $values, array( $per_page, $offset ) ) ) );
 
 		return array(
@@ -190,10 +196,11 @@ class Document {
 	/**
 	 * Create a new document.
 	 *
-	 * @param array $data Document data.
+	 * @param array $data               Document data.
+	 * @param bool  $manage_transaction Whether this method owns the transaction boundary.
 	 * @return object|WP_Error Created document or error.
 	 */
-	public static function create( $data ) {
+	public static function create( $data, $manage_transaction = true ) {
 		global $wpdb;
 
 		$doc_type = $data['doc_type'] ?? '';
@@ -230,15 +237,56 @@ class Document {
 			'updated_at' => $now,
 		);
 
-		$result = $wpdb->insert( self::table(), $insert );
-		if ( false === $result ) {
-			return new \WP_Error( 'db_insert_error', 'Failed to create document: ' . $wpdb->last_error );
+		if ( $manage_transaction && false === $wpdb->query( 'START TRANSACTION' ) ) {
+			return self::create_persistence_error(
+				'document_transaction_failed',
+				'Could not start the document creation transaction.',
+				'begin',
+				0,
+				'not_started'
+			);
 		}
 
-		$doc = self::find( $wpdb->insert_id );
+		$result = $wpdb->insert( self::table(), $insert );
+		if ( false === $result ) {
+			return self::rollback_failed_create(
+				self::create_persistence_error( 'db_insert_error', 'Failed to create document: ' . $wpdb->last_error, 'insert' ),
+				0,
+				$manage_transaction
+			);
+		}
+
+		$document_id = (int) $wpdb->insert_id;
+		$doc         = self::find( $document_id );
+		if ( ! $doc ) {
+			return self::rollback_failed_create(
+				self::create_persistence_error( 'db_read_error', 'Document was inserted but could not be read back.', 'read', $document_id ),
+				$document_id,
+				$manage_transaction
+			);
+		}
 
 		// Create initial revision.
-		Revision::create_from_document( $doc, 'Initial version' );
+		if ( false === Revision::create_from_document( $doc, 'Initial version' ) ) {
+			return self::rollback_failed_create(
+				self::create_persistence_error( 'revision_create_error', 'Failed to create the initial document revision: ' . $wpdb->last_error, 'revision', $document_id ),
+				$document_id,
+				$manage_transaction
+			);
+		}
+
+		if ( $manage_transaction && false === $wpdb->query( 'COMMIT' ) ) {
+			return self::rollback_failed_create(
+				self::create_persistence_error(
+					'document_transaction_commit_failed',
+					'Failed to commit document creation.',
+					'commit',
+					$document_id,
+					'unknown'
+				),
+				$document_id
+			);
+		}
 
 		return $doc;
 	}
@@ -246,11 +294,13 @@ class Document {
 	/**
 	 * Update a document. Creates a revision before updating.
 	 *
-	 * @param int   $id   Document ID.
-	 * @param array $data Fields to update.
+	 * @param int      $id               Document ID.
+	 * @param array    $data             Fields to update.
+	 * @param bool     $replace_metadata Whether metadata replaces instead of merges.
+	 * @param int|null $expected_version Version held by the caller, when concurrency must be enforced.
 	 * @return object|WP_Error Updated document or error.
 	 */
-	public static function update( $id, $data ) {
+	public static function update( $id, $data, $replace_metadata = false, $expected_version = null ) {
 		global $wpdb;
 
 		$doc = self::find( $id );
@@ -262,9 +312,17 @@ class Document {
 			return new \WP_Error( 'locked', 'This document is locked. Use knowledge/fork to create an editable copy.' );
 		}
 
+		if ( null !== $expected_version && (int) $expected_version !== (int) $doc->version ) {
+			return self::write_conflict( $id, (int) $expected_version, $doc );
+		}
+
+		$write_version = null === $expected_version ? (int) $doc->version : (int) $expected_version;
+
 		// Snapshot current state before updating.
 		$change_summary = $data['change_summary'] ?? 'Updated';
-		Revision::create_from_document( $doc, $change_summary );
+		if ( false === Revision::create_from_document( $doc, $change_summary ) ) {
+			return new \WP_Error( 'revision_create_error', 'Failed to snapshot the document before updating.' );
+		}
 
 		$update = array( 'updated_at' => current_time( 'mysql', true ) );
 
@@ -276,30 +334,52 @@ class Document {
 		}
 
 		if ( isset( $data['metadata'] ) ) {
-			// Merge with existing metadata.
-			$existing_meta   = $doc->metadata ?: array();
-			$merged          = array_merge( (array) $existing_meta, (array) $data['metadata'] );
-			$update['metadata'] = wp_json_encode( $merged );
+			if ( $replace_metadata ) {
+				$update['metadata'] = wp_json_encode( (array) $data['metadata'] );
+			} else {
+				$existing_meta      = $doc->metadata ?: array();
+				$merged             = array_merge( (array) $existing_meta, (array) $data['metadata'] );
+				$update['metadata'] = wp_json_encode( $merged );
+			}
 		}
 
 		// Increment version.
-		$update['version'] = $doc->version + 1;
+		$update['version'] = $write_version + 1;
 
-		$wpdb->update( self::table(), $update, array( 'id' => $id ) );
+		$result = $wpdb->update(
+			self::table(),
+			$update,
+			array(
+				'id'      => $id,
+					'version' => $write_version,
+			)
+		);
+		if ( false === $result ) {
+			return new \WP_Error( 'db_update_error', 'Failed to update document: ' . $wpdb->last_error );
+		}
+		if ( 0 === $result ) {
+			return self::write_conflict( $id, $write_version );
+		}
 
 		// Prune old revisions.
 		Revision::prune( $id );
 
-		return self::find( $id );
+		$updated = self::find( $id );
+		if ( ! $updated ) {
+			return new \WP_Error( 'db_read_error', 'Document was updated but could not be read back.' );
+		}
+
+		return $updated;
 	}
 
 	/**
 	 * Soft-delete a document (status → archived).
 	 *
-	 * @param int $id Document ID.
+	 * @param int      $id               Document ID.
+	 * @param int|null $expected_version Version held by the caller, when concurrency must be enforced.
 	 * @return true|WP_Error
 	 */
-	public static function archive( $id ) {
+	public static function archive( $id, $expected_version = null ) {
 		global $wpdb;
 
 		$doc = self::find( $id );
@@ -309,14 +389,132 @@ class Document {
 		if ( $doc->locked ) {
 			return new \WP_Error( 'locked', 'Locked documents cannot be archived.' );
 		}
+		if ( null !== $expected_version && (int) $expected_version !== (int) $doc->version ) {
+			return self::write_conflict( $id, (int) $expected_version, $doc );
+		}
 
-		$wpdb->update(
+		$write_version = null === $expected_version ? (int) $doc->version : (int) $expected_version;
+
+		if ( false === Revision::create_from_document( $doc, 'Archived' ) ) {
+			return new \WP_Error( 'revision_create_error', 'Failed to snapshot the document before archiving.' );
+		}
+
+		$result = $wpdb->update(
 			self::table(),
-			array( 'status' => 'archived', 'updated_at' => current_time( 'mysql', true ) ),
-			array( 'id' => $id )
+			array(
+				'status'     => 'archived',
+				'version'    => $write_version + 1,
+				'updated_at' => current_time( 'mysql', true ),
+			),
+			array(
+				'id'      => $id,
+				'version' => $write_version,
+			)
 		);
+		if ( false === $result ) {
+			return new \WP_Error( 'db_archive_error', 'Failed to archive document: ' . $wpdb->last_error );
+		}
+		if ( 0 === $result ) {
+			return self::write_conflict( $id, $write_version );
+		}
+
+		Revision::prune( $id );
 
 		return true;
+	}
+
+	/**
+	 * Roll back a failed create and promote an unconfirmed rollback to an auditable error.
+	 *
+	 * @param WP_Error $failure           Original persistence failure.
+	 * @param int      $document_id       Inserted document ID, when available.
+	 * @param bool     $manage_transaction Whether this method owns the transaction boundary.
+	 * @return WP_Error
+	 */
+	private static function rollback_failed_create( $failure, $document_id = 0, $manage_transaction = true ) {
+		global $wpdb;
+
+		if ( ! $manage_transaction ) {
+			return $failure;
+		}
+
+		if ( false === $wpdb->query( 'ROLLBACK' ) ) {
+			return new \WP_Error(
+				'document_transaction_rollback_failed',
+				'Document creation failed and rollback could not be confirmed.',
+				array(
+					'status'            => 500,
+					'operation'         => 'rollback',
+					'document_id'       => $document_id,
+					'persistence_state' => 'unknown',
+					'database_error'    => (string) $wpdb->last_error,
+					'cause'             => array(
+						'code'    => $failure->get_error_code(),
+						'message' => $failure->get_error_message(),
+						'data'    => $failure->get_error_data(),
+					),
+				)
+			);
+		}
+
+		$data                   = (array) $failure->get_error_data();
+		$data['rollback_state'] = 'succeeded';
+		if ( 'unknown' !== ( $data['persistence_state'] ?? '' ) ) {
+			$data['persistence_state'] = 'rolled_back';
+		}
+
+		return new \WP_Error( $failure->get_error_code(), $failure->get_error_message(), $data );
+	}
+
+	/**
+	 * Build a typed, auditable document-create persistence error.
+	 *
+	 * @param string $code              Stable public error code.
+	 * @param string $message           Public error message.
+	 * @param string $operation         Failed transaction operation.
+	 * @param int    $document_id       Inserted document ID, when available.
+	 * @param string $persistence_state Known persistence state.
+	 * @return WP_Error
+	 */
+	private static function create_persistence_error( $code, $message, $operation, $document_id = 0, $persistence_state = 'transaction_open' ) {
+		global $wpdb;
+
+		return new \WP_Error(
+			$code,
+			$message,
+			array(
+				'status'            => 500,
+				'operation'         => $operation,
+				'document_id'       => $document_id,
+				'persistence_state' => $persistence_state,
+				'database_error'    => (string) $wpdb->last_error,
+			)
+		);
+	}
+
+	/**
+	 * Build a consistent optimistic-concurrency error for document writes.
+	 *
+	 * @param int         $id               Document ID.
+	 * @param int         $expected_version Version read before the attempted write.
+	 * @param object|null $current          Already-read current document, when available.
+	 * @return WP_Error
+	 */
+	private static function write_conflict( $id, $expected_version, $current = null ) {
+		$current = $current ?: self::find( $id );
+		if ( ! $current ) {
+			return new \WP_Error( 'not_found', 'Document no longer exists.' );
+		}
+
+		return new \WP_Error(
+			'edit_conflict',
+			'The document changed while this write was in progress. Reload it and retry.',
+			array(
+				'status'           => 409,
+				'expected_version' => $expected_version,
+				'current_version'  => (int) $current->version,
+			)
+		);
 	}
 
 	/**
@@ -355,16 +553,42 @@ class Document {
 	/**
 	 * Set the WordPress post ID for a published document.
 	 *
-	 * @param int $id         Document ID.
-	 * @param int $wp_post_id WordPress post ID.
+	 * @param int      $id               Document ID.
+	 * @param int      $wp_post_id       WordPress post ID.
+	 * @param int|null $expected_version Document version that is being published.
 	 * @return bool
 	 */
-	public static function set_wp_post_id( $id, $wp_post_id ) {
+	public static function set_wp_post_id( $id, $wp_post_id, $expected_version = null ) {
 		global $wpdb;
-		return false !== $wpdb->update(
+		$where = array( 'id' => $id );
+		if ( null !== $expected_version ) {
+			$where['version'] = (int) $expected_version;
+		}
+
+		return 1 === (int) $wpdb->update(
 			self::table(),
 			array( 'wp_post_id' => $wp_post_id ),
-			array( 'id' => $id )
+			$where
+		);
+	}
+
+	/**
+	 * Clear a publication link only when it still points at the compensated post.
+	 *
+	 * @param int $id         Document ID.
+	 * @param int $wp_post_id WordPress post ID being removed.
+	 * @return bool
+	 */
+	public static function clear_wp_post_id( $id, $wp_post_id ) {
+		global $wpdb;
+
+		return 1 === (int) $wpdb->update(
+			self::table(),
+			array( 'wp_post_id' => null ),
+			array(
+				'id'         => $id,
+				'wp_post_id' => $wp_post_id,
+			)
 		);
 	}
 

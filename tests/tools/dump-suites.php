@@ -222,6 +222,11 @@ do_action( 'mycelium_register_modules', $registry );
 $guard = new SiblingGuard();
 mycelium_load_vendor_suites( $guard );
 
+// Reproduce WordPress dependency timing: plugin integrations become available
+// after all plugins load, while Astra is loaded after the active theme setup.
+do_action( 'plugins_loaded' );
+do_action( 'after_setup_theme' );
+
 // Phase 1 — categories (must precede abilities).
 $registry->register_categories();
 

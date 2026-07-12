@@ -78,7 +78,7 @@ final class TurnEngine {
 
 		// Resolved scope: deny-wins, wildcards expanded against the live registry.
 		// The live category resolver (issue #35) lets `category/*` wildcards resolve
-		// by REGISTERED category, so the three-segment natives (`mycelium/agents/*`)
+		// by REGISTERED category, so namespaced natives (`mycelium/agents-*`)
 		// are reachable from an `agents/*` grant — not just by slug prefix.
 		$scope = Agent::resolve_scope(
 			$this->as_list( $agent['allowed_abilities'] ?? array() ),
@@ -156,12 +156,15 @@ final class TurnEngine {
 			$turn_start = microtime( true );
 
 			$spec = new PromptSpec( $system, $ctx->compactor->compact( $messages ), $resolved_scope, $resolved_model );
+			$execution_error = $this->execution_guard_error( $ctx );
 			// A run with no resolved model errors BEFORE any model call (never a silent
 			// auto-select) — the same typed-error path a provider error takes, so it
 			// records the turn + returns the error. Otherwise call the model as before.
-			$result = ( null !== $model_error )
+			$result = ( null !== $execution_error )
+				? new ProviderResult( '', array(), $execution_error )
+				: ( ( null !== $model_error )
 				? new ProviderResult( '', array(), $model_error )
-				: $ctx->provider->generate( $spec );
+				: $ctx->provider->generate( $spec ) );
 
 			// A typed provider error ends the run (recorded), never fatals. The
 			// error check comes FIRST, before cost metering (issue #22 F2): an
@@ -227,6 +230,19 @@ final class TurnEngine {
 
 			if ( ! $budget_exhausted_before_tools ) {
 				foreach ( $result->tool_calls as $call ) {
+					$execution_error = $this->execution_guard_error( $ctx );
+					if ( null !== $execution_error ) {
+						$run_error                     = $execution_error;
+						$outcome                       = TurnResult::ERROR;
+						$budget_exhausted_before_tools = true;
+						break;
+					}
+					$metered_calls = $this->metered_tool_calls( $call );
+					if ( ! $this->can_dispatch_tool_calls( $ctx->budget, count( $metered_calls ) ) ) {
+						$outcome                       = $this->budget_outcome( $ctx->budget );
+						$budget_exhausted_before_tools = true;
+						break;
+					}
 					$session = array(
 						'session_id' => $ctx->session_id,
 						'agent_slug' => $agent_slug,
@@ -250,12 +266,18 @@ final class TurnEngine {
 						if ( isset( $dispatch['detail'] ) && '' !== (string) $dispatch['detail'] ) {
 							$denial_record['detail'] = (string) $dispatch['detail'];
 						}
+						if ( isset( $dispatch['result'] ) && $dispatch['result'] instanceof \WP_Error ) {
+							$denial_record['error_code'] = (string) $dispatch['result']->get_error_code();
+						}
 						$turn_denials[] = $denial_record;
 						$denials[]      = array_merge( $denial_record, array( 'turn' => $turns_taken ) );
 						// Feed the denial back so the model can adapt (it is told why).
 						$feedback = array( 'denied' => true, 'reason' => $dispatch['reason'] );
 						if ( isset( $denial_record['detail'] ) ) {
 							$feedback['detail'] = $denial_record['detail'];
+						}
+						if ( isset( $dispatch['result'] ) && $dispatch['result'] instanceof \WP_Error ) {
+							$feedback['result'] = $dispatch['result'];
 						}
 						$messages[] = array(
 							'role'    => 'tool',
@@ -289,7 +311,7 @@ final class TurnEngine {
 							'status'  => 'denied',
 							'reason'  => $dispatch['reason'],
 						), $dispatch_ms );
-						$this->meter_tool_call( $ctx->budget, $call, $dispatch, $dispatch_ms, $turns_taken );
+						$this->meter_tool_calls( $ctx->budget, $metered_calls, $dispatch, $dispatch_ms, $turns_taken );
 						if ( TurnResult::PAUSED === $outcome ) {
 							break;
 						}
@@ -311,7 +333,7 @@ final class TurnEngine {
 						'ability' => $call->ability,
 						'status'  => 'executed',
 					), $dispatch_ms );
-					$this->meter_tool_call( $ctx->budget, $call, $dispatch, $dispatch_ms, $turns_taken );
+					$this->meter_tool_calls( $ctx->budget, $metered_calls, $dispatch, $dispatch_ms, $turns_taken );
 					if ( ! $ctx->budget->can_continue( $turns_taken ) ) {
 						$outcome = $this->budget_outcome( $ctx->budget );
 						break;
@@ -460,7 +482,26 @@ final class TurnEngine {
 			}
 		}
 
-		// 5. Execute THROUGH the registry — the only execution path. The kernel
+		// 5. Enforce the WordPress capability boundary immediately before execution.
+		// Approval governs whether the agent may attempt the action; the registered
+		// ability's permission callback governs whether the current WordPress user may
+		// perform it. Both must allow the call.
+		$permission_guard = $this->ability_permission_guard( $ability, $call->args );
+		if ( null !== $permission_guard ) {
+			return $permission_guard;
+		}
+
+		$execution_error = $this->execution_guard_error( $ctx );
+		if ( null !== $execution_error ) {
+			return array(
+				'executed' => false,
+				'reason'   => 'execution_guard_failed',
+				'result'   => $execution_error,
+				'detail'   => $execution_error->get_error_message(),
+			);
+		}
+
+		// 6. Execute THROUGH the registry — the only execution path. The kernel
 		// ActivityListener fires inside execute(), capturing the inside door.
 		//
 		// A throwing tool (RuntimeException, TypeError, any \Throwable) is caught
@@ -481,7 +522,79 @@ final class TurnEngine {
 				'detail'   => $e->getMessage(),
 			);
 		}
+		if ( $result instanceof \WP_Error ) {
+			return array(
+				'executed' => false,
+				'reason'   => 'execution_error',
+				'result'   => $result,
+				'detail'   => $result->get_error_message(),
+			);
+		}
 		return array( 'executed' => true, 'reason' => 'executed', 'result' => $result );
+	}
+
+	/** Return a typed error when an optional run-ownership guard no longer holds. */
+	private function execution_guard_error( TurnContext $ctx ): ?\WP_Error {
+		if ( ! is_callable( $ctx->execution_guard ) ) {
+			return null;
+		}
+
+		try {
+			$result = call_user_func( $ctx->execution_guard );
+		} catch ( \Throwable $error ) {
+			$result = null;
+		}
+		if ( true === $result ) {
+			return null;
+		}
+		if ( $result instanceof \WP_Error ) {
+			return $result;
+		}
+
+		return new \WP_Error(
+			'mycelium_execution_guard_failed',
+			'The run lost its execution guard and was stopped before further effects.',
+			array( 'status' => 503 )
+		);
+	}
+
+	/**
+	 * Enforce a registered ability's WordPress permission callback.
+	 *
+	 * Only an explicit true permits execution. Missing callbacks, false values,
+	 * WP_Error results, and thrown exceptions all fail closed behind one stable
+	 * runtime error so provider feedback does not expose authorization internals.
+	 *
+	 * @param object $ability Registered WP_Ability instance.
+	 * @param array  $args    Ability input.
+	 * @return array|null Dispatch denial, or null when permission is granted.
+	 */
+	private function ability_permission_guard( $ability, array $args ) {
+		$allowed = false;
+		if ( method_exists( $ability, 'check_permissions' ) ) {
+			try {
+				$allowed = $ability->check_permissions( $args );
+			} catch ( \Throwable $e ) {
+				$allowed = false;
+			}
+		}
+
+		if ( true === $allowed ) {
+			return null;
+		}
+
+		$error = new \WP_Error(
+			'mycelium_ability_permission_denied',
+			'The registered ability denied permission for this execution.',
+			array( 'status' => 403 )
+		);
+
+		return array(
+			'executed' => false,
+			'reason'   => 'permission_denied',
+			'result'   => $error,
+			'detail'   => $error->get_error_message(),
+		);
 	}
 
 	/**
@@ -502,7 +615,7 @@ final class TurnEngine {
 			return array( new ToolCall( $target, $params, $call->call_id . ':inner' ) );
 		}
 
-		if ( 'mycelium/abilities/call' === $call->ability ) {
+		if ( 'mycelium/abilities-call' === $call->ability ) {
 			$target = $this->ability_name_from_tool_name( (string) ( $call->args['ability_name'] ?? '' ) );
 			if ( '' === $target ) {
 				return array();
@@ -567,7 +680,7 @@ final class TurnEngine {
 	}
 
 	/**
-	 * Scope + approval preflight for one meta-dispatch inner target.
+	 * Scope + approval + permission preflight for one meta-dispatch inner target.
 	 *
 	 * @param ToolCall    $inner_call
 	 * @param array       $scope_index
@@ -603,7 +716,17 @@ final class TurnEngine {
 
 		$nested = $this->meta_dispatch_inner_calls( $inner_call );
 		if ( ! empty( $nested ) ) {
-			return $this->guard_meta_dispatch_chain( $inner_call, $scope_index, $ctx, $agent, $session, $depth + 1 );
+			$nested_guard = $this->guard_meta_dispatch_chain( $inner_call, $scope_index, $ctx, $agent, $session, $depth + 1 );
+			if ( null !== $nested_guard ) {
+				return $nested_guard;
+			}
+
+			$permission_guard = $this->ability_permission_guard( $inner_ability, $inner_call->args );
+			if ( null !== $permission_guard ) {
+				$permission_guard['target_ability'] = $inner_call->ability;
+				$permission_guard['target_args']    = $inner_call->args;
+			}
+			return $permission_guard;
 		}
 
 		$decision = $ctx->approval_gate->decide(
@@ -613,7 +736,12 @@ final class TurnEngine {
 			$session
 		);
 		if ( ApprovalGate::ALLOW === $decision ) {
-			return null;
+			$permission_guard = $this->ability_permission_guard( $inner_ability, $inner_call->args );
+			if ( null !== $permission_guard ) {
+				$permission_guard['target_ability'] = $inner_call->ability;
+				$permission_guard['target_args']    = $inner_call->args;
+			}
+			return $permission_guard;
 		}
 
 		$specific = $this->gate_reason( $ctx->approval_gate, $decision );
@@ -929,21 +1057,70 @@ final class TurnEngine {
 	}
 
 	/**
-	 * Hand one dispatched tool call to the budget meter (C6).
+	 * Whether the configured meter has room for an atomic group of tool calls.
+	 *
+	 * Meta-dispatch batches execute all of their inner calls behind one outer ability.
+	 * A meter that supports the optional preflight seam can reject the whole wrapper
+	 * before execution when those calls would cross its configured cap.
+	 *
+	 * @param BudgetMeter $budget
+	 * @param int         $count
+	 * @return bool
+	 */
+	private function can_dispatch_tool_calls( $budget, $count ) {
+		if ( method_exists( $budget, 'can_dispatch_tool_calls' ) ) {
+			return (bool) $budget->can_dispatch_tool_calls( max( 1, (int) $count ) );
+		}
+		return true;
+	}
+
+	/**
+	 * Expand a meta-dispatch call to the leaf calls that consume tool-call budget.
+	 *
+	 * A normal call and a single-target dispatcher each consume one slot. A batch
+	 * consumes one slot per recursively resolved leaf, so wrapping calls cannot turn a
+	 * configured per-run cap into an unbounded execution channel.
+	 *
+	 * @param ToolCall $call
+	 * @param int      $depth
+	 * @return ToolCall[]
+	 */
+	private function metered_tool_calls( ToolCall $call, $depth = 0 ) {
+		if ( $depth > 4 ) {
+			return array( $call );
+		}
+		$inner_calls = $this->meta_dispatch_inner_calls( $call );
+		if ( empty( $inner_calls ) ) {
+			return array( $call );
+		}
+
+		$out = array();
+		foreach ( $inner_calls as $inner_call ) {
+			$out = array_merge( $out, $this->metered_tool_calls( $inner_call, $depth + 1 ) );
+		}
+		return empty( $out ) ? array( $call ) : $out;
+	}
+
+	/**
+	 * Hand dispatched tool calls to the budget meter (C6).
 	 *
 	 * A meter that meters per-tool budgets receives the call after the dispatch result
 	 * has been recorded. Meters without record_tool_call() remain valid.
 	 *
 	 * @param BudgetMeter $budget
-	 * @param ToolCall    $call
+	 * @param ToolCall[]  $calls
 	 * @param array       $dispatch
 	 * @param int         $duration_ms
 	 * @param int         $turn
 	 * @return void
 	 */
-	private function meter_tool_call( $budget, ToolCall $call, array $dispatch, $duration_ms, $turn ) {
+	private function meter_tool_calls( $budget, array $calls, array $dispatch, $duration_ms, $turn ) {
 		if ( method_exists( $budget, 'record_tool_call' ) ) {
-			$budget->record_tool_call( $call, $dispatch, (int) $duration_ms, (int) $turn );
+			foreach ( $calls as $call ) {
+				if ( $call instanceof ToolCall ) {
+					$budget->record_tool_call( $call, $dispatch, (int) $duration_ms, (int) $turn );
+				}
+			}
 		}
 	}
 

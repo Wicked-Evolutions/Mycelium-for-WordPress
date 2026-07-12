@@ -38,10 +38,14 @@ class ScopeMatcherTest extends TestCase {
 	/** slug→category map: natives (category != prefix) + a prefix-aligned slug. */
 	private function map(): array {
 		return array(
-			'mycelium/agents/list'   => 'agents',
-			'mycelium/agents/update' => 'agents',
-			'mycelium/skills/list'   => 'skills',
-			'content/list-posts'     => 'content',
+			'mycelium/agents-list'                => 'agents',
+			'mycelium/agents-update'              => 'agents',
+			'mycelium/skills-list'                => 'skills',
+			'mycelium/settings-get-models'        => 'settings',
+			'mycelium/settings-set-default-model' => 'settings',
+			'settings/update'                     => 'settings',
+			'settings/delete'                     => 'settings',
+			'content/list-posts'                  => 'content',
 		);
 	}
 
@@ -50,6 +54,12 @@ class ScopeMatcherTest extends TestCase {
 	public function test_literal_matches_exact_slug_only() {
 		$this->assertTrue( ScopeMatcher::matches( 'content/list-posts', 'content/list-posts' ) );
 		$this->assertFalse( ScopeMatcher::matches( 'content/list-posts', 'content/create-post' ) );
+	}
+
+	public function test_pre_release_native_literal_matches_canonical_slug() {
+		$this->assertTrue( ScopeMatcher::matches( 'mycelium/skills/list', 'mycelium/skills-list' ) );
+		$this->assertTrue( ScopeMatcher::matches( 'mycelium/skills-list', 'mycelium/skills/list' ) );
+		$this->assertFalse( ScopeMatcher::matches( 'mycelium/skills/get', 'mycelium/skills-list' ) );
 	}
 
 	public function test_empty_pattern_never_matches() {
@@ -65,28 +75,41 @@ class ScopeMatcherTest extends TestCase {
 		$this->assertFalse( ScopeMatcher::matches( 'content/*', 'media/upload' ) );
 		// The native is NOT reachable by prefix — this is exactly the pre-fix bug,
 		// pinned here as the documented degraded behaviour.
-		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/list' ) );
+		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-list' ) );
 	}
 
 	// ── category wildcard: category clause (map + callable) ─────────────────────
 
 	public function test_wildcard_matches_native_by_registered_category_map() {
-		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/list', $this->map() ) );
-		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/update', $this->map() ) );
+		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-list', $this->map() ) );
+		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-update', $this->map() ) );
 	}
 
 	public function test_wildcard_matches_native_by_registered_category_callable() {
 		$resolver = function ( $slug ) {
 			return $this->map()[ $slug ] ?? '';
 		};
-		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/list', $resolver ) );
+		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-list', $resolver ) );
+	}
+
+	public function test_legacy_native_wildcard_never_widens_to_same_category_non_natives() {
+		foreach ( array( 'mycelium/settings/*', 'mycelium/settings-*' ) as $pattern ) {
+			$this->assertTrue( ScopeMatcher::matches( $pattern, 'mycelium/settings-get-models', $this->map() ) );
+			$this->assertTrue( ScopeMatcher::matches( $pattern, 'mycelium/settings-set-default-model', $this->map() ) );
+			$this->assertFalse( ScopeMatcher::matches( $pattern, 'settings/update', $this->map() ) );
+			$this->assertFalse( ScopeMatcher::matches( $pattern, 'settings/delete', $this->map() ) );
+		}
+
+		// The explicit category wildcard keeps its broader category semantics.
+		$this->assertTrue( ScopeMatcher::matches( 'settings/*', 'mycelium/settings-get-models', $this->map() ) );
+		$this->assertTrue( ScopeMatcher::matches( 'settings/*', 'settings/update', $this->map() ) );
 	}
 
 	// ── superset-only / privilege-widening guard ────────────────────────────────
 
 	public function test_wildcard_never_widens_beyond_category_or_prefix() {
 		// agents/* must NOT reach a skills-category native (neither category nor prefix).
-		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/skills/list', $this->map() ) );
+		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/skills-list', $this->map() ) );
 		// A slug with an unknown category and a non-matching prefix never matches.
 		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'content/list-posts', $this->map() ) );
 	}
@@ -121,27 +144,27 @@ class ScopeMatcherTest extends TestCase {
 
 	public function test_build_live_category_map_reads_args_array_shape() {
 		global $_wp_registered_abilities;
-		$_wp_registered_abilities['mycelium/agents/list'] = array( 'category' => 'agents' );
+		$_wp_registered_abilities['mycelium/agents-list'] = array( 'category' => 'agents' );
 		$map = ScopeMatcher::build_live_category_map();
-		$this->assertSame( 'agents', $map['mycelium/agents/list'] ?? null );
+		$this->assertSame( 'agents', $map['mycelium/agents-list'] ?? null );
 	}
 
 	public function test_build_live_category_map_reads_object_shape() {
 		global $_wp_registered_abilities;
 		// A WP_Ability-like object exposing get_category() (the live WordPress shape).
-		$_wp_registered_abilities['mycelium/skills/list'] = new Myc_Test_Ability(
+		$_wp_registered_abilities['mycelium/skills-list'] = new Myc_Test_Ability(
 			array( 'category' => 'skills' ),
-			'mycelium/skills/list'
+			'mycelium/skills-list'
 		);
 		$map = ScopeMatcher::build_live_category_map();
-		$this->assertSame( 'skills', $map['mycelium/skills/list'] ?? null );
+		$this->assertSame( 'skills', $map['mycelium/skills-list'] ?? null );
 	}
 
 	public function test_live_resolver_resolves_registered_category() {
 		global $_wp_registered_abilities;
-		$_wp_registered_abilities['mycelium/agents/update'] = array( 'category' => 'agents' );
+		$_wp_registered_abilities['mycelium/agents-update'] = array( 'category' => 'agents' );
 		$resolver = ScopeMatcher::live_category_resolver();
-		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/update', $resolver ) );
+		$this->assertTrue( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-update', $resolver ) );
 	}
 
 	public function test_live_resolver_degrades_to_empty_when_registry_absent() {
@@ -149,7 +172,7 @@ class ScopeMatcherTest extends TestCase {
 		$_wp_registered_abilities = array(); // registry booted but empty.
 		$resolver = ScopeMatcher::live_category_resolver();
 		// Unknown slug => '' => category clause skipped => prefix-only.
-		$this->assertSame( '', $resolver( 'mycelium/agents/list' ) );
-		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/agents/list', $resolver ) );
+		$this->assertSame( '', $resolver( 'mycelium/agents-list' ) );
+		$this->assertFalse( ScopeMatcher::matches( 'agents/*', 'mycelium/agents-list', $resolver ) );
 	}
 }

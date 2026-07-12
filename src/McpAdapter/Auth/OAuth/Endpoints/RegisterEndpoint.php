@@ -17,6 +17,7 @@ namespace WickedEvolutions\McpAdapter\Auth\OAuth\Endpoints;
 
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
 use WickedEvolutions\McpAdapter\Auth\OAuth\DiscoveryEndpoints;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\RateLimiter;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
 
@@ -43,20 +44,12 @@ final class RegisterEndpoint {
 		$ip = \oauth_client_ip();
 
 		// Rate limit check (H.3.3).
-		$check = RateLimiter::check_dcr( $ip );
+		$check = RateLimiter::admit_dcr( $ip );
 		if ( $check !== true ) {
 			header( 'Retry-After: ' . $check );
 			DiscoveryEndpoints::json_response(
 				[ 'error' => 'temporarily_unavailable', 'error_description' => 'Too many registrations. Try again later.' ],
 				429
-			);
-		}
-
-		// Site-wide cap.
-		if ( RateLimiter::site_cap_reached() ) {
-			DiscoveryEndpoints::json_response(
-				[ 'error' => 'temporarily_unavailable', 'error_description' => 'Registration limit reached for this site.' ],
-				503
 			);
 		}
 
@@ -92,16 +85,31 @@ final class RegisterEndpoint {
 		$scope                      = implode( ' ', $valid_scopes ) ?: 'abilities:read';
 
 		// Register.
-		$client_id = ClientRegistry::register(
-			$client_name,
-			$redirect_uris,
-			$scope,
-			$software_id,
-			$software_ver,
-			$ip
-		);
-
-		RateLimiter::record_dcr( $ip );
+		try {
+			$client_id = ClientRegistry::register_with_site_cap(
+				$client_name,
+				$redirect_uris,
+				$scope,
+				$software_id,
+				$software_ver,
+				$ip
+			);
+			if ( null === $client_id ) {
+				DiscoveryEndpoints::json_response(
+					[ 'error' => 'temporarily_unavailable', 'error_description' => 'Registration limit reached for this site.' ],
+					503
+				);
+			}
+		} catch ( OAuthStorageException $e ) {
+			\oauth_log_boundary( 'boundary.oauth_client_registration_failed', [
+				'ip'        => $ip,
+				'operation' => $e->operation,
+			] );
+			DiscoveryEndpoints::json_response(
+				[ 'error' => 'server_error', 'error_description' => 'The authorization server could not persist the client registration.' ],
+				500
+			);
+		}
 
 		\oauth_log_boundary( 'boundary.oauth_client_registered', [
 			'client_id'  => $client_id,

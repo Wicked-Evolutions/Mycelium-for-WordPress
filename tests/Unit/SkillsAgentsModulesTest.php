@@ -128,14 +128,14 @@ class SkillsAgentsModulesTest extends TestCase {
 
 		// read default ON, write default ON, delete default OFF — the gate the
 		// kernel Registrar's injected permission_gate calls for these abilities.
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/skills/list', 'skills', 'read' ) );
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/skills/create', 'skills', 'write' ) );
-		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills/archive', 'skills', 'delete' ) );
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents/get', 'agents', 'read' ) );
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents/create', 'agents', 'write' ) );
-		$this->assertFalse( $store->is_ability_enabled( 'mycelium/agents/archive', 'agents', 'delete' ) );
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities/search', 'abilities', 'read' ) );
-		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities/call', 'abilities', 'write' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/skills-list', 'skills', 'read' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/skills-create', 'skills', 'write' ) );
+		$this->assertFalse( $store->is_ability_enabled( 'mycelium/skills-archive', 'skills', 'delete' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents-get', 'agents', 'read' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/agents-create', 'agents', 'write' ) );
+		$this->assertFalse( $store->is_ability_enabled( 'mycelium/agents-archive', 'agents', 'delete' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities-search', 'abilities', 'read' ) );
+		$this->assertTrue( $store->is_ability_enabled( 'mycelium/abilities-call', 'abilities', 'write' ) );
 	}
 
 	public function test_category_to_module_map_includes_new_categories() {

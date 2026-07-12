@@ -24,6 +24,7 @@ declare( strict_types=1 );
 namespace WickedEvolutions\McpAdapter\Auth\OAuth\Consent;
 
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
 
 /**
@@ -77,6 +78,7 @@ final class AuthorizeRequestValidator {
 	 *
 	 * @param array  $params   Raw $_GET (or POST body) — values are coerced to strings here.
 	 * @param string $resource_indicator The site's expected resource indicator URL.
+	 * @throws OAuthStorageException When client lookup storage is unavailable.
 	 */
 	public static function validate( array $params, string $resource_indicator ): AuthorizeValidationResult {
 		$client_id      = self::str( $params['client_id'] ?? '' );

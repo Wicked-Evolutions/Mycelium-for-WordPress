@@ -12,10 +12,10 @@
         <div class="kl-stat-label">Total Documents</div>
         <div class="kl-stat-value">{{ stats.documents?.total || 0 }}</div>
         <div class="kl-stat-sub">
-          {{ stats.documents?.active || 0 }} active ·
-          {{ stats.documents?.draft || 0 }} draft ·
-          {{ stats.documents?.seed || 0 }} seed ·
-          {{ stats.documents?.archived || 0 }} archived
+          {{ stats.documents?.by_status?.active || 0 }} active ·
+          {{ stats.documents?.by_status?.draft || 0 }} draft ·
+          {{ stats.documents?.by_status?.seed || 0 }} seed ·
+          {{ stats.documents?.by_status?.archived || 0 }} archived
         </div>
       </div>
       <div class="kl-stat-card">
@@ -30,9 +30,9 @@
         <div class="kl-stat-label">Open Observations</div>
         <div class="kl-stat-value" style="color:var(--sev-attention);">{{ stats.observations?.open || 0 }}</div>
         <div class="kl-stat-sub">
-          {{ stats.observations?.action || 0 }} action ·
-          {{ stats.observations?.attention || 0 }} attention ·
-          {{ stats.observations?.info || 0 }} info
+          {{ stats.observations?.by_severity?.action_needed || 0 }} action ·
+          {{ stats.observations?.by_severity?.attention || 0 }} attention ·
+          {{ stats.observations?.by_severity?.info || 0 }} info
         </div>
       </div>
       <div class="kl-stat-card">
@@ -167,7 +167,7 @@
                 <span class="kl-badge" :class="`badge-${obs.severity || 'info'}`">{{ obs.severity || 'info' }}</span>
                 <span class="kl-badge badge-agent-type">{{ obs.category || 'general' }}</span>
               </div>
-              <div class="kl-feed-title">{{ obs.title || obs.content }}</div>
+	              <div class="kl-feed-title">{{ obs.description }}</div>
               <div class="kl-feed-sub">#{{ (obs.session_id || '').toString().substring(0, 6) }} · {{ formatDate(obs.created_at) }}</div>
             </div>
           </div>
@@ -248,13 +248,13 @@ async function loadDashboard() {
   loading.value = true
   try {
     const data = await api.get('dashboard/stats')
-    stats.value = data.stats || data || {}
-    recentSessions.value = data.recent_sessions || []
-    openObservations.value = data.open_observations || []
-    recentDocuments.value = data.recent_documents || []
+    stats.value = data || {}
+    recentSessions.value = data.sessions?.recent || []
+    openObservations.value = data.observations?.recent || []
+    recentDocuments.value = data.documents?.recent || []
     recentActivity.value = data.activity?.recent || []
   } catch (e) {
-    // Dashboard stats endpoint may not exist yet
+    stats.value = {}
   } finally {
     loading.value = false
   }
