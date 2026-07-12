@@ -2320,7 +2320,7 @@ function abilities_for_ai_diagnostic_abilities() {
 	}
 
 	return array(
-		'plugin_version'  => ABILITIES_FOR_AI_VERSION,
+		'plugin_version'  => MYCELIUM_VERSION,
 		'pro_active'      => $pro_active,
 		'total_abilities' => $total,
 		'enabled_modules' => $enabled,
