@@ -7,8 +7,17 @@ __pycache__/
 
 # Composer
 /vendor/
-composer.lock
+
+# JavaScript dependencies and local build products
+/kl-admin/node_modules/
+/build/
 
 # PHPUnit
 .phpunit.cache/
 .phpunit.result.cache
+
+# Understand-Anything generated scratch/dashboard output
+.understand-anything/intermediate/
+.understand-anything/tmp/
+.understand-anything/.trash-*/
+.understand-anything/dashboard-static/
