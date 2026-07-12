@@ -409,7 +409,7 @@ function abilities_for_ai_diagnostic_gather_sections( $input = null ) {
 			$sections['abilities'] = abilities_for_ai_diagnostic_abilities();
 
 			if ( empty( $sections['abilities']['pro_active'] ) ) {
-				$flags[] = array( 'severity' => 'info', 'area' => 'abilities', 'message' => 'Abilities for AI Pro license is not active.' );
+				$flags[] = array( 'severity' => 'info', 'area' => 'abilities', 'message' => 'Mycelium commercial license is not configured.' );
 			}
 		} catch ( \Throwable $e ) {
 			$sections['abilities'] = array( 'error' => $e->getMessage() );
@@ -2293,7 +2293,7 @@ function abilities_for_ai_diagnostic_content() {
  * Abilities section.
  */
 function abilities_for_ai_diagnostic_abilities() {
-	$pro_active = Abilities_For_AI_License_Manager::is_pro_active();
+	$pro_active = mycelium_license_is_active();
 
 	$total = 0;
 	if ( function_exists( 'wp_get_abilities' ) ) {
