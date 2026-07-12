@@ -14,6 +14,7 @@
 namespace WickedEvolutions\AbilitiesForAI\Knowledge\REST;
 
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\AbilitiesForAI\Knowledge\ExpectedVersion;
 use WickedEvolutions\AbilitiesForAI\Knowledge\MarkdownToBlocks;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Revision;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Session;
@@ -142,11 +143,6 @@ class DocumentsController extends \WP_REST_Controller {
 				__( 'You do not have permission to access Knowledge documents.', 'abilities-for-ai' ),
 				array( 'status' => 403 )
 			);
-		}
-
-		$id = (int) $request->get_param( 'id' );
-		if ( $id < 1 || ! Document::find( $id ) ) {
-			return new \WP_Error( 'not_found', 'Document not found.', array( 'status' => 404 ) );
 		}
 
 		return true;
@@ -339,14 +335,10 @@ class DocumentsController extends \WP_REST_Controller {
 
 		$id   = (int) $request->get_param( 'id' );
 		$body = $request->get_json_params();
-		if ( ! is_array( $body ) || ! array_key_exists( 'expected_version', $body ) || ! is_numeric( $body['expected_version'] ) || (int) $body['expected_version'] < 1 ) {
-			return new \WP_Error(
-				'missing_expected_version',
-				'An expected_version from the loaded document is required.',
-				array( 'status' => 428 )
-			);
+		$expected_version = ExpectedVersion::from_input( $body );
+		if ( is_wp_error( $expected_version ) ) {
+			return $expected_version;
 		}
-		$expected_version = (int) $body['expected_version'];
 		unset( $body['expected_version'] );
 
 		$has_tags = array_key_exists( 'tag_ids', $body );
@@ -359,7 +351,7 @@ class DocumentsController extends \WP_REST_Controller {
 			if ( $has_tags ) {
 				return $this->rollback_document_transaction( $result, 'update', $id );
 			}
-			return $result;
+			return $this->with_document_error_status( $result );
 		}
 
 		// Sync tags if provided.
@@ -394,13 +386,14 @@ class DocumentsController extends \WP_REST_Controller {
 	public function delete_item( $request ) {
 		$id   = (int) $request->get_param( 'id' );
 		$body = $request->get_json_params();
-		if ( ! is_array( $body ) || ! array_key_exists( 'expected_version', $body ) || ! is_numeric( $body['expected_version'] ) || (int) $body['expected_version'] < 1 ) {
-			return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+		$expected_version = ExpectedVersion::from_input( $body );
+		if ( is_wp_error( $expected_version ) ) {
+			return $expected_version;
 		}
-		$result = Document::archive( $id, (int) $body['expected_version'] );
+		$result = Document::archive( $id, $expected_version );
 
 		if ( is_wp_error( $result ) ) {
-			return $result;
+			return $this->with_document_error_status( $result );
 		}
 
 		return rest_ensure_response( array( 'id' => $id, 'status' => 'archived' ) );
@@ -415,7 +408,7 @@ class DocumentsController extends \WP_REST_Controller {
 
 		$result = Document::fork( $id, $body ?: array() );
 		if ( is_wp_error( $result ) ) {
-			return $result;
+			return $this->with_document_error_status( $result );
 		}
 
 		return new \WP_REST_Response( (array) $result, 201 );
@@ -453,11 +446,15 @@ class DocumentsController extends \WP_REST_Controller {
 		$id      = (int) $request->get_param( 'id' );
 		$version = (int) $request->get_param( 'version' );
 		$body    = $request->get_json_params();
-		if ( ! is_array( $body ) || ! array_key_exists( 'expected_version', $body ) || ! is_numeric( $body['expected_version'] ) || (int) $body['expected_version'] < 1 ) {
-			return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+		$expected_version = ExpectedVersion::from_input( $body );
+		if ( is_wp_error( $expected_version ) ) {
+			return $expected_version;
+		}
+		if ( ! Document::find( $id ) ) {
+			return new \WP_Error( 'not_found', 'Document not found.', array( 'status' => 404 ) );
 		}
 
-		$result = Revision::restore( $id, $version, (int) $body['expected_version'] );
+		$result = Revision::restore( $id, $version, $expected_version );
 		if ( is_wp_error( $result ) ) {
 			return $result;
 		}
@@ -558,16 +555,12 @@ class DocumentsController extends \WP_REST_Controller {
 	public function publish_item( $request ) {
 		global $wpdb;
 
-		$id         = (int) $request->get_param( 'id' );
-		$body       = $request->get_json_params();
-		if ( ! is_array( $body ) || ! array_key_exists( 'expected_version', $body ) || ! is_numeric( $body['expected_version'] ) || (int) $body['expected_version'] < 1 ) {
-			return new \WP_Error(
-				'missing_expected_version',
-				__( 'An expected_version from the loaded document is required.', 'abilities-for-ai' ),
-				array( 'status' => 428 )
-			);
+		$id               = (int) $request->get_param( 'id' );
+		$body             = $request->get_json_params();
+		$expected_version = ExpectedVersion::from_input( $body );
+		if ( is_wp_error( $expected_version ) ) {
+			return $expected_version;
 		}
-		$expected_version = (int) $body['expected_version'];
 		$lock_name  = 'mycelium_knowledge_publish_' . $id;
 		$lock_query = $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 0 );
 		if ( 1 !== (int) $wpdb->get_var( $lock_query ) ) {
@@ -815,19 +808,16 @@ class DocumentsController extends \WP_REST_Controller {
 				'post_deleted' => $post_deleted,
 			);
 		} else {
-			$post_restore = wp_update_post( $prior_state['post'], true );
-			$tag_restore  = wp_set_post_tags( $post_id, $prior_state['tags'] );
-			$current_post = get_post( $post_id );
-			$current_tags = wp_get_post_tags( $post_id, array( 'fields' => 'names' ) );
-			$fields_ok    = ! is_wp_error( $post_restore ) && (int) $post_restore === (int) $post_id && $this->publication_fields_match( $current_post, $prior_state['post'] );
-			$tags_ok      = ! is_wp_error( $tag_restore ) && false !== $tag_restore && is_array( $current_tags ) && $this->same_tag_names( $current_tags, $prior_state['tags'] );
-			$compensated  = $fields_ok && $tags_ok;
+			$restored     = $this->restore_publication_state( $post_id, $prior_state );
+			$compensated  = $restored['compensated'];
 			$state        = array(
 				'operation'            => 'update',
 				'post_id'              => (int) $post_id,
 				'compensated'          => $compensated,
-				'post_fields_restored' => $fields_ok,
-				'tags_restored'        => $tags_ok,
+				'post_fields_restored' => $restored['fields_restored'],
+				'tags_restored'        => $restored['tags_restored'],
+				'post_restore_error'   => $restored['post_restore_error'],
+				'tag_restore_error'    => $restored['tag_restore_error'],
 			);
 		}
 
@@ -931,38 +921,75 @@ class DocumentsController extends \WP_REST_Controller {
 	 * @return \WP_Error
 	 */
 	private function compensate_update_tag_failure( $post_id, $prior_state, $tag_result ) {
+		$restored = $this->restore_publication_state( $post_id, $prior_state );
+
+		return $this->publication_tag_error(
+			$restored['compensated'] ? 'publication_tags_failed' : 'publication_partial_write',
+			$post_id,
+			'update',
+			$tag_result,
+			$restored['compensated'],
+			array(
+				'post_exists'          => $restored['post_exists'],
+				'post_fields_restored' => $restored['fields_restored'],
+				'content_restored'     => $restored['content_restored'],
+				'status_restored'      => $restored['status_restored'],
+				'tags_restored'        => $restored['tags_restored'],
+				'post_status'          => $restored['post_status'],
+				'post_content_hash'    => $restored['post_content_hash'],
+				'tag_names'            => $restored['tag_names'],
+				'post_restore_error'   => $restored['post_restore_error'],
+				'tag_restore_error'    => $restored['tag_restore_error'],
+			)
+		);
+	}
+
+	/**
+	 * Restore and verify the WordPress state captured before publication.
+	 *
+	 * @param int   $post_id     WordPress post ID.
+	 * @param array $prior_state Captured post fields and tags.
+	 * @return array<string,mixed>
+	 */
+	private function restore_publication_state( $post_id, $prior_state ) {
 		$post_restore = wp_update_post( $prior_state['post'], true );
 		$tag_restore  = wp_set_post_tags( $post_id, $prior_state['tags'] );
 		$current_post = get_post( $post_id );
 		$current_tags = wp_get_post_tags( $post_id, array( 'fields' => 'names' ) );
 
+		$post_restored    = ! is_wp_error( $post_restore ) && (int) $post_restore === (int) $post_id;
+		$tag_restore_ok   = ! is_wp_error( $tag_restore ) && false !== $tag_restore;
+		$fields_restored  = $post_restored && $this->publication_fields_match( $current_post, $prior_state['post'] );
+		$tags_restored    = $tag_restore_ok && is_array( $current_tags ) && $this->same_tag_names( $current_tags, $prior_state['tags'] );
 		$content_restored = $current_post && $current_post->post_content === $prior_state['post']['post_content'];
 		$status_restored  = $current_post && $current_post->post_status === $prior_state['post']['post_status'];
-		$tags_restored    = is_array( $current_tags ) && $this->same_tag_names( $current_tags, $prior_state['tags'] );
-		$fields_restored  = $this->publication_fields_match( $current_post, $prior_state['post'] );
-		$post_restored    = ! is_wp_error( $post_restore ) && (int) $post_restore === $post_id;
-		$tag_restore_ok   = ! is_wp_error( $tag_restore ) && false !== $tag_restore;
-		$compensated      = $post_restored && $tag_restore_ok && $fields_restored && $tags_restored;
 
-		return $this->publication_tag_error(
-			$compensated ? 'publication_tags_failed' : 'publication_partial_write',
-			$post_id,
-			'update',
-			$tag_result,
-			$compensated,
-			array(
-				'post_exists'          => (bool) $current_post,
-				'post_fields_restored' => (bool) $fields_restored,
-				'content_restored'     => (bool) $content_restored,
-				'status_restored'      => (bool) $status_restored,
-				'tags_restored'        => (bool) $tags_restored,
-				'post_status'          => $current_post ? $current_post->post_status : null,
-				'post_content_hash'    => $current_post ? hash( 'sha256', (string) $current_post->post_content ) : null,
-				'tag_names'            => is_array( $current_tags ) ? array_values( $current_tags ) : null,
-				'post_restore_error'   => is_wp_error( $post_restore ) ? $post_restore->get_error_code() : null,
-				'tag_restore_error'    => is_wp_error( $tag_restore ) ? $tag_restore->get_error_code() : ( false === $tag_restore ? 'wp_set_post_tags_failed' : null ),
-			)
+		return array(
+			'compensated'          => $post_restored && $tag_restore_ok && $fields_restored && $tags_restored,
+			'post_exists'          => (bool) $current_post,
+			'fields_restored'      => (bool) $fields_restored,
+			'content_restored'     => (bool) $content_restored,
+			'status_restored'      => (bool) $status_restored,
+			'tags_restored'        => (bool) $tags_restored,
+			'post_status'          => $current_post ? $current_post->post_status : null,
+			'post_content_hash'    => $current_post ? hash( 'sha256', (string) $current_post->post_content ) : null,
+			'tag_names'            => is_array( $current_tags ) ? array_values( $current_tags ) : null,
+			'post_restore_error'   => is_wp_error( $post_restore ) ? $post_restore->get_error_code() : null,
+			'tag_restore_error'    => is_wp_error( $tag_restore ) ? $tag_restore->get_error_code() : ( false === $tag_restore ? 'wp_set_post_tags_failed' : null ),
 		);
+	}
+
+	/**
+	 * Preserve the REST 404 contract for model-level missing-document errors.
+	 *
+	 * @param \WP_Error $error Model error.
+	 * @return \WP_Error
+	 */
+	private function with_document_error_status( $error ) {
+		if ( 'not_found' === $error->get_error_code() ) {
+			$error->add_data( array( 'status' => 404 ) );
+		}
+		return $error;
 	}
 
 	/**
@@ -1084,6 +1111,9 @@ class DocumentsController extends \WP_REST_Controller {
 		}
 
 		$data                   = (array) $failure->get_error_data();
+		if ( 'not_found' === $failure->get_error_code() ) {
+			$data['status'] = 404;
+		}
 		$data['rollback_state'] = 'succeeded';
 		if ( 'unknown' !== ( $data['persistence_state'] ?? '' ) ) {
 			$data['persistence_state'] = 'rolled_back';

@@ -16,6 +16,7 @@ defined( 'ABSPATH' ) || exit;
 
 use WickedEvolutions\AbilitiesForAI\Core\Registrar;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\AbilitiesForAI\Knowledge\ExpectedVersion;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Session;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Observation;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Revision;
@@ -151,11 +152,11 @@ add_action( 'wp_abilities_api_init', function() {
 			),
 		),
 		'callback' => function( $input ) {
-			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
-				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			$expected_version = ExpectedVersion::from_input( $input );
+			if ( is_wp_error( $expected_version ) ) {
+				return $expected_version;
 			}
 			$id               = (int) $input['id'];
-			$expected_version = (int) $input['expected_version'];
 			unset( $input['id'], $input['expected_version'] );
 			$result = Document::update( $id, $input, false, $expected_version );
 			if ( is_wp_error( $result ) ) {
@@ -179,10 +180,11 @@ add_action( 'wp_abilities_api_init', function() {
 			),
 		),
 		'callback' => function( $input ) {
-			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
-				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			$expected_version = ExpectedVersion::from_input( $input );
+			if ( is_wp_error( $expected_version ) ) {
+				return $expected_version;
 			}
-			$result = Document::archive( (int) $input['id'], (int) $input['expected_version'] );
+			$result = Document::archive( (int) $input['id'], $expected_version );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}
@@ -488,10 +490,11 @@ add_action( 'wp_abilities_api_init', function() {
 			),
 		),
 		'callback' => function( $input ) {
-			if ( ! isset( $input['expected_version'] ) || ! is_numeric( $input['expected_version'] ) || (int) $input['expected_version'] < 1 ) {
-				return new \WP_Error( 'missing_expected_version', 'An expected_version from the loaded document is required.', array( 'status' => 428 ) );
+			$expected_version = ExpectedVersion::from_input( $input );
+			if ( is_wp_error( $expected_version ) ) {
+				return $expected_version;
 			}
-			$result = Revision::restore( (int) $input['document_id'], (int) $input['version'], (int) $input['expected_version'] );
+			$result = Revision::restore( (int) $input['document_id'], (int) $input['version'], $expected_version );
 			if ( is_wp_error( $result ) ) {
 				return $result;
 			}

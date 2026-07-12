@@ -166,6 +166,8 @@ final class KnowledgeDocumentsRestTestWpdb {
 	public $document_row;
 	public $document_rows = array();
 	public $row_reads = 0;
+	public $var_reads = 0;
+	public $document_existence_reads = 0;
 	public $result_queries = array();
 	public $query_calls = array();
 	public $insert_calls = array();
@@ -247,7 +249,9 @@ final class KnowledgeDocumentsRestTestWpdb {
 	}
 
 	public function get_var( $query ) {
+		$this->var_reads++;
 		if ( preg_match( '/SELECT id FROM wp_kl_documents WHERE id = (\d+)/', $query, $matches ) ) {
+			$this->document_existence_reads++;
 			$id = (int) $matches[1];
 			if ( $this->document_rows ) {
 				return isset( $this->document_rows[ $id ] ) ? $id : null;
@@ -511,6 +515,22 @@ final class KnowledgeDocumentsRestContractTest extends TestCase {
 		$this->assertSame( 403, $read_or_update->get_error_data()['status'] );
 		$this->assertFalse( $publish );
 		$this->assertSame( 0, $this->wpdb->row_reads, 'Capability checks must run before resolving a guessed ID.' );
+		$this->assertSame( 0, $this->wpdb->var_reads, 'Capability checks must deny before even an existence query.' );
+	}
+
+	public function test_authorized_item_lifecycle_defers_the_single_document_read_to_the_handler(): void {
+		$GLOBALS['_test_user_caps'] = array( 'manage_options' );
+		$this->wpdb->document_row = $this->protected_document();
+		$request = new KnowledgeDocumentsRestTestRequest( array( 'id' => 17 ) );
+		$controller = new DocumentsController();
+
+		$result = $controller->item_permissions_check( $request );
+		$response = $controller->get_item( $request );
+
+		$this->assertTrue( $result );
+		$this->assertNotInstanceOf( WP_Error::class, $response );
+		$this->assertSame( 1, $this->wpdb->row_reads );
+		$this->assertSame( 0, $this->wpdb->document_existence_reads );
 	}
 
 	public function test_publish_requires_knowledge_access_and_post_publish_capability(): void {
@@ -626,6 +646,17 @@ final class KnowledgeDocumentsRestContractTest extends TestCase {
 		$this->assertSame( 409, $stale->get_error_data()['status'] );
 		$this->assertSame( 2, $stale->get_error_data()['current_version'] );
 		$this->assertSame( 'Sensitive content', $this->wpdb->document_row->content );
+	}
+
+	public function test_missing_transactional_update_preserves_rest_404_after_rollback(): void {
+		$result = ( new DocumentsController() )->update_item( new KnowledgeDocumentsRestTestRequest(
+			array( 'id' => 999 ),
+			array( 'tag_ids' => array(), 'expected_version' => 1 )
+		) );
+
+		$this->assertSame( 'not_found', $result->get_error_code() );
+		$this->assertSame( 404, $result->get_error_data()['status'] );
+		$this->assertSame( 'succeeded', $result->get_error_data()['rollback_state'] );
 	}
 
 	public function test_mutations_with_null_json_bodies_require_expected_version(): void {
@@ -1237,6 +1268,34 @@ final class KnowledgeDocumentsRestContractTest extends TestCase {
 		$this->assertSame( 'Original content', $GLOBALS['_test_knowledge_posts'][ 88 ]->post_content );
 		$this->assertSame( array( 'old-tag' ), $GLOBALS['_test_post_tags'][ 88 ] );
 		$this->assertSame( 'Concurrent edit', $this->wpdb->document_row->content );
+	}
+
+	public function test_stale_publish_reports_restore_api_failure_even_when_observed_state_matches(): void {
+		$this->wpdb->document_row = $this->editable_document();
+		$this->wpdb->document_row->wp_post_id = 88;
+		$GLOBALS['_test_user_caps'] = array( 'edit_post' );
+		$GLOBALS['_test_knowledge_posts'][ 88 ] = $this->published_post( 88 );
+		$GLOBALS['_test_post_tags'][ 88 ] = array( 'old-tag' );
+		$GLOBALS['_test_wp_update_post_result'] = array(
+			88,
+			new WP_Error( 'restore_failed', 'Post restore failed.' ),
+		);
+		$GLOBALS['_test_after_wp_post_write'] = function () {
+			unset( $GLOBALS['_test_after_wp_post_write'] );
+			$GLOBALS['_test_knowledge_posts'][ 88 ] = $this->published_post( 88 );
+			$this->wpdb->document_row->version = 2;
+			$this->wpdb->document_row->content = 'Concurrent edit';
+		};
+
+		$result = ( new DocumentsController() )->publish_item( new KnowledgeDocumentsRestTestRequest(
+			array( 'id' => 17 ),
+			array( 'expected_version' => 1, 'post_title' => 'Replacement title', 'post_category' => array( 3 ) )
+		) );
+
+		$this->assertSame( 'publication_partial_write', $result->get_error_code() );
+		$this->assertFalse( $result->get_error_data()['compensated'] );
+		$this->assertFalse( $result->get_error_data()['post_fields_restored'] );
+		$this->assertSame( 'restore_failed', $result->get_error_data()['post_restore_error'] );
 	}
 
 	public function test_publish_create_unlinks_post_when_document_changes_after_link_write(): void {
