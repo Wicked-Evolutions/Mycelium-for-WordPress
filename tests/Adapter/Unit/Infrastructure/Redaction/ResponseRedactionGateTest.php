@@ -46,7 +46,7 @@ class ResponseRedactionGateTest extends TestCase {
 				'customers' => array(
 					array(
 						'id'            => 5,
-						'email'         => 'jacob@willow.se',
+						'email'         => 'person@example.com',
 						'first_name'    => 'Jacob',
 						'session_token' => 'st_live_secret',
 					),
@@ -79,7 +79,7 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertSame( 'jacob@willow.se', $out['data']['customers'][0]['email'], 'Bucket 3 exemption should pass email through.' );
+		$this->assertSame( 'person@example.com', $out['data']['customers'][0]['email'], 'Bucket 3 exemption should pass email through.' );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['customers'][0]['session_token'], 'Bucket 1 must always redact regardless of exemption.' );
 	}
 
@@ -121,7 +121,7 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertSame( 'jacob@willow.se', $out['data']['customers'][0]['email'], 'Bucket 3 exemption on the inner ability must pass email through.' );
+		$this->assertSame( 'person@example.com', $out['data']['customers'][0]['email'], 'Bucket 3 exemption on the inner ability must pass email through.' );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['customers'][0]['session_token'], 'Bucket 1 must still redact even with Bucket 3 exempt.' );
 	}
 
@@ -224,7 +224,7 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertSame( 'jacob@willow.se', $out['data']['customers'][0]['email'] );
+		$this->assertSame( 'person@example.com', $out['data']['customers'][0]['email'] );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['customers'][0]['session_token'] );
 	}
 
@@ -283,7 +283,7 @@ class ResponseRedactionGateTest extends TestCase {
 			'results' => array(
 				array(
 					'content'           => array( array( 'type' => 'text', 'text' => '...' ) ),
-					'structuredContent' => array( 'email' => 'jacob@willow.se' ),
+					'structuredContent' => array( 'email' => 'person@example.com' ),
 				),
 			),
 		);
@@ -397,7 +397,7 @@ class ResponseRedactionGateTest extends TestCase {
 		$response = array(
 			'success' => true,
 			'data'    => array(
-				'email'         => 'jacob@willow.se',
+				'email'         => 'person@example.com',
 				'session_token' => 'st_live_secret',
 				'api_key'       => 'sk_live_xxx',
 				'password'      => 'hunter2',
@@ -417,7 +417,7 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertSame( 'jacob@willow.se', $out['data']['email'], 'Bucket 3 exempt — email passes.' );
+		$this->assertSame( 'person@example.com', $out['data']['email'], 'Bucket 3 exempt — email passes.' );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['session_token'] );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['api_key'] );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['password'] );
@@ -430,7 +430,7 @@ class ResponseRedactionGateTest extends TestCase {
 		// "no scope" which means no exemption applies. The body wouldn't
 		// normally contain PII at this method anyway, but a sentinel
 		// e-mail in the body must redact.
-		$response = array( 'data' => array( 'email' => 'jacob@willow.se' ) );
+		$response = array( 'data' => array( 'email' => 'person@example.com' ) );
 
 		$out = ResponseRedactionGate::apply(
 			$response,
@@ -484,7 +484,7 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame(
-			'jacob@willow.se',
+			'person@example.com',
 			$out['data']['customers'][0]['email'],
 			'Dash-form meta-tool wrapper must still honour inner exemption.'
 		);
@@ -498,7 +498,7 @@ class ResponseRedactionGateTest extends TestCase {
 			'results' => array(
 				array(
 					'content'           => array( array( 'type' => 'text', 'text' => '...' ) ),
-					'structuredContent' => array( 'email' => 'jacob@willow.se' ),
+					'structuredContent' => array( 'email' => 'person@example.com' ),
 				),
 			),
 		);
@@ -536,7 +536,7 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame(
-			'jacob@willow.se',
+			'person@example.com',
 			$out['data']['customers'][0]['email'],
 			'Direct dash-form tools/call must translate to slash for exemption lookup.'
 		);
@@ -625,7 +625,7 @@ class ResponseRedactionGateTest extends TestCase {
 		$response = array(
 			'success' => true,
 			'data'    => array(
-				'email'         => 'jacob@willow.se',
+				'email'         => 'person@example.com',
 				'session_token' => 'st_live_secret',
 				'api_key'       => 'sk_live_xxx',
 			),
@@ -644,7 +644,7 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertSame( 'jacob@willow.se', $out['data']['email'] );
+		$this->assertSame( 'person@example.com', $out['data']['email'] );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['session_token'] );
 		$this->assertSame( '[redacted:bucket_1]', $out['data']['api_key'] );
 	}
@@ -683,7 +683,7 @@ class ResponseRedactionGateTest extends TestCase {
 			'users' => array(
 				array(
 					'id'            => 5,
-					'email'         => 'jacob@willow.se',
+					'email'         => 'person@example.com',
 					'session_token' => 'st_live_secret',
 				),
 			),
@@ -704,7 +704,7 @@ class ResponseRedactionGateTest extends TestCase {
 		// no raw email or secret may remain in the serialised string.
 		$text = $out['content'][0]['text'];
 		$this->assertIsString( $text );
-		$this->assertStringNotContainsString( 'jacob@willow.se', $text );
+		$this->assertStringNotContainsString( 'person@example.com', $text );
 		$this->assertStringNotContainsString( 'st_live_secret', $text );
 		$this->assertStringContainsString( '[redacted:bucket_3]', $text );
 		$this->assertStringContainsString( '[redacted:bucket_1]', $text );
@@ -725,7 +725,7 @@ class ResponseRedactionGateTest extends TestCase {
 			'success' => true,
 			'data'    => array(
 				'customers' => array(
-					array( 'id' => 5, 'email' => 'jacob@willow.se' ),
+					array( 'id' => 5, 'email' => 'person@example.com' ),
 				),
 			),
 		);
@@ -744,7 +744,7 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame( '[redacted:bucket_3]', $out['structuredContent']['data']['customers'][0]['email'] );
-		$this->assertStringNotContainsString( 'jacob@willow.se', $out['content'][0]['text'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][0]['text'] );
 	}
 
 	public function test_text_channel_exemption_passes_email_through_both_channels(): void {
@@ -755,7 +755,7 @@ class ResponseRedactionGateTest extends TestCase {
 		Repo::add_exemption( Repo::BUCKET_CONTACT, 'fluent-cart/list-customers' );
 
 		$payload = array(
-			'data' => array( 'email' => 'jacob@willow.se', 'session_token' => 'st_live_secret' ),
+			'data' => array( 'email' => 'person@example.com', 'session_token' => 'st_live_secret' ),
 		);
 
 		$out = ResponseRedactionGate::apply(
@@ -772,8 +772,8 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		// Bucket 3 exempt — email passes on both channels.
-		$this->assertSame( 'jacob@willow.se', $out['structuredContent']['data']['email'] );
-		$this->assertStringContainsString( 'jacob@willow.se', $out['content'][0]['text'] );
+		$this->assertSame( 'person@example.com', $out['structuredContent']['data']['email'] );
+		$this->assertStringContainsString( 'person@example.com', $out['content'][0]['text'] );
 		// Bucket 1 still redacts on both.
 		$this->assertSame( '[redacted:bucket_1]', $out['structuredContent']['data']['session_token'] );
 		$this->assertStringNotContainsString( 'st_live_secret', $out['content'][0]['text'] );
@@ -811,7 +811,7 @@ class ResponseRedactionGateTest extends TestCase {
 		// Single-channel text response (no structuredContent). The reconciler
 		// best-effort decodes the JSON, runs redaction, re-encodes. PII must
 		// not leak in the text.
-		$payload = array( 'email' => 'jacob@willow.se', 'name' => 'Jacob' );
+		$payload = array( 'email' => 'person@example.com', 'name' => 'Jacob' );
 
 		$response = array(
 			'content' => array(
@@ -830,7 +830,7 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$text = $out['content'][0]['text'];
-		$this->assertStringNotContainsString( 'jacob@willow.se', $text );
+		$this->assertStringNotContainsString( 'person@example.com', $text );
 		$this->assertStringContainsString( '[redacted:bucket_3]', $text );
 		// Non-PII fields preserved.
 		$this->assertStringContainsString( 'Jacob', $text );
@@ -890,7 +890,7 @@ class ResponseRedactionGateTest extends TestCase {
 		// Defensive: the adapter writes only content[0] today, but the
 		// reconciler must regenerate every text part if a future handler
 		// emits several from the same structured payload.
-		$payload  = array( 'email' => 'jacob@willow.se' );
+		$payload  = array( 'email' => 'person@example.com' );
 		$response = array(
 			'content'           => array(
 				array( 'type' => 'text', 'text' => json_encode( $payload ) ),
@@ -906,8 +906,8 @@ class ResponseRedactionGateTest extends TestCase {
 			1
 		);
 
-		$this->assertStringNotContainsString( 'jacob@willow.se', $out['content'][0]['text'] );
-		$this->assertStringNotContainsString( 'jacob@willow.se', $out['content'][1]['text'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][0]['text'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][1]['text'] );
 		$this->assertSame( $out['content'][0]['text'], $out['content'][1]['text'] );
 	}
 
@@ -927,7 +927,7 @@ class ResponseRedactionGateTest extends TestCase {
 	public function test_text_channel_response_without_content_unchanged(): void {
 		// Defensive: tools/call result without a `content` key (theoretical /
 		// future shape) passes through unchanged.
-		$response = array( 'data' => array( 'email' => 'jacob@willow.se' ) );
+		$response = array( 'data' => array( 'email' => 'person@example.com' ) );
 
 		$out = ResponseRedactionGate::apply(
 			$response,
@@ -945,7 +945,7 @@ class ResponseRedactionGateTest extends TestCase {
 	public function test_text_channel_metadata_preserved_through_reconciliation(): void {
 		// Internal _metadata bookkeeping must survive the reconciler — it's
 		// extracted in apply() before redaction and re-attached after.
-		$payload = array( 'email' => 'jacob@willow.se' );
+		$payload = array( 'email' => 'person@example.com' );
 		$response = array(
 			'content'           => array(
 				array( 'type' => 'text', 'text' => json_encode( $payload ) ),
@@ -962,6 +962,6 @@ class ResponseRedactionGateTest extends TestCase {
 		);
 
 		$this->assertSame( array( 'component_type' => 'tool', 'tool_name' => 'users/list' ), $out['_metadata'] );
-		$this->assertStringNotContainsString( 'jacob@willow.se', $out['content'][0]['text'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][0]['text'] );
 	}
 }

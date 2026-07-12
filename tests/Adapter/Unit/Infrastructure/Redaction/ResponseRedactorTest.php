@@ -23,7 +23,7 @@ class ResponseRedactorTest extends TestCase {
 			'users' => array(
 				array(
 					'id'         => 5,
-					'email'      => 'jacob@willow.se',
+					'email'      => 'person@example.com',
 					'user_login' => 'jacob',
 					'first_name' => 'Jacob',
 					'last_name'  => 'Willow',
@@ -354,12 +354,12 @@ class ResponseRedactorTest extends TestCase {
 
 	public function test_no_regex_over_full_json_document(): void {
 		$response = array(
-			'note' => 'hi my email is jacob@willow.se thanks',
+			'note' => 'hi my email is person@example.com thanks',
 		);
 
 		$out = ( new ResponseRedactor() )->redact( $response );
 
-		$this->assertSame( 'hi my email is jacob@willow.se thanks', $out['note'] );
+		$this->assertSame( 'hi my email is person@example.com thanks', $out['note'] );
 	}
 
 	// ── Adversarial acceptance ────────────────────────────────────────────────
@@ -392,12 +392,12 @@ class ResponseRedactorTest extends TestCase {
 
 	public function test_comment_body_with_email_in_text_passes_through(): void {
 		$response = array(
-			'comment_content' => 'Reply to jacob@willow.se for more info.',
+			'comment_content' => 'Reply to person@example.com for more info.',
 		);
 
 		$out = ( new ResponseRedactor() )->redact( $response );
 
-		$this->assertSame( 'Reply to jacob@willow.se for more info.', $out['comment_content'] );
+		$this->assertSame( 'Reply to person@example.com for more info.', $out['comment_content'] );
 	}
 
 	public function test_bucket1_cannot_be_disabled_via_master_toggle(): void {

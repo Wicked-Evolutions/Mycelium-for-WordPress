@@ -120,11 +120,11 @@ separately). No screens in this slice.
   read/write like the native siblings. A second manifest would overwrite the core
   one (last-wins) or break the shipped module count — reuse is the drift-free path.
 
-### Fixed — Stage C1 follow-up: category wildcards resolve the three-segment natives (#35)
+### Fixed — Stage C1 follow-up: category wildcards resolve the namespaced natives (#35)
 
 The C1 rename (below) exposed a latent bug in three independent, byte-identical
 copies of the scope wildcard matcher: a `<name>/*` category wildcard was
-implemented as a pure slug-PREFIX test, so once the natives became three-segment
+implemented as a pure slug-PREFIX test, so once the natives became namespaced
 (`mycelium/agents-list`, whose first segment is now `mycelium`) an `agents/*`
 wildcard — meaning "every ability in the AGENTS category" — stopped resolving
 them. Landed ON the C1 branch so the rename and its repair merge atomically; no
@@ -158,7 +158,7 @@ commit ever ships broken native wildcards.
 ### Changed — Stage C1: Mycelium-native abilities renamed to the `mycelium/*` vendor namespace (ledger Slot 17 / plan D-A)
 
 The 28 unreleased Mycelium-native ability slugs (agents 6, skills 8, chat 4,
-jobs 6, approvals 4) are now 3-segment `mycelium/*` names — `agents/list` ->
+jobs 6, approvals 4) now use two-segment WordPress-valid `mycelium/*` names — `agents/list` ->
 `mycelium/agents-list`, and likewise for the skills, chat, jobs, and approvals
 categories. `knowledge/*` is NOT renamed (shipped Abilities for AI surface in
 the frozen contract fixture); the 1,498 shipped vendor/core slugs are
