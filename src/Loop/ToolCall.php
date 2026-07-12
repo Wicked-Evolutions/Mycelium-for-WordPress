@@ -40,7 +40,7 @@ final class ToolCall {
 	 * @param string $call_id Optional call id; one is derived when omitted.
 	 */
 	public function __construct( $ability, array $args = array(), $call_id = '' ) {
-		$this->ability = (string) $ability;
+		$this->ability = AbilityName::canonical( $ability );
 		$this->args    = $args;
 		$this->call_id = '' !== (string) $call_id
 			? (string) $call_id

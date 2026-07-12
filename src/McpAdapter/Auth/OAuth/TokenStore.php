@@ -56,8 +56,8 @@ final class TokenStore {
 	 * @param string|null $family_id     Existing family ID to inherit (rotation path).
 	 *                                   Null generates a fresh family ID (initial issuance).
 	 * @param string      $selected_role Role slug the operator chose at consent
-	 *                                   (#88). Empty string = no downgrade (single-
-	 *                                   role op or auto-approve path). Persisted on
+	 *                                   (#88). Empty string is retained only for
+	 *                                   legacy/internal callers. Persisted on
 	 *                                   both access + refresh rows so rotation
 	 *                                   inherits it without re-consulting the code.
 	 * @return array{access_token: string, token_type: string, refresh_token: string, expires_in: int, scope: string}
@@ -71,6 +71,40 @@ final class TokenStore {
 		int     $refresh_ttl   = self::REFRESH_TTL,
 		?string $family_id     = null,
 		string  $selected_role = ''
+	): array {
+		self::begin_transaction( 'token_issue_begin' );
+		try {
+			$pair = self::insert_pair(
+				$client_id,
+				$user_id,
+				$scope,
+				$resource,
+				$access_ttl,
+				$refresh_ttl,
+				$family_id,
+				$selected_role
+			);
+			self::commit_transaction( 'token_issue_commit' );
+			return $pair;
+		} catch ( \Throwable $e ) {
+			self::rollback_and_throw( 'token_issue', $e );
+		}
+	}
+
+	/**
+	 * Insert one access/refresh pair inside an already-open transaction.
+	 *
+	 * @return array{access_token:string,token_type:string,refresh_token:string,expires_in:int,scope:string}
+	 */
+	private static function insert_pair(
+		string $client_id,
+		int $user_id,
+		string $scope,
+		string $resource,
+		int $access_ttl,
+		int $refresh_ttl,
+		?string $family_id,
+		string $selected_role
 	): array {
 		global $wpdb;
 
@@ -92,47 +126,45 @@ final class TokenStore {
 		$access_expires  = gmdate( 'Y-m-d H:i:s', time() + $access_ttl );
 		$refresh_expires = gmdate( 'Y-m-d H:i:s', time() + $refresh_ttl );
 
-		$wpdb->query( 'START TRANSACTION' );
-		try {
-			$wpdb->insert(
-				self::access_table(),
-				[
-					'token_hash'    => $access_hash,
-					'client_id'     => $client_id,
-					'user_id'       => $user_id,
-					'scope'         => $scope,
-					'resource'      => $resource,
-					'selected_role' => $selected_role,
-					'expires_at'    => $access_expires,
-					'revoked'       => 0,
-					'created_at'    => $now,
-				],
-				[ '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%d', '%s' ]
-			);
-			$access_id = (int) $wpdb->insert_id;
+		$access_inserted = $wpdb->insert(
+			self::access_table(),
+			[
+				'token_hash'    => $access_hash,
+				'client_id'     => $client_id,
+				'user_id'       => $user_id,
+				'scope'         => $scope,
+				'resource'      => $resource,
+				'selected_role' => $selected_role,
+				'expires_at'    => $access_expires,
+				'revoked'       => 0,
+				'created_at'    => $now,
+			],
+			[ '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%d', '%s' ]
+		);
+		if ( false === $access_inserted ) {
+			throw OAuthStorageException::from_wpdb( 'token_issue_access_insert', $wpdb );
+		}
+		$access_id = (int) $wpdb->insert_id;
 
-			$wpdb->insert(
-				self::refresh_table(),
-				[
-					'token_hash'      => $refresh_hash,
-					'access_token_id' => $access_id,
-					'client_id'       => $client_id,
-					'user_id'         => $user_id,
-					'scope'           => $scope,
-					'resource'        => $resource,
-					'family_id'       => $family_id,
-					'selected_role'   => $selected_role,
-					'expires_at'      => $refresh_expires,
-					'revoked'         => 0,
-					'created_at'      => $now,
-				],
-				[ '%s', '%d', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
-			);
-
-			$wpdb->query( 'COMMIT' );
-		} catch ( \Throwable $e ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $e;
+		$refresh_inserted = $wpdb->insert(
+			self::refresh_table(),
+			[
+				'token_hash'      => $refresh_hash,
+				'access_token_id' => $access_id,
+				'client_id'       => $client_id,
+				'user_id'         => $user_id,
+				'scope'           => $scope,
+				'resource'        => $resource,
+				'family_id'       => $family_id,
+				'selected_role'   => $selected_role,
+				'expires_at'      => $refresh_expires,
+				'revoked'         => 0,
+				'created_at'      => $now,
+			],
+			[ '%s', '%d', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
+		);
+		if ( false === $refresh_inserted ) {
+			throw OAuthStorageException::from_wpdb( 'token_issue_refresh_insert', $wpdb );
 		}
 
 		return [
@@ -153,8 +185,8 @@ final class TokenStore {
 	 *     the same old refresh token returns the *same* plaintext pair issued
 	 *     at rotation time. The pair is stored encrypted-at-rest under a key
 	 *     derived from the old plaintext token (HKDF over AUTH_KEY); only a
-	 *     client presenting the original token can decrypt. On successful
-	 *     retry the blob is wiped (one-shot delivery).
+	 *     client presenting the original token can decrypt. An atomic conditional
+	 *     clear claims the blob before decryption (one-shot delivery).
 	 *
 	 *   - Outside the grace window, a retry is treated as replay: the entire
 	 *     token family is revoked and the blob is wiped.
@@ -162,18 +194,20 @@ final class TokenStore {
 	 * @param string $refresh_token Plaintext refresh token.
 	 * @param string $client_id     Must match stored client_id.
 	 * @return array|null Token pair on success; null triggers invalid_grant.
+	 * @throws OAuthStorageException When a rotation read or mutation fails.
 	 */
 	public static function rotate( string $refresh_token, string $client_id ): ?array {
 		global $wpdb;
 
 		$refresh_hash = hash( 'sha256', $refresh_token );
 
-		$row = $wpdb->get_row(
+		$row = self::read_row(
 			$wpdb->prepare(
 				'SELECT * FROM `' . self::refresh_table() . '` WHERE token_hash = %s AND client_id = %s',
 				$refresh_hash,
 				$client_id
-			)
+			),
+			'token_rotation_lookup'
 		);
 
 		if ( ! $row ) {
@@ -186,36 +220,7 @@ final class TokenStore {
 		}
 
 		if ( ! is_null( $row->rotated_at ) ) {
-			// This token was already rotated.
-			$rotated_at_ts = strtotime( $row->rotated_at . ' UTC' );
-			$age           = time() - $rotated_at_ts;
-
-			if ( $age <= self::ROTATION_GRACE_SECONDS ) {
-				// Idempotent retry within grace window — decrypt and return the
-				// original plaintext pair issued at rotation time.
-				$pair = self::decrypt_replay_blob( $row, $refresh_token );
-				if ( $pair === null ) {
-					// Blob missing or decryption failed — pre-C-2 row, or row
-					// already consumed by a prior retry. Fall through to invalid_grant.
-					return null;
-				}
-
-				// One-shot delivery: wipe the blob so a subsequent retry within
-				// the grace window cannot replay the same plaintext again.
-				$wpdb->update(
-					self::refresh_table(),
-					[ 'replay_blob' => null, 'replay_blob_iv' => null ],
-					[ 'token_hash' => $refresh_hash ],
-					[ '%s', '%s' ],
-					[ '%s' ]
-				);
-
-				return $pair;
-			}
-
-			// Replay detected outside grace — revoke entire family and wipe blob.
-			self::revoke_family( $row->family_id );
-			return null;
+			return self::claim_rotated_replay( $row, $refresh_hash, $refresh_token );
 		}
 
 		// Normal rotation path: token is valid, not yet rotated.
@@ -232,44 +237,104 @@ final class TokenStore {
 		// Issue new pair — inherit family_id so replay detection covers the full chain (H.2.1),
 		// and inherit selected_role so an operator-chosen role downgrade survives token rotation (#88).
 		$inherited_role = isset( $row->selected_role ) ? (string) $row->selected_role : '';
-		$new_pair       = self::issue(
-			$row->client_id,
-			(int) $row->user_id,
-			$row->scope,
-			$row->resource,
-			self::ACCESS_TTL,
-			self::REFRESH_TTL,
-			$row->family_id,
-			$inherited_role
+		self::begin_transaction( 'token_rotation_begin' );
+		try {
+			$new_pair = self::insert_pair(
+				$row->client_id,
+				(int) $row->user_id,
+				$row->scope,
+				$row->resource,
+				self::ACCESS_TTL,
+				self::REFRESH_TTL,
+				$row->family_id,
+				$inherited_role
+			);
+			$new_refresh_hash = hash( 'sha256', $new_pair['refresh_token'] );
+
+			// Encrypt the plaintext pair under a key derived from the *old* refresh
+			// token. Stored on the old row so a retry with the same old token can
+			// decrypt it within the grace window.
+			$encrypted = self::encrypt_replay_blob( $new_pair, $refresh_token );
+
+			// Mark old refresh as rotated (atomic update with condition).
+			$updated = $wpdb->update(
+				self::refresh_table(),
+				[
+					'revoked'         => 1,
+					'rotated_at'      => gmdate( 'Y-m-d H:i:s' ),
+					'rotated_to_hash' => $new_refresh_hash,
+					'replay_blob'     => $encrypted['ciphertext'],
+					'replay_blob_iv'  => $encrypted['iv'],
+				],
+				[ 'token_hash' => $refresh_hash, 'revoked' => 0 ],
+				[ '%d', '%s', '%s', '%s', '%s' ],
+				[ '%s', '%d' ]
+			);
+
+			if ( false === $updated ) {
+				throw OAuthStorageException::from_wpdb( 'token_rotation_mark_old', $wpdb );
+			}
+			if ( 1 === $updated ) {
+				self::commit_transaction( 'token_rotation_commit' );
+				return $new_pair;
+			}
+		} catch ( \Throwable $e ) {
+			self::rollback_and_throw( 'token_rotation', $e );
+		}
+
+		// Another request rotated this same row after both requests read it as
+		// current. Discard this request's speculative pair, then leave the old
+		// transaction snapshot before reading and claiming the winner's blob.
+		self::rollback_transaction( 'token_rotation_race_rollback' );
+		$winner_row = self::read_row(
+			$wpdb->prepare(
+				'SELECT * FROM `' . self::refresh_table() . '` WHERE token_hash = %s AND client_id = %s',
+				$refresh_hash,
+				$client_id
+			),
+			'token_rotation_race_lookup'
 		);
-		$new_refresh_hash = hash( 'sha256', $new_pair['refresh_token'] );
 
-		// Encrypt the plaintext pair under a key derived from the *old* refresh
-		// token. Stored on the old row so a retry with the same old token can
-		// decrypt it within the grace window.
-		$encrypted = self::encrypt_replay_blob( $new_pair, $refresh_token );
-
-		// Mark old refresh as rotated (atomic update with condition).
-		$updated = $wpdb->update(
-			self::refresh_table(),
-			[
-				'revoked'         => 1,
-				'rotated_at'      => gmdate( 'Y-m-d H:i:s' ),
-				'rotated_to_hash' => $new_refresh_hash,
-				'replay_blob'     => $encrypted['ciphertext'],
-				'replay_blob_iv'  => $encrypted['iv'],
-			],
-			[ 'token_hash' => $refresh_hash, 'revoked' => 0 ],
-			[ '%d', '%s', '%s', '%s', '%s' ],
-			[ '%s', '%d' ]
-		);
-
-		if ( ! $updated ) {
-			// Race lost — another rotation beat us.
+		if ( ! $winner_row || is_null( $winner_row->rotated_at ) ) {
 			return null;
 		}
 
-		return $new_pair;
+		return self::claim_rotated_replay( $winner_row, $refresh_hash, $refresh_token );
+	}
+
+	/** Atomically claim and deliver a rotated row's one-shot replay blob. */
+	private static function claim_rotated_replay( object $row, string $refresh_hash, string $refresh_token ): ?array {
+		global $wpdb;
+
+		$rotated_at_ts = strtotime( (string) $row->rotated_at . ' UTC' );
+		if ( false === $rotated_at_ts || time() - $rotated_at_ts > self::ROTATION_GRACE_SECONDS ) {
+			self::revoke_family( (string) $row->family_id );
+			return null;
+		}
+
+		if ( empty( $row->replay_blob ) || empty( $row->replay_blob_iv ) ) {
+			return null;
+		}
+
+		$claimed = $wpdb->update(
+			self::refresh_table(),
+			[ 'replay_blob' => null, 'replay_blob_iv' => null ],
+			[
+				'token_hash'     => $refresh_hash,
+				'replay_blob'    => (string) $row->replay_blob,
+				'replay_blob_iv' => (string) $row->replay_blob_iv,
+			],
+			[ '%s', '%s' ],
+			[ '%s', '%s', '%s' ]
+		);
+		if ( false === $claimed ) {
+			throw OAuthStorageException::from_wpdb( 'token_rotation_replay_claim', $wpdb );
+		}
+		if ( 1 !== $claimed ) {
+			return null;
+		}
+
+		return self::decrypt_replay_blob( $row, $refresh_token );
 	}
 
 	/**
@@ -352,6 +417,7 @@ final class TokenStore {
 	 *
 	 * @param string $bearer_token Plaintext bearer token from Authorization header.
 	 * @return object|null
+	 * @throws OAuthStorageException When the direct lookup query fails.
 	 */
 	public static function lookup_access_token( string $bearer_token ): ?object {
 		global $wpdb;
@@ -360,14 +426,15 @@ final class TokenStore {
 
 		// Direct DB query — intentionally bypasses object cache.
 		// Cached stale "token is valid" answers are a security issue.
-		$row = $wpdb->get_row(
+		$row = self::read_row(
 			$wpdb->prepare(
 				'SELECT * FROM `' . self::access_table() . '` WHERE token_hash = %s',
 				$hash
-			)
+			),
+			'token_access_lookup'
 		);
 
-		return $row ?: null;
+		return $row;
 	}
 
 	/**
@@ -385,21 +452,23 @@ final class TokenStore {
 		global $wpdb;
 		$hash = hash( 'sha256', $token );
 
-		$row = $wpdb->get_row(
+		$row = self::read_row(
 			$wpdb->prepare(
 				'SELECT client_id, NULL AS family_id, \'access\' AS type FROM `' . self::access_table() . '` WHERE token_hash = %s',
 				$hash
-			)
+			),
+			'token_meta_access_lookup'
 		);
 		if ( $row ) {
 			return $row;
 		}
 
-		$row = $wpdb->get_row(
+		$row = self::read_row(
 			$wpdb->prepare(
 				'SELECT client_id, family_id, \'refresh\' AS type FROM `' . self::refresh_table() . '` WHERE token_hash = %s',
 				$hash
-			)
+			),
+			'token_meta_refresh_lookup'
 		);
 		return $row ?: null;
 	}
@@ -418,11 +487,12 @@ final class TokenStore {
 		$hash = hash( 'sha256', $token );
 
 		// Cascade: if this is a refresh token, revoke the whole family.
-		$refresh_row = $wpdb->get_row(
+		$refresh_row = self::read_row(
 			$wpdb->prepare(
 				'SELECT family_id FROM `' . self::refresh_table() . '` WHERE token_hash = %s',
 				$hash
-			)
+			),
+			'token_revoke_refresh_lookup'
 		);
 		if ( $refresh_row && isset( $refresh_row->family_id ) ) {
 			self::revoke_family( (string) $refresh_row->family_id );
@@ -430,15 +500,28 @@ final class TokenStore {
 		}
 
 		// For access tokens: revoke the access token and its paired refresh token(s).
-		$access_row = $wpdb->get_row(
+		$access_row = self::read_row(
 			$wpdb->prepare(
 				'SELECT id FROM `' . self::access_table() . '` WHERE token_hash = %s',
 				$hash
-			)
+			),
+			'token_revoke_access_lookup'
 		);
-		$wpdb->update( self::access_table(), [ 'revoked' => 1 ], [ 'token_hash' => $hash ], [ '%d' ], [ '%s' ] );
-		if ( $access_row && isset( $access_row->id ) ) {
-			$wpdb->update( self::refresh_table(), [ 'revoked' => 1 ], [ 'access_token_id' => (int) $access_row->id ], [ '%d' ], [ '%d' ] );
+		self::begin_transaction( 'token_revoke_begin' );
+		try {
+			$access_updated = $wpdb->update( self::access_table(), [ 'revoked' => 1 ], [ 'token_hash' => $hash ], [ '%d' ], [ '%s' ] );
+			if ( false === $access_updated ) {
+				throw OAuthStorageException::from_wpdb( 'token_revoke_access', $wpdb );
+			}
+			if ( $access_row && isset( $access_row->id ) ) {
+				$refresh_updated = $wpdb->update( self::refresh_table(), [ 'revoked' => 1 ], [ 'access_token_id' => (int) $access_row->id ], [ '%d' ], [ '%d' ] );
+				if ( false === $refresh_updated ) {
+					throw OAuthStorageException::from_wpdb( 'token_revoke_paired_refresh', $wpdb );
+				}
+			}
+			self::commit_transaction( 'token_revoke_commit' );
+		} catch ( \Throwable $e ) {
+			self::rollback_and_throw( 'token_revoke', $e );
 		}
 	}
 
@@ -448,16 +531,19 @@ final class TokenStore {
 	public static function revoke_family( string $family_id ): void {
 		global $wpdb;
 
-		$wpdb->query( 'START TRANSACTION' );
+		self::begin_transaction( 'token_family_revoke_begin' );
 		try {
-			$wpdb->query(
+			$refresh_updated = $wpdb->query(
 				$wpdb->prepare(
 					'UPDATE `' . self::refresh_table() . '` SET revoked = 1 WHERE family_id = %s',
 					$family_id
 				)
 			);
+			if ( false === $refresh_updated ) {
+				throw OAuthStorageException::from_wpdb( 'token_family_revoke_refresh', $wpdb );
+			}
 			// Revoke access tokens linked to this family's refresh tokens.
-			$wpdb->query(
+			$access_updated = $wpdb->query(
 				$wpdb->prepare(
 					'UPDATE `' . self::access_table() . '` t
 					 JOIN `' . self::refresh_table() . '` r ON r.access_token_id = t.id
@@ -466,10 +552,65 @@ final class TokenStore {
 					$family_id
 				)
 			);
-			$wpdb->query( 'COMMIT' );
+			if ( false === $access_updated ) {
+				throw OAuthStorageException::from_wpdb( 'token_family_revoke_access', $wpdb );
+			}
+			self::commit_transaction( 'token_family_revoke_commit' );
 		} catch ( \Throwable $e ) {
-			$wpdb->query( 'ROLLBACK' );
+			self::rollback_and_throw( 'token_family_revoke', $e );
 		}
+	}
+
+	/** Read one row while preserving the distinction between no match and query failure. */
+	private static function read_row( string $query, string $operation ): ?object {
+		global $wpdb;
+
+		try {
+			$row = $wpdb->get_row( $query );
+		} catch ( \Throwable $e ) {
+			throw OAuthStorageException::from_wpdb( $operation, $wpdb, $e );
+		}
+
+		if ( isset( $wpdb->last_error ) && '' !== (string) $wpdb->last_error ) {
+			throw OAuthStorageException::from_wpdb( $operation, $wpdb );
+		}
+
+		return $row ?: null;
+	}
+
+	/** Begin a transaction and reject WordPress's `false` DB failure sentinel. */
+	private static function begin_transaction( string $operation ): void {
+		global $wpdb;
+		if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+			throw OAuthStorageException::from_wpdb( $operation, $wpdb );
+		}
+	}
+
+	/** Commit a transaction and reject WordPress's `false` DB failure sentinel. */
+	private static function commit_transaction( string $operation ): void {
+		global $wpdb;
+		if ( false === $wpdb->query( 'COMMIT' ) ) {
+			throw OAuthStorageException::from_wpdb( $operation, $wpdb );
+		}
+	}
+
+	/** Roll back a transaction and reject WordPress's `false` DB failure sentinel. */
+	private static function rollback_transaction( string $operation ): void {
+		global $wpdb;
+		if ( false === $wpdb->query( 'ROLLBACK' ) ) {
+			throw OAuthStorageException::from_wpdb( $operation, $wpdb );
+		}
+	}
+
+	/** Roll back and normalize any throwable to the OAuth storage error type. */
+	private static function rollback_and_throw( string $operation, \Throwable $cause ): never {
+		global $wpdb;
+		if ( false === $wpdb->query( 'ROLLBACK' ) ) {
+			throw OAuthStorageException::from_wpdb( $operation . '_rollback', $wpdb, $cause );
+		}
+		throw $cause instanceof OAuthStorageException
+			? $cause
+			: OAuthStorageException::from_wpdb( $operation, $wpdb, $cause );
 	}
 
 	// ─── L-2: deferred last_used_at write ────────────────────────────────────────

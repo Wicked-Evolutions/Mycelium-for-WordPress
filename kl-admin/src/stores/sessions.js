@@ -22,9 +22,9 @@ export const useSessionsStore = defineStore('sessions', {
         if (this.filters.agent_type) params.agent_type = this.filters.agent_type
         if (this.filters.date_range) params.date_range = this.filters.date_range
 
-        const data = await api.get('sessions', params)
-        this.items = Array.isArray(data) ? data : (data.items || [])
-        this.total = Array.isArray(data) ? data.length : (data.total || 0)
+        const result = await api.getCollection('sessions', params)
+        this.items = result.items
+        this.total = result.total
       } finally {
         this.loading = false
       }

@@ -158,4 +158,36 @@ final class PromptsHandlerScopeEnforcementTest extends TestCase {
 		$this->assertSame( 1, $prompt->execute_direct_calls );
 		$this->assertArrayNotHasKey( 'error', $result );
 	}
+
+	public function test_prompt_exception_does_not_log_argument_values_or_expose_exception_text(): void {
+		$GLOBALS['prompt_test_logs'] = array();
+		$prompt = new class( 'unused', 'failing-prompt' ) extends McpPrompt {
+			public function is_builder_based(): bool { return true; }
+			public function check_permission_direct( array $arguments ): bool { return true; }
+			public function execute_direct( array $arguments ): array {
+				throw new \RuntimeException( 'exception contains secret-value' );
+			}
+		};
+		$server = new class( $prompt ) extends McpServer {
+			private McpPrompt $stub;
+			public function __construct( McpPrompt $stub ) {
+				$this->stub = $stub;
+				$this->error_handler = new class implements \WickedEvolutions\McpAdapter\Infrastructure\ErrorHandling\Contracts\McpErrorHandlerInterface {
+					public function log( string $message, array $context = array(), string $type = 'error' ): void {
+						$GLOBALS['prompt_test_logs'][] = array( 'message' => $message, 'context' => $context );
+					}
+				};
+			}
+			public function get_prompt( string $prompt_name ): ?McpPrompt { return $this->stub; }
+		};
+
+		$result = ( new PromptsHandler( $server ) )->get_prompt( array(
+			'name'      => 'failing-prompt',
+			'arguments' => array( 'api_key' => 'secret-value' ),
+		) );
+
+		$this->assertSame( array( 'api_key' ), $GLOBALS['prompt_test_logs'][0]['context']['argument_keys'] );
+		$this->assertStringNotContainsString( 'secret-value', serialize( $GLOBALS['prompt_test_logs'] ) );
+		$this->assertStringNotContainsString( 'secret-value', $result['error']['message'] );
+	}
 }

@@ -135,7 +135,8 @@ function fluent_abilities_crm_register_extended_settings() {
 			'providers' => array( 'type' => 'array', 'items' => $obj_blob() ),
 		) ),
 		'callback'      => function ( $input ) use ( $proxy_get ) {
-			return $proxy_get( '/fluent-crm/v2/setting/bounce_configs' );
+			$result = $proxy_get( '/fluent-crm/v2/setting/bounce_configs' );
+			return is_wp_error( $result ) ? $result : fluent_abilities_redact_secret_fields( $result );
 		},
 	) );
 

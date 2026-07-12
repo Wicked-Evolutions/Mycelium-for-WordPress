@@ -22,6 +22,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth\Consent;
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\AuthorizeRequestValidator;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\AuthorizeValidationResult;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 
 final class AuthorizeRequestValidatorTest extends TestCase {
 
@@ -58,6 +59,28 @@ final class AuthorizeRequestValidatorTest extends TestCase {
 		);
 		$this->assertTrue( $result->is_pre_redirect_error(), 'Unknown client MUST never redirect (H.3.6).' );
 		$this->assertSame( 'invalid_client', $result->error_code );
+	}
+
+	public function test_client_lookup_storage_failure_is_not_invalid_client(): void {
+		$original_wpdb = $GLOBALS['wpdb'];
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public string $last_error = 'database unavailable';
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) { return null; }
+		};
+
+		try {
+			AuthorizeRequestValidator::validate(
+				array( 'client_id' => 'client-1', 'redirect_uri' => 'http://127.0.0.1/cb' ),
+				self::RESOURCE
+			);
+			$this->fail( 'Expected OAuthStorageException.' );
+		} catch ( OAuthStorageException $e ) {
+			$this->assertSame( 'client_find', $e->operation );
+		} finally {
+			$GLOBALS['wpdb'] = $original_wpdb;
+		}
 	}
 
 	public function test_unregistered_redirect_uri_returns_pre_redirect_error(): void {

@@ -15,9 +15,9 @@
  *     replay_blob_iv columns).
  *   - On retry within ROTATION_GRACE_SECONDS, the stored blob is decrypted
  *     using the supplied old plaintext and the original pair is returned.
- *   - The blob is wiped after one successful retry (one-shot delivery). A
- *     second retry within the same grace window finds an empty blob and
- *     returns null. (Same plaintext can't be redelivered indefinitely.)
+ *   - The blob is atomically claimed before decryption (one-shot delivery).
+ *     Concurrent retries may read the same blob, but only one conditional
+ *     clear succeeds and is allowed to return the plaintext pair.
  *   - A retry outside the grace window revokes the entire family.
  *
  * Security argument:
@@ -122,7 +122,7 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$this->assertSame( 'abilities:content:read', $result['scope'] );
 	}
 
-	public function test_idempotent_retry_wipes_blob_after_delivery(): void {
+	public function test_idempotent_retry_claims_exact_blob_before_delivery(): void {
 		$old_plaintext = bin2hex( random_bytes( 32 ) );
 		$old_hash      = hash( 'sha256', $old_plaintext );
 		$family_id     = 'fam_' . bin2hex( random_bytes( 8 ) );
@@ -142,7 +142,7 @@ final class TokenStoreReplayBlobTest extends TestCase {
 
 		TokenStore::rotate( $old_plaintext, 'cl_test' );
 
-		// One update must NULL both blob columns.
+		// One update must NULL both blob columns while matching their prior values.
 		$found_wipe = false;
 		foreach ( $updates->captured as $upd ) {
 			if ( array_key_exists( 'replay_blob', $upd ) && array_key_exists( 'replay_blob_iv', $upd ) && $upd['replay_blob'] === null ) {
@@ -151,6 +151,99 @@ final class TokenStoreReplayBlobTest extends TestCase {
 			}
 		}
 		$this->assertTrue( $found_wipe, 'Blob columns must be NULL-ed after one-shot delivery' );
+		$this->assertSame( $blob['ciphertext'], $updates->where[0]['replay_blob'] );
+		$this->assertSame( $blob['iv'], $updates->where[0]['replay_blob_iv'] );
+	}
+
+	public function test_concurrent_grace_retries_can_only_claim_and_deliver_once(): void {
+		$old_plaintext = bin2hex( random_bytes( 32 ) );
+		$old_hash      = hash( 'sha256', $old_plaintext );
+		$pair          = [
+			'access_token'  => 'only-once-access',
+			'token_type'    => 'Bearer',
+			'refresh_token' => 'only-once-refresh',
+			'expires_in'    => 86400,
+			'scope'         => 'abilities:read',
+		];
+		$blob = $this->encrypt_pair( $pair, $old_plaintext );
+
+		$claim_state = new \stdClass();
+		$claim_state->claimed  = false;
+		$claim_state->attempts = 0;
+
+		// get_row() intentionally serves the same stale pre-claim snapshot twice,
+		// modelling two requests that read before either conditional UPDATE wins.
+		$GLOBALS['wpdb'] = $this->make_grace_retry_wpdb(
+			$old_hash,
+			'fam_race',
+			$blob,
+			rotated_age: 5,
+			claim_state: $claim_state
+		);
+
+		$winner = TokenStore::rotate( $old_plaintext, 'cl_test' );
+		$loser  = TokenStore::rotate( $old_plaintext, 'cl_test' );
+
+		$this->assertSame( $pair, $winner );
+		$this->assertNull( $loser, 'A request that loses the atomic claim must not deliver the pair.' );
+		$this->assertSame( 2, $claim_state->attempts );
+	}
+
+	public function test_initial_rotation_cas_loser_rolls_back_then_claims_winners_pair(): void {
+		$old_plaintext = bin2hex( random_bytes( 32 ) );
+		$pair = [
+			'access_token'  => 'winner-access',
+			'token_type'    => 'Bearer',
+			'refresh_token' => 'winner-refresh',
+			'expires_in'    => 86400,
+			'scope'         => 'abilities:read',
+		];
+		$blob   = $this->encrypt_pair( $pair, $old_plaintext );
+		$future = gmdate( 'Y-m-d H:i:s', time() + 3600 );
+		$old_row = (object) [
+			'client_id'       => 'cl_test',
+			'user_id'         => 1,
+			'scope'           => 'abilities:read',
+			'resource'        => 'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server',
+			'family_id'       => 'fam_cas',
+			'selected_role'   => '',
+			'expires_at'      => $future,
+			'revoked'         => 0,
+			'rotated_at'      => null,
+			'rotated_to_hash' => null,
+		];
+		$winner_row = clone $old_row;
+		$winner_row->revoked         = 1;
+		$winner_row->rotated_at      = gmdate( 'Y-m-d H:i:s', time() - 1 );
+		$winner_row->rotated_to_hash = hash( 'sha256', $pair['refresh_token'] );
+		$winner_row->replay_blob     = $blob['ciphertext'];
+		$winner_row->replay_blob_iv  = $blob['iv'];
+
+		$GLOBALS['wpdb'] = new class( $old_row, $winner_row ) {
+			public string $prefix = 'wp_';
+			public int $insert_id = 10;
+			public int $insert_calls = 0;
+			public int $update_calls = 0;
+			public array $queries = [];
+			private array $rows;
+			public function __construct( object $old, object $winner ) { $this->rows = [ $old, $winner ]; }
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) { return array_shift( $this->rows ); }
+			public function query( $query ) { $this->queries[] = $query; return 1; }
+			public function insert( $table, $data, $format = null ) { ++$this->insert_calls; ++$this->insert_id; return 1; }
+			public function update( $table, $data, $where, $format = null, $where_format = null ) {
+				++$this->update_calls;
+				return 1 === $this->update_calls ? 0 : 1;
+			}
+		};
+		$db = $GLOBALS['wpdb'];
+
+		$result = TokenStore::rotate( $old_plaintext, 'cl_test' );
+
+		$this->assertSame( $pair, $result );
+		$this->assertSame( 2, $db->insert_calls, 'The loser speculatively inserts one access/refresh pair.' );
+		$this->assertSame( 2, $db->update_calls, 'The failed CAS is followed by one replay-blob claim.' );
+		$this->assertSame( [ 'START TRANSACTION', 'ROLLBACK' ], $db->queries );
 	}
 
 	// -------------------------------------------------------------------------
@@ -341,12 +434,13 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		?array $blob,
 		int    $rotated_age,
 		?object $updates       = null,
-		?object $query_capture = null
+		?object $query_capture = null,
+		?object $claim_state   = null
 	): object {
 		$rotated_at = gmdate( 'Y-m-d H:i:s', time() - $rotated_age );
 		$future     = gmdate( 'Y-m-d H:i:s', time() + 7776000 );
 
-		return new class( $old_hash, $family_id, $rotated_at, $future, $blob, $updates, $query_capture ) {
+		return new class( $old_hash, $family_id, $rotated_at, $future, $blob, $updates, $query_capture, $claim_state ) {
 			public string $prefix    = 'wp_';
 			public int    $insert_id = 99;
 			private string $old_hash;
@@ -356,8 +450,9 @@ final class TokenStoreReplayBlobTest extends TestCase {
 			private ?array $blob;
 			private ?object $updates;
 			private ?object $query_capture;
+			private ?object $claim_state;
 
-			public function __construct( string $h, string $f, string $rat, string $exp, ?array $b, ?object $u, ?object $qc ) {
+			public function __construct( string $h, string $f, string $rat, string $exp, ?array $b, ?object $u, ?object $qc, ?object $cs ) {
 				$this->old_hash      = $h;
 				$this->family_id     = $f;
 				$this->rotated_at    = $rat;
@@ -365,6 +460,7 @@ final class TokenStoreReplayBlobTest extends TestCase {
 				$this->blob          = $b;
 				$this->updates       = $u;
 				$this->query_capture = $qc;
+				$this->claim_state   = $cs;
 			}
 
 			public function prepare( $q, ...$a ) { return $q; }
@@ -398,6 +494,14 @@ final class TokenStoreReplayBlobTest extends TestCase {
 			public function update( $table, $data, $where, $format = null, $where_format = null ) {
 				if ( $this->updates ) {
 					$this->updates->captured[] = $data;
+					$this->updates->where[]    = $where;
+				}
+				if ( $this->claim_state && array_key_exists( 'replay_blob', $where ) ) {
+					++$this->claim_state->attempts;
+					if ( $this->claim_state->claimed ) {
+						return 0;
+					}
+					$this->claim_state->claimed = true;
 				}
 				return 1;
 			}

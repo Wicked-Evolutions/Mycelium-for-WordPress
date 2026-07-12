@@ -48,13 +48,18 @@ class HttpSessionValidator {
 
 		// Validate session existence and expiry using SessionManager
 		if ( ! SessionManager::validate_session( $user_id, $session_id ) ) {
-			return McpErrorFactory::invalid_params( 0, 'Invalid or expired session' );
+			return McpErrorFactory::create_error_response(
+				0,
+				McpErrorFactory::RESOURCE_NOT_FOUND,
+				'Invalid or expired MCP session'
+			);
 		}
 
-		// Validate per-session HMAC token to prevent session fixation.
-		// The client must supply the token returned during initialize in Mcp-Session-Token.
+		// Mcp-Session-Token is a backwards-compatible hardening extension, not an
+		// MCP requirement. Verify it when supplied; standard clients echo only the
+		// specification's Mcp-Session-Id header.
 		$client_token = $context->request->get_header( 'Mcp-Session-Token' );
-		if ( ! $client_token || ! SessionManager::verify_session_token( $user_id, $session_id, $client_token ) ) {
+		if ( $client_token && ! SessionManager::verify_session_token( $user_id, $session_id, $client_token ) ) {
 			return McpErrorFactory::unauthorized( 0, 'Invalid session token' );
 		}
 
@@ -127,8 +132,10 @@ class HttpSessionValidator {
 			return McpErrorFactory::unauthorized( 0, 'User not authenticated' );
 		}
 
-		// Terminate the session
-		SessionManager::delete_session( $user_id, $session_id );
+		// Terminate the session and surface lock/database failures.
+		if ( ! SessionManager::delete_session( $user_id, $session_id ) ) {
+			return McpErrorFactory::internal_error( 0, 'Failed to terminate session' );
+		}
 
 		return true;
 	}

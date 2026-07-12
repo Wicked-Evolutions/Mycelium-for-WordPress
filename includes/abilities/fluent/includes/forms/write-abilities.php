@@ -2169,7 +2169,7 @@ add_action( 'wp_abilities_api_init', function() {
 
 	$reg->read( 'fluent-forms/get-integration-global-settings', array(
 		'label'       => 'Get Integration Global Settings',
-		'description' => 'Return the global settings record for an integration (API keys, OAuth tokens, default lists). Output shape is integration-specific.',
+		'description' => 'Return an integration global-settings record with credentials redacted. Output shape is integration-specific.',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'integration_name' ),
@@ -2198,7 +2198,7 @@ add_action( 'wp_abilities_api_init', function() {
 
 			return array(
 				'integration_name' => $integration_name,
-				'settings'         => $settings,
+				'settings'         => fluent_abilities_redact_secret_fields( $settings ),
 			);
 		},
 	) );

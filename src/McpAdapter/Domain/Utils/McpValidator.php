@@ -98,9 +98,9 @@ class McpValidator {
 	/**
 	 * Validate a WordPress ability name.
 	 *
-	 * Ability names use a namespace/name format with 2-4 segments separated by forward slashes.
-	 * Each segment must contain only lowercase letters, numbers, and hyphens.
-	 * Examples: "content/list", "mcp-adapter/batch-execute", "fluent-crm/contacts/list".
+	 * WordPress core requires exactly one namespace separator. Both segments may
+	 * contain only lowercase letters, numbers, and hyphens.
+	 * Examples: "content/list" and "mcp-adapter/batch-execute".
 	 *
 	 * @param string $name The ability name to validate.
 	 *
@@ -111,7 +111,7 @@ class McpValidator {
 			return false;
 		}
 
-		return (bool) preg_match( '/^[a-z0-9-]+(?:\/[a-z0-9-]+){1,3}$/', $name );
+		return (bool) preg_match( '/^[a-z0-9-]+\/[a-z0-9-]+$/', $name );
 	}
 
 	/**

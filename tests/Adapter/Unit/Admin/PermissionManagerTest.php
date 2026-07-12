@@ -17,6 +17,15 @@ class PermissionManagerTest extends TestCase {
 		PermissionManager::clear_cache();
 		// Reset the in-memory options store.
 		$GLOBALS['wp_test_options'] = array();
+		unset( $GLOBALS['wp_test_fail_add_option'], $GLOBALS['wp_test_fail_update_option'] );
+		unset( $GLOBALS['wp_test_filters'][ 'pre_option_' . PermissionManager::OPTION_NAME ] );
+	}
+
+	protected function tear_down(): void {
+		unset( $GLOBALS['wp_test_fail_add_option'], $GLOBALS['wp_test_fail_update_option'] );
+		unset( $GLOBALS['wp_test_filters'][ 'pre_option_' . PermissionManager::OPTION_NAME ] );
+		PermissionManager::clear_cache();
+		parent::tear_down();
 	}
 
 	// --- Permission derivation tests ---
@@ -159,13 +168,57 @@ class PermissionManagerTest extends TestCase {
 		$this->assertFalse( PermissionManager::is_enabled( 'test/cached' ) );
 	}
 
-	public function test_clear_cache_with_empty_store_defaults_enabled(): void {
+	public function test_clear_cache_with_empty_store_initializes_verified_defaults(): void {
 		// Clear options store entirely.
 		$GLOBALS['wp_test_options'] = array();
 		PermissionManager::clear_cache();
 
 		// No settings → default enabled.
 		$this->assertTrue( PermissionManager::is_enabled( 'test/nonexistent' ) );
+		$this->assertArrayHasKey( PermissionManager::OPTION_NAME, $GLOBALS['wp_test_options'] );
+	}
+
+	public function test_failed_first_install_initialization_fails_closed(): void {
+		$GLOBALS['wp_test_fail_add_option'][ PermissionManager::OPTION_NAME ] = true;
+
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+		$this->assertFalse( PermissionManager::set_enabled( 'test/ability', true ) );
+	}
+
+	public function test_malformed_storage_fails_closed(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/ability' => array( 'enabled' => 'yes' ),
+		);
+
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/unconfigured' ) );
+	}
+
+	public function test_unreadable_storage_fails_closed_without_propagating_backend_error(): void {
+		$GLOBALS['wp_test_filters'][ 'pre_option_' . PermissionManager::OPTION_NAME ] = static function () {
+			throw new \RuntimeException( 'Simulated unreadable option storage.' );
+		};
+
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+	}
+
+	public function test_failed_save_does_not_publish_unpersisted_cache(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/ability' => array( 'enabled' => false ),
+		);
+		$GLOBALS['wp_test_fail_update_option'][ PermissionManager::OPTION_NAME ] = true;
+
+		$this->assertFalse( PermissionManager::save_settings( array( 'test/ability' => array( 'enabled' => true ) ) ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+	}
+
+	public function test_operator_disabled_setting_remains_disabled(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/ability' => array( 'enabled' => false ),
+		);
+
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+		$this->assertTrue( PermissionManager::is_enabled( 'test/other' ) );
 	}
 
 	// --- Helper ---

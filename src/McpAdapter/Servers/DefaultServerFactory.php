@@ -30,6 +30,44 @@ use WickedEvolutions\McpAdapter\Transport\HttpTransport;
 class DefaultServerFactory {
 
 	/**
+	 * Merge public ability tools into a server config without duplicate names.
+	 *
+	 * The default meta-tools are themselves public abilities, so a simple append
+	 * registers each twice and emits startup errors. Keying by ability name keeps
+	 * filter-supplied order while making discovery idempotent.
+	 *
+	 * @param mixed $config Default server configuration.
+	 * @return array
+	 */
+	public static function configure_public_tools( $config ): array {
+		$config = is_array( $config ) ? $config : array();
+		$tools  = array();
+
+		foreach ( (array) ( $config['tools'] ?? array() ) as $name ) {
+			if ( is_string( $name ) && '' !== $name ) {
+				$tools[ $name ] = true;
+			}
+		}
+
+		$abilities = wp_get_abilities();
+		if ( is_array( $abilities ) || $abilities instanceof \Traversable ) {
+			foreach ( $abilities as $name => $ability ) {
+				if ( ! $ability instanceof \WP_Ability || ! self::is_ability_mcp_public( $ability ) ) {
+					continue;
+				}
+				$meta = $ability->get_meta();
+				if ( 'tool' !== ( $meta['mcp']['type'] ?? 'tool' ) ) {
+					continue;
+				}
+				$tools[ (string) $name ] = true;
+			}
+		}
+
+		$config['tools'] = array_keys( $tools );
+		return $config;
+	}
+
+	/**
 	 * Create default server for WordPress MCP Adapter with WordPress filters support.
 	 *
 	 * This method creates a server using WordPress-specific defaults and applies
@@ -51,7 +89,7 @@ class DefaultServerFactory {
 			'server_route'           => 'abilities-mcp-adapter-default-server',
 			'server_name'            => 'MCP Adapter Default Server',
 			'server_description'     => '{"server":"abilities-mcp","boot_sequence":{"first_tool":"mcp-adapter/get-started","then":"follow next_action in response"}}',
-			'server_version'         => 'v1.0.0',
+			'server_version'         => defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : '0.2.0-dev.6',
 			'mcp_transports'         => array( HttpTransport::class ),
 			'error_handler'          => ErrorLogMcpErrorHandler::class,
 			'observability_handler'  => NullMcpObservabilityHandler::class,

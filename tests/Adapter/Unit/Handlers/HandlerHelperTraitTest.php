@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Tests\Unit\Handlers;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use WickedEvolutions\McpAdapter\Handlers\HandlerHelperTrait;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
@@ -20,6 +21,9 @@ class HandlerHelperTraitConsumer {
 		extract_params as public;
 		create_error_response as public;
 		extract_error as public;
+		missing_parameter_error as public;
+		permission_denied_error as public;
+		internal_error as public;
 		create_success_response as public;
 	}
 }
@@ -91,6 +95,29 @@ class HandlerHelperTraitTest extends TestCase {
 		$result = $this->helper->create_error_response( -32603, 'Internal error' );
 
 		$this->assertSame( 0, $result['id'] );
+	}
+
+	#[DataProvider( 'legal_request_id_provider' )]
+	public function test_create_error_response_preserves_all_legal_json_rpc_id_types( string|int|float|null $request_id ): void {
+		$result = $this->helper->create_error_response( -32603, 'Internal error', $request_id );
+
+		$this->assertSame( $request_id, $result['id'] );
+	}
+
+	#[DataProvider( 'legal_request_id_provider' )]
+	public function test_error_helpers_accept_all_legal_json_rpc_id_types( string|int|float|null $request_id ): void {
+		$this->assertSame( -32602, $this->helper->missing_parameter_error( 'name', $request_id )['error']['code'] );
+		$this->assertSame( -32008, $this->helper->permission_denied_error( 'resource', $request_id )['error']['code'] );
+		$this->assertSame( -32603, $this->helper->internal_error( 'Internal error', $request_id )['error']['code'] );
+	}
+
+	public static function legal_request_id_provider(): array {
+		return array(
+			'string'          => array( 'helper-request' ),
+			'integer'         => array( 42 ),
+			'floating number' => array( 42.5 ),
+			'null'            => array( null ),
+		);
 	}
 
 	// --- extract_error ---

@@ -18,12 +18,15 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Abilities;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Abilities\ExecuteAbilityAbility;
+use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthRequestContext;
 
 final class ExecuteAbilityScopeEnforcementTest extends TestCase {
 
 	protected function setUp(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
+		$GLOBALS['wp_test_options']      = array();
 		$GLOBALS['wp_test_abilities']    = array();
 		$GLOBALS['wp_test_current_user'] = 7;
 		$GLOBALS['wp_test_caps']         = array( 'read' => true );
@@ -31,6 +34,8 @@ final class ExecuteAbilityScopeEnforcementTest extends TestCase {
 
 	protected function tearDown(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
+		$GLOBALS['wp_test_options']      = array();
 		$GLOBALS['wp_test_abilities']    = array();
 		unset( $GLOBALS['wp_test_current_user'] );
 		unset( $GLOBALS['wp_test_caps'] );
@@ -104,5 +109,47 @@ final class ExecuteAbilityScopeEnforcementTest extends TestCase {
 
 		$this->assertSame( 1, $inner->execute_calls );
 		$this->assertTrue( $result['success'] );
+	}
+
+	public function test_disabled_inner_ability_is_blocked_before_execution(): void {
+		$inner = $this->register_inner_ability( 'users/create' );
+		PermissionManager::set_enabled( 'users/create', false );
+
+		$result = ExecuteAbilityAbility::execute( array(
+			'ability_name' => 'users/create',
+			'parameters'   => array(),
+		) );
+
+		$this->assertSame( 0, $inner->execute_calls, 'disabled inner ability must not execute' );
+		$this->assertFalse( $result['success'] );
+		$this->assertSame(
+			'Ability "users/create" is disabled. It requires "write" permission. Enable it in Settings → MCP Abilities.',
+			$result['error']
+		);
+	}
+
+	/**
+	 * @dataProvider nested_dispatch_target_provider
+	 */
+	public function test_nested_meta_dispatch_targets_are_rejected_before_lookup( string $target ): void {
+		$result = ExecuteAbilityAbility::check_permission( array(
+			'ability_name' => $target,
+			'parameters'   => array(),
+		) );
+
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'nested_meta_dispatch', $result->get_error_code() );
+		$this->assertSame( $target, $result->get_error_data()['target'] );
+	}
+
+	public static function nested_dispatch_target_provider(): array {
+		return array(
+			'self slash form'          => array( 'mcp-adapter/execute-ability' ),
+			'self dash form'           => array( 'mcp-adapter-execute-ability' ),
+			'mycelium slash form'      => array( 'mycelium/abilities-call' ),
+			'mycelium dash form'       => array( 'mycelium-abilities-call' ),
+			'batch slash form'         => array( 'mcp-adapter/batch-execute' ),
+			'batch dash form'          => array( 'mcp-adapter-batch-execute' ),
+		);
 	}
 }

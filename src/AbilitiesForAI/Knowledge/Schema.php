@@ -2,7 +2,7 @@
 /**
  * Knowledge Layer — Database Schema.
  *
- * Creates and migrates the 7 Knowledge Layer tables via dbDelta().
+ * Creates and migrates the 9 Knowledge Layer tables via dbDelta().
  * Follows Fluent plugin patterns: kl_ prefix, bigint unsigned IDs,
  * varchar status fields, JSON metadata columns, utf8mb4.
  *
@@ -23,7 +23,7 @@ class Schema {
 	/**
 	 * Current schema version. Bump this when tables change.
 	 */
-	const VERSION = '0.7.0';
+	const VERSION = '0.7.2';
 
 	/**
 	 * Option key for stored schema version.
@@ -31,39 +31,203 @@ class Schema {
 	const VERSION_KEY = 'kl_schema_version';
 
 	/**
+	 * Option key for the last successful schema integrity check.
+	 */
+	private const HEALTH_CHECK_KEY = 'kl_schema_health';
+
+	/**
+	 * Re-verify the live schema at most once per day.
+	 */
+	private const HEALTH_CHECK_INTERVAL = 86400;
+
+	/**
+	 * Table suffixes that must exist before the schema can be marked current.
+	 */
+	private const TABLE_SUFFIXES = array(
+		'kl_documents',
+		'kl_sessions',
+		'kl_observations',
+		'kl_meta',
+		'kl_revisions',
+		'kl_tags',
+		'kl_activity',
+		'kl_boundary',
+		'kl_taggables',
+	);
+
+	/**
 	 * Create or update all Knowledge Layer tables.
 	 *
-	 * Safe to call multiple times — dbDelta() is idempotent.
+	 * Safe to call multiple times — dbDelta() and the FULLTEXT migration are
+	 * idempotent. The version is persisted only after every table and the exact
+	 * FULLTEXT index have been verified against the live database.
+	 *
+	 * @return bool True when the complete schema is present and marked current.
 	 */
 	public static function up() {
-		global $wpdb;
+		if ( ! self::apply_schema() ) {
+			return false;
+		}
 
-		$charset_collate = $wpdb->get_charset_collate();
+		if ( ! self::persist_version() ) {
+			return false;
+		}
 
-		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-
-		$sql = self::get_sql( $wpdb->prefix, $charset_collate );
-
-		dbDelta( $sql );
-
-		update_option( self::VERSION_KEY, self::VERSION, true );
+		self::mark_schema_healthy();
+		return true;
 	}
 
 	/**
 	 * Check if schema needs migration and run it.
+	 *
+	 * @return bool True when the schema is current, false when migration failed.
 	 */
 	public static function maybe_migrate() {
 		$current = get_option( self::VERSION_KEY, '0' );
 		if ( version_compare( $current, self::VERSION, '<' ) ) {
-			self::up();
-			self::run_migrations( $current );
+			if ( ! self::apply_schema() ) {
+				return false;
+			}
+
+			try {
+				self::run_migrations( $current );
+			} catch ( \Throwable $e ) {
+				return false;
+			}
+
+			if ( ! self::persist_version() ) {
+				return false;
+			}
+
+			self::mark_schema_healthy();
+		} elseif ( self::health_check_due() ) {
+			if ( ! self::schema_is_complete() && ! self::apply_schema() ) {
+				return false;
+			}
+
+			self::mark_schema_healthy();
 		}
 
 		// Safety net: ensure seed tags exist even if the version-gated migration
 		// was skipped (e.g., version was bumped before tags table was created).
 		// seed_tags() is idempotent — it bails if any tags already exist.
 		if ( self::tables_exist() ) {
-			Seeder::seed_tags();
+			try {
+				Seeder::seed_tags();
+			} catch ( \Throwable $e ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Determine whether the periodic live-schema integrity check is due.
+	 *
+	 * @return bool
+	 */
+	private static function health_check_due() {
+		$health = get_option( self::HEALTH_CHECK_KEY, array() );
+		if ( ! is_array( $health ) || self::VERSION !== ( $health['version'] ?? null ) ) {
+			return true;
+		}
+
+		$checked_at = isset( $health['checked_at'] ) ? (int) $health['checked_at'] : 0;
+		$now        = time();
+
+		return $checked_at <= 0
+			|| $checked_at > $now
+			|| ( $now - $checked_at ) >= self::HEALTH_CHECK_INTERVAL;
+	}
+
+	/**
+	 * Record a successful live-schema integrity check.
+	 *
+	 * This cache is an optimization only. A failed option write means the next
+	 * request checks again; it does not make an otherwise valid schema fail.
+	 */
+	private static function mark_schema_healthy() {
+		try {
+			update_option(
+				self::HEALTH_CHECK_KEY,
+				array(
+					'version'    => self::VERSION,
+					'checked_at' => time(),
+				),
+				false
+			);
+		} catch ( \Throwable $e ) {
+			// The integrity check will be retried on the next request.
+		}
+	}
+
+	/**
+	 * Verify that every required table and the search index are present.
+	 *
+	 * @return bool
+	 */
+	private static function schema_is_complete() {
+		try {
+			return self::all_tables_exist()
+				&& self::all_tables_use_innodb()
+				&& self::fulltext_index_exists()
+				&& self::revision_unique_index_exists();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Apply and verify every database-level part of the schema.
+	 *
+	 * @return bool True only when all tables and the FULLTEXT index are present.
+	 */
+	private static function apply_schema() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_charset_collate' ) ) {
+			return false;
+		}
+
+		try {
+			if ( ! function_exists( 'dbDelta' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			}
+			if ( ! function_exists( 'dbDelta' ) ) {
+				return false;
+			}
+
+			$sql    = self::get_sql( $wpdb->prefix, $wpdb->get_charset_collate() );
+			$result = dbDelta( $sql );
+			if ( false === $result || ( function_exists( 'is_wp_error' ) && is_wp_error( $result ) ) ) {
+				return false;
+			}
+
+			if ( ! self::all_tables_exist() ) {
+				return false;
+			}
+
+			return self::enforce_innodb_engines()
+				&& self::add_fulltext_index()
+				&& self::add_revision_unique_index();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/**
+	 * Persist the schema version and verify the write, treating an unchanged
+	 * option as success when it already contains the current version.
+	 *
+	 * @return bool
+	 */
+	private static function persist_version() {
+		try {
+			update_option( self::VERSION_KEY, self::VERSION, true );
+			return self::VERSION === get_option( self::VERSION_KEY, '0' );
+		} catch ( \Throwable $e ) {
+			return false;
 		}
 	}
 
@@ -76,11 +240,6 @@ class Schema {
 		// v0.2.0: Refresh seed document content from prototype files.
 		if ( version_compare( $from_version, '0.2.7', '<' ) ) {
 			Seeder::update_seeds();
-		}
-
-		// v0.3.0: Add FULLTEXT index for search (dbDelta doesn't handle FULLTEXT).
-		if ( version_compare( $from_version, '0.3.0', '<' ) ) {
-			self::add_fulltext_index();
 		}
 
 		// v0.3.1: Seed default tags for the tagging system.
@@ -98,6 +257,157 @@ class Schema {
 
 		// v0.7.0: Add kl_boundary sister table for MCP boundary event logging (issue #132).
 		// Handled by dbDelta via get_sql — no additional migration logic needed.
+
+		// v0.7.1: Enforce one immutable snapshot per document version.
+		// apply_schema() repairs duplicate rows and verifies the unique index.
+
+		// v0.7.2: Require InnoDB for transactional Knowledge Layer writes.
+		// apply_schema() converts and verifies every existing table.
+	}
+
+	/**
+	 * Convert every non-InnoDB table and verify each ALTER immediately.
+	 *
+	 * @return bool
+	 */
+	private static function enforce_innodb_engines() {
+		global $wpdb;
+
+		foreach ( self::TABLE_SUFFIXES as $suffix ) {
+			$table  = $wpdb->prefix . $suffix;
+			$engine = self::table_engine( $table );
+			if ( null === $engine ) {
+				return false;
+			}
+			if ( 'INNODB' === strtoupper( $engine ) ) {
+				continue;
+			}
+
+			// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix and a fixed suffix.
+			if ( false === $wpdb->query( "ALTER TABLE `{$table}` ENGINE=InnoDB" ) ) {
+				return false;
+			}
+			if ( 'INNODB' !== strtoupper( (string) self::table_engine( $table ) ) ) {
+				return false;
+			}
+		}
+
+		return self::all_tables_use_innodb();
+	}
+
+	/**
+	 * Verify that every Knowledge Layer table uses InnoDB.
+	 *
+	 * @return bool
+	 */
+	private static function all_tables_use_innodb() {
+		global $wpdb;
+
+		foreach ( self::TABLE_SUFFIXES as $suffix ) {
+			$engine = self::table_engine( $wpdb->prefix . $suffix );
+			if ( null === $engine || 'INNODB' !== strtoupper( $engine ) ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Read a table's live storage engine.
+	 *
+	 * @param string $table Fully prefixed table name.
+	 * @return string|null
+	 */
+	private static function table_engine( $table ) {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+			return null;
+		}
+
+		$engine = $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s',
+				$table
+			)
+		);
+
+		return is_string( $engine ) && '' !== $engine ? $engine : null;
+	}
+
+	/**
+	 * Add and verify the revision document/version uniqueness constraint.
+	 *
+	 * Existing duplicate rows can predate this constraint. Keep the earliest
+	 * snapshot deterministically before adding the index.
+	 *
+	 * @return bool
+	 */
+	private static function add_revision_unique_index() {
+		global $wpdb;
+
+		if ( self::revision_unique_index_exists() ) {
+			return true;
+		}
+
+		$table = $wpdb->prefix . 'kl_revisions';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+		$deduplicated = $wpdb->query(
+			"DELETE duplicate_revision FROM `{$table}` duplicate_revision "
+			. "INNER JOIN `{$table}` canonical_revision "
+			. 'ON duplicate_revision.document_id = canonical_revision.document_id '
+			. 'AND duplicate_revision.version = canonical_revision.version '
+			. 'AND duplicate_revision.id > canonical_revision.id'
+		);
+		if ( false === $deduplicated ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+		$created = $wpdb->query(
+			"ALTER TABLE `{$table}` ADD UNIQUE INDEX idx_document_version_unique (document_id, version)"
+		);
+		if ( false === $created && ! self::revision_unique_index_exists() ) {
+			return false;
+		}
+
+		return self::revision_unique_index_exists();
+	}
+
+	/**
+	 * Verify the exact unique revision index definition.
+	 *
+	 * @return bool
+	 */
+	private static function revision_unique_index_exists() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return false;
+		}
+
+		$table = $wpdb->prefix . 'kl_revisions';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+		$rows = $wpdb->get_results( "SHOW INDEX FROM `{$table}` WHERE Key_name = 'idx_document_version_unique'" );
+		if ( ! is_array( $rows ) || empty( $rows ) ) {
+			return false;
+		}
+
+		$columns = array();
+		foreach ( $rows as $row ) {
+			$column     = is_object( $row ) ? ( $row->Column_name ?? null ) : ( $row['Column_name'] ?? null );
+			$sequence   = is_object( $row ) ? ( $row->Seq_in_index ?? null ) : ( $row['Seq_in_index'] ?? null );
+			$non_unique = is_object( $row ) ? ( $row->Non_unique ?? null ) : ( $row['Non_unique'] ?? null );
+
+			if ( null === $column || null === $sequence || 0 !== (int) $non_unique ) {
+				return false;
+			}
+			$columns[ (int) $sequence ] = strtolower( (string) $column );
+		}
+
+		ksort( $columns );
+		return array( 'document_id', 'version' ) === array_values( $columns );
 	}
 
 	/**
@@ -109,16 +419,76 @@ class Schema {
 	private static function add_fulltext_index() {
 		global $wpdb;
 
-		$table = $wpdb->prefix . 'kl_documents';
-
-		// Check if index already exists.
-		$existing = $wpdb->get_results( "SHOW INDEX FROM `{$table}` WHERE Key_name = 'idx_fulltext'" );
-		if ( ! empty( $existing ) ) {
-			return;
+		if ( self::fulltext_index_exists() ) {
+			return true;
 		}
 
+		$table = $wpdb->prefix . 'kl_documents';
+
 		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
-		$wpdb->query( "ALTER TABLE `{$table}` ADD FULLTEXT INDEX idx_fulltext (title, content, excerpt)" );
+		$result = $wpdb->query( "ALTER TABLE `{$table}` ADD FULLTEXT INDEX idx_fulltext (title, content, excerpt)" );
+		if ( false === $result ) {
+			return false;
+		}
+
+		return self::fulltext_index_exists();
+	}
+
+	/**
+	 * Verify the FULLTEXT index name, type, and ordered columns.
+	 *
+	 * @return bool
+	 */
+	private static function fulltext_index_exists() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return false;
+		}
+
+		$table = $wpdb->prefix . 'kl_documents';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix.
+		$rows = $wpdb->get_results( "SHOW INDEX FROM `{$table}` WHERE Key_name = 'idx_fulltext'" );
+		if ( ! is_array( $rows ) || empty( $rows ) ) {
+			return false;
+		}
+
+		$columns = array();
+		foreach ( $rows as $row ) {
+			$column = is_object( $row ) ? ( $row->Column_name ?? null ) : ( $row['Column_name'] ?? null );
+			$sequence = is_object( $row ) ? ( $row->Seq_in_index ?? null ) : ( $row['Seq_in_index'] ?? null );
+			$type = is_object( $row ) ? ( $row->Index_type ?? null ) : ( $row['Index_type'] ?? null );
+
+			if ( null === $column || null === $sequence || 'FULLTEXT' !== strtoupper( (string) $type ) ) {
+				return false;
+			}
+			$columns[ (int) $sequence ] = strtolower( (string) $column );
+		}
+
+		ksort( $columns );
+		return array( 'title', 'content', 'excerpt' ) === array_values( $columns );
+	}
+
+	/**
+	 * Verify every table emitted by get_sql().
+	 *
+	 * @return bool
+	 */
+	private static function all_tables_exist() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+			return false;
+		}
+
+		foreach ( self::TABLE_SUFFIXES as $suffix ) {
+			$table = $wpdb->prefix . $suffix;
+			if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) !== $table ) {
+				return false;
+			}
+		}
+
+		return true;
 	}
 
 	/**
@@ -133,7 +503,7 @@ class Schema {
 	}
 
 	/**
-	 * Generate the full SQL for all 7 tables.
+	 * Generate the full SQL for all 9 tables.
 	 *
 	 * @param string $prefix           WordPress table prefix.
 	 * @param string $charset_collate  Charset/collation string.
@@ -167,7 +537,7 @@ class Schema {
 			KEY idx_parent (parent_id),
 			KEY idx_updated (updated_at),
 			KEY idx_wp_post (wp_post_id)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 2. kl_sessions — append-only session log.
 		$tables[] = "CREATE TABLE {$prefix}kl_sessions (
@@ -189,7 +559,7 @@ class Schema {
 			KEY idx_started (started_at),
 			KEY idx_agent (agent_type),
 			KEY idx_user (user_id)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 3. kl_observations — append-only findings from diagnostics.
 		$tables[] = "CREATE TABLE {$prefix}kl_observations (
@@ -209,7 +579,7 @@ class Schema {
 			KEY idx_session (session_id),
 			KEY idx_category (category, status),
 			KEY idx_created (created_at)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 4. kl_meta — polymorphic key-value extensibility (fcom_meta pattern).
 		$tables[] = "CREATE TABLE {$prefix}kl_meta (
@@ -221,7 +591,7 @@ class Schema {
 			PRIMARY KEY  (id),
 			KEY idx_object (object_type, object_id),
 			KEY idx_key (meta_key)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 5. kl_revisions — document version history.
 		$tables[] = "CREATE TABLE {$prefix}kl_revisions (
@@ -235,9 +605,9 @@ class Schema {
 			change_summary varchar(255) NOT NULL DEFAULT '',
 			created_at datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			PRIMARY KEY  (id),
-			KEY idx_document_ver (document_id, version),
+			UNIQUE KEY idx_document_version_unique (document_id, version),
 			KEY idx_created (created_at)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 6. kl_tags — flat tagging system for knowledge layer entities.
 		$tables[] = "CREATE TABLE {$prefix}kl_tags (
@@ -251,7 +621,7 @@ class Schema {
 			PRIMARY KEY  (id),
 			UNIQUE KEY idx_slug (slug),
 			KEY idx_title (title)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 7. kl_activity — automatic ability execution log.
 		// v0.6.0 added 8 columns for richer operational signal (issue #123):
@@ -285,7 +655,7 @@ class Schema {
 			KEY idx_caller_origin (caller_origin),
 			KEY idx_is_compiled (is_compiled),
 			KEY idx_response_hash (response_hash)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 9. kl_boundary — MCP adapter boundary event log (issue #132).
 		// Sister table to kl_activity. Stores metadata-only events from the
@@ -317,7 +687,7 @@ class Schema {
 			KEY idx_severity (severity, created_at),
 			KEY idx_created (created_at),
 			KEY idx_api_key (api_key_hash)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		// 8. kl_taggables — polymorphic pivot for tag assignments.
 		$tables[] = "CREATE TABLE {$prefix}kl_taggables (
@@ -330,7 +700,7 @@ class Schema {
 			UNIQUE KEY idx_unique_tagging (tag_id, taggable_id, taggable_type),
 			KEY idx_taggable (taggable_type, taggable_id),
 			KEY idx_tag (tag_id)
-		) {$charset_collate};";
+		) ENGINE=InnoDB {$charset_collate};";
 
 		return implode( "\n", $tables );
 	}

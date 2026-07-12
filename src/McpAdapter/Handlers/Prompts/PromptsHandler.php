@@ -44,11 +44,11 @@ class PromptsHandler {
 	/**
 	 * Handles the prompts/list request.
 	 *
-	 * @param int $request_id Optional. The request ID for JSON-RPC. Default 0.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with prompts list and metadata.
 	 */
-	public function list_prompts( int $request_id = 0 ): array {
+	public function list_prompts( string|int|float|null $request_id = 0 ): array {
 		// Get the registered prompts from the MCP instance and extract only the args.
 		$prompts = array();
 		foreach ( $this->mcp->get_prompts() as $prompt ) {
@@ -67,12 +67,12 @@ class PromptsHandler {
 	/**
 	 * Handles the prompts/get request.
 	 *
-	 * @param array $params     Request parameters.
-	 * @param int   $request_id Optional. The request ID for JSON-RPC. Default 0.
+	 * @param array                 $params     Request parameters.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with prompt execution results or error.
 	 */
-	public function get_prompt( array $params, int $request_id = 0 ): array {
+	public function get_prompt( array $params, string|int|float|null $request_id = 0 ): array {
 		// Extract parameters using helper method.
 		$request_params = $this->extract_params( $params );
 
@@ -254,7 +254,7 @@ class PromptsHandler {
 				);
 
 				return array(
-					'error'     => McpErrorFactory::internal_error( $request_id, $result->get_error_message() )['error'],
+					'error'     => McpErrorFactory::internal_error( $request_id, 'Prompt execution failed' )['error'],
 					'_metadata' => array(
 						'component_type' => 'prompt',
 						'prompt_name'    => $prompt_name,
@@ -279,9 +279,10 @@ class PromptsHandler {
 			$this->mcp->error_handler->log(
 				'Prompt execution failed',
 				array(
-					'prompt_name' => $prompt_name,
-					'arguments'   => $arguments,
-					'error'       => $e->getMessage(),
+					'prompt_name'  => $prompt_name,
+					'argument_keys' => array_keys( $arguments ),
+					'error_type'   => get_class( $e ),
+					'error_code'   => $e->getCode(),
 				)
 			);
 

@@ -1,0 +1,116 @@
+name: Release readiness
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dependency-integrity:
+    name: Locked dependencies and admin build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up PHP 8.2 and Composer
+        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45 # v2
+        with:
+          php-version: "8.2"
+          coverage: none
+          tools: composer:2.9.2
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+        with:
+          version: 10.32.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: kl-admin/pnpm-lock.yaml
+
+      - name: Validate Composer manifest
+        run: bin/validate-composer.sh
+
+      - name: Install locked PHP dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Audit locked PHP dependencies
+        run: composer audit --locked
+
+      - name: Install locked frontend dependencies
+        run: pnpm --dir kl-admin install --frozen-lockfile
+
+      - name: Audit production frontend dependencies
+        run: pnpm --dir kl-admin audit --prod --audit-level moderate
+
+      - name: Test frontend contracts
+        run: pnpm --dir kl-admin test
+
+      - name: Verify third-party notices
+        run: pnpm --dir kl-admin notices:verify
+
+      - name: Verify committed admin assets
+        run: pnpm --dir kl-admin verify:build
+
+  full-ci:
+    name: Complete CI gate
+    uses: ./.github/workflows/ci.yml
+
+  full-contracts:
+    name: Complete contract gate
+    uses: ./.github/workflows/contracts.yml
+
+  package-smoke:
+    name: Deterministic ZIP and WordPress 6.9 smoke
+    runs-on: ubuntu-24.04
+    needs: [dependency-integrity, full-ci, full-contracts]
+    env:
+      BUILDER_IMAGE: composer@sha256:c4f6b39889c396b86fd3603c047bb73929f05fcaa887e78f172d366e0891062b
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up PHP 8.2 and Composer
+        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45 # v2
+        with:
+          php-version: "8.2"
+          coverage: none
+          tools: composer:2.9.2
+
+      - name: Build package twice in the pinned builder
+        run: |
+          docker run --rm --entrypoint bash \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/workspace \
+            -v "$PWD:/workspace" -w /workspace \
+            "$BUILDER_IMAGE" bin/build-plugin-zip.sh build/mycelium-a.zip
+          docker run --rm --entrypoint bash \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer \
+            -e GIT_CONFIG_COUNT=1 \
+            -e GIT_CONFIG_KEY_0=safe.directory \
+            -e GIT_CONFIG_VALUE_0=/workspace \
+            -v "$PWD:/workspace" -w /workspace \
+            "$BUILDER_IMAGE" bin/build-plugin-zip.sh build/mycelium-b.zip
+          cmp build/mycelium-a.zip build/mycelium-b.zip
+          cp build/mycelium-a.zip build/mycelium.zip
+
+      - name: Verify package contents and size
+        run: bin/verify-plugin-zip.sh build/mycelium.zip
+
+      - name: Install package on WordPress 6.9
+        run: bin/wordpress-package-smoke.sh build/mycelium.zip
+
+      - name: Upload verified package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mycelium-plugin
+          path: build/mycelium.zip
+          if-no-files-found: error

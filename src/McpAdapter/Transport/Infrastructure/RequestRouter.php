@@ -65,7 +65,7 @@ class RequestRouter {
 	 *
 	 * @return array
 	 */
-	public function route_request( string $method, array $params, $request_id = 0, string $transport_name = 'unknown', ?HttpRequestContext $http_context = null ): array {
+	public function route_request( string $method, array $params, string|int|float|null $request_id = 0, string $transport_name = 'unknown', ?HttpRequestContext $http_context = null ): array {
 		// Track request start time.
 		$start_time = microtime( true );
 
@@ -89,9 +89,6 @@ class RequestRouter {
 			'resources/read'      => fn() => $this->context->resources_handler->read_resource( $params, $request_id ),
 			'prompts/list'        => fn() => $this->context->prompts_handler->list_prompts( $request_id ),
 			'prompts/get'         => fn() => $this->context->prompts_handler->get_prompt( $params, $request_id ),
-			'logging/setLevel'    => fn() => $this->context->system_handler->set_logging_level( $params, $request_id ),
-			'completion/complete' => fn() => $this->context->system_handler->complete( $request_id ),
-			'roots/list'          => fn() => $this->context->system_handler->list_roots( $request_id ),
 		);
 
 		// Rate-limit gate — runs after auth resolves, before handler dispatch.
@@ -103,7 +100,7 @@ class RequestRouter {
 		}
 
 		try {
-			$result = isset( $handlers[ $method ] ) ? $handlers[ $method ]() : $this->create_method_not_found_error( $method );
+			$result = isset( $handlers[ $method ] ) ? $handlers[ $method ]() : $this->create_method_not_found_error( $method, $request_id );
 
 			// Calculate request duration.
 			$duration = ( microtime( true ) - $start_time ) * 1000; // Convert to milliseconds.
@@ -165,13 +162,13 @@ class RequestRouter {
 	 * the JSON-RPC error envelope. Returns null when the request is allowed.
 	 *
 	 * @param string $method
-	 * @param mixed  $request_id
+	 * @param string|int|float|null $request_id
 	 * @param array  $common_tags
 	 * @param float  $start_time
 	 * @param \WickedEvolutions\McpAdapter\Transport\Infrastructure\HttpRequestContext|null $http_context
 	 * @return array|null
 	 */
-	private function apply_rate_limit( string $method, $request_id, array $common_tags, float $start_time, ?HttpRequestContext $http_context ): ?array {
+	private function apply_rate_limit( string $method, string|int|float|null $request_id, array $common_tags, float $start_time, ?HttpRequestContext $http_context ): ?array {
 		$server_array = isset( $_SERVER ) && is_array( $_SERVER ) ? $_SERVER : array();
 		$client_ip    = TrustedProxyResolver::resolve( $server_array );
 		$user_id      = function_exists( 'get_current_user_id' ) ? (int) get_current_user_id() : 0;
@@ -263,11 +260,11 @@ class RequestRouter {
 	 * Handle initialize requests with session management.
 	 *
 	 * @param array $params The request parameters.
-	 * @param mixed $request_id The request ID.
+	 * @param string|int|float|null $request_id The request ID.
 	 * @param \WickedEvolutions\McpAdapter\Transport\Infrastructure\HttpRequestContext|null $http_context HTTP context for session management.
 	 * @return array
 	 */
-	private function handle_initialize_with_session( array $params, $request_id, ?HttpRequestContext $http_context ): array {
+	private function handle_initialize_with_session( array $params, string|int|float|null $request_id, ?HttpRequestContext $http_context ): array {
 		// Get the initialize response from the handler
 		$result = $this->context->initialize_handler->handle( $params, $request_id );
 
@@ -296,12 +293,13 @@ class RequestRouter {
 	/**
 	 * Create a method not found error with generic format.
 	 *
-	 * @param string $method The method that was not found.
+	 * @param string                $method The method that was not found.
+	 * @param string|int|float|null $request_id The JSON-RPC request ID.
 	 * @return array
 	 */
-	private function create_method_not_found_error( string $method ): array {
+	private function create_method_not_found_error( string $method, string|int|float|null $request_id ): array {
 		return array(
-			'error' => McpErrorFactory::method_not_found( 0, $method )['error'],
+			'error' => McpErrorFactory::method_not_found( $request_id, $method )['error'],
 		);
 	}
 

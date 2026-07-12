@@ -42,19 +42,26 @@ class SkillsAgentsSchemaTest extends TestCase {
 		$this->assertCount( 35, $data['abilities'] ?? array(), '8 skills + 6 agents + 2 abilities + 4 approvals + 6 jobs + 4 chat + 5 settings = 35.' );
 
 		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
+		foreach ( $slugs as $slug ) {
+			$this->assertMatchesRegularExpression(
+				'/^[a-z0-9-]+\/[a-z0-9-]+$/',
+				$slug,
+				'WordPress ability names must contain exactly one namespace separator.'
+			);
+		}
 		sort( $slugs );
 		$this->assertSame(
 			array(
-				'mycelium/abilities/call', 'mycelium/abilities/search',
-				'mycelium/agents/archive', 'mycelium/agents/create', 'mycelium/agents/get', 'mycelium/agents/list',
-				'mycelium/agents/resolve-scope', 'mycelium/agents/update',
-				'mycelium/approvals/grant', 'mycelium/approvals/list', 'mycelium/approvals/respond', 'mycelium/approvals/revoke',
-				'mycelium/chat/close-session', 'mycelium/chat/get-transcript', 'mycelium/chat/send-turn', 'mycelium/chat/start-session',
-				'mycelium/jobs/create', 'mycelium/jobs/delete', 'mycelium/jobs/get', 'mycelium/jobs/list', 'mycelium/jobs/run-now', 'mycelium/jobs/update',
-				'mycelium/settings/get-models', 'mycelium/settings/get-provider-config',
-				'mycelium/settings/set-agent-model', 'mycelium/settings/set-default-model', 'mycelium/settings/set-provider-key',
-				'mycelium/skills/archive', 'mycelium/skills/create', 'mycelium/skills/export', 'mycelium/skills/get',
-				'mycelium/skills/import', 'mycelium/skills/list', 'mycelium/skills/resolve', 'mycelium/skills/update',
+				'mycelium/abilities-call', 'mycelium/abilities-search',
+				'mycelium/agents-archive', 'mycelium/agents-create', 'mycelium/agents-get', 'mycelium/agents-list',
+				'mycelium/agents-resolve-scope', 'mycelium/agents-update',
+				'mycelium/approvals-grant', 'mycelium/approvals-list', 'mycelium/approvals-respond', 'mycelium/approvals-revoke',
+				'mycelium/chat-close-session', 'mycelium/chat-get-transcript', 'mycelium/chat-send-turn', 'mycelium/chat-start-session',
+				'mycelium/jobs-create', 'mycelium/jobs-delete', 'mycelium/jobs-get', 'mycelium/jobs-list', 'mycelium/jobs-run-now', 'mycelium/jobs-update',
+				'mycelium/settings-get-models', 'mycelium/settings-get-provider-config',
+				'mycelium/settings-set-agent-model', 'mycelium/settings-set-default-model', 'mycelium/settings-set-provider-key',
+				'mycelium/skills-archive', 'mycelium/skills-create', 'mycelium/skills-export', 'mycelium/skills-get',
+				'mycelium/skills-import', 'mycelium/skills-list', 'mycelium/skills-resolve', 'mycelium/skills-update',
 			),
 			$slugs
 		);
@@ -81,6 +88,25 @@ class SkillsAgentsSchemaTest extends TestCase {
 					}
 				}
 			}
+		}
+	}
+
+	public function test_every_knowledge_backed_mutation_requires_a_caller_held_version() {
+		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
+		$data = json_decode( (string) $json, true );
+		$by_slug = array_column( $data['abilities'] ?? array(), null, 'slug' );
+
+		foreach ( array(
+			'mycelium/agents-update',
+			'mycelium/agents-archive',
+			'mycelium/skills-update',
+			'mycelium/skills-archive',
+			'mycelium/jobs-update',
+			'mycelium/jobs-delete',
+		) as $slug ) {
+			$schema = $by_slug[ $slug ]['input_schema'] ?? array();
+			$this->assertContains( 'expected_version', $schema['required'] ?? array(), "{$slug} must require a caller-held version." );
+			$this->assertSame( 1, $schema['properties']['expected_version']['minimum'] ?? null, "{$slug} must reject non-positive versions." );
 		}
 	}
 

@@ -45,6 +45,7 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PriorGrantLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RenderedScopeNonce;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RoleSelector;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\SilentAuthorizationRole;
 use WickedEvolutions\McpAdapter\Auth\OAuth\DiscoveryEndpoints;
 use WickedEvolutions\McpAdapter\Auth\OAuth\McpResourcePath;
 
@@ -127,7 +128,8 @@ final class AuthorizeEndpoint {
 		$user_id = (int) get_current_user_id();
 		$now     = time();
 
-		$prior_scopes      = PriorGrantLookup::scopes_for( (string) $validation->client->client_id, $user_id );
+		$prior_grant       = PriorGrantLookup::grant_for( (string) $validation->client->client_id, $user_id );
+		$prior_scopes      = $prior_grant['scopes'] ?? array();
 		$last_interactive  = LastConsentLookup::timestamp_for( (string) $validation->client->client_id, $user_id );
 		$silent_cap_days   = PolicyStore::consent_max_silent_days();
 
@@ -140,7 +142,21 @@ final class AuthorizeEndpoint {
 		);
 
 		if ( $decision->is_auto_approve() ) {
-			self::mint_code_and_redirect( $validation, $decision, $user_id, /* interactive */ false );
+			$prior_role = SilentAuthorizationRole::resolve( $prior_grant, RoleSelector::roles_for_user_id( $user_id ) );
+			if ( null !== $prior_role ) {
+				self::mint_code_and_redirect( $validation, $decision, $user_id, /* interactive */ false, null, $prior_role );
+			}
+
+			// A legacy/empty role or a role the user no longer holds cannot prove
+			// the prior capability downgrade. Require a fresh interactive choice.
+			$decision = new ConsentDecision(
+				ConsentDecision::RENDER_FULL,
+				$decision->requested,
+				$decision->previously,
+				$decision->newly_added,
+				$decision->sensitive,
+				'selected_role_reconfirmation_required'
+			);
 		}
 
 		// Render full or incremental consent.
@@ -212,7 +228,8 @@ final class AuthorizeEndpoint {
 		ConsentDecision $decision,
 		int $user_id,
 		?int $last_interactive_unix,
-		?string $path_prefix = null
+		?string $path_prefix = null,
+		?string $selected_role = null
 	): never {
 		$client = $validation->client;
 		$user   = function_exists( 'get_userdata' ) ? get_userdata( $user_id ) : null;
@@ -231,11 +248,14 @@ final class AuthorizeEndpoint {
 			'scope'                      => implode( ' ', $decision->requested ),
 			'state'                      => $validation->state,
 			'code_challenge'             => $validation->code_challenge,
+			'code_challenge_method'      => 'S256',
+			'response_type'              => 'code',
 			'resource'                   => $validation->resource,
 			'user_id'                    => $user_id,
 			'user_login'                 => $user_login,
 			'user_display'               => $user_display,
 			'available_roles'            => $available_roles,
+			'selected_role'              => $selected_role ?? ( 1 === count( $available_roles ) ? (string) $available_roles[0] : null ),
 			'decision'                   => $decision,
 			'previously_granted_at_unix' => $last_interactive_unix,
 			'action_url'                 => $action_url,
@@ -278,16 +298,7 @@ final class AuthorizeEndpoint {
 		$client  = $validation->client;
 
 		$decision_field = (string) ( $params[ ConsentScreenRenderer::DECISION_FIELD ] ?? '' );
-		if ( ConsentScreenRenderer::DECISION_DENY === $decision_field ) {
-			\oauth_log_boundary( 'boundary.oauth_authorization_denied', array(
-				'client_id' => (string) $client->client_id,
-				'user_id'   => $user_id,
-				'reason'    => 'operator_denied',
-			) );
-			self::redirect_with_error( $validation->redirect_uri, 'access_denied', 'The operator declined to grant access.', $validation->state );
-		}
-
-		if ( ConsentScreenRenderer::DECISION_AUTHORIZE !== $decision_field ) {
+		if ( ! in_array( $decision_field, array( ConsentScreenRenderer::DECISION_AUTHORIZE, ConsentScreenRenderer::DECISION_DENY ), true ) ) {
 			ConsentScreenRenderer::render_error(
 				__( 'Consent form invalid', 'mcp-adapter' ),
 				__( 'No decision was submitted.', 'mcp-adapter' )
@@ -312,7 +323,11 @@ final class AuthorizeEndpoint {
 			(string) $client->client_id,
 			$validation->redirect_uri,
 			$validation->state,
-			$submitted_scopes
+			$submitted_scopes,
+			$validation->code_challenge,
+			(string) ( $params['code_challenge_method'] ?? '' ),
+			$validation->resource,
+			(string) ( $params['response_type'] ?? '' )
 		) ) {
 			\oauth_log_boundary( 'boundary.oauth_authorize_error', array(
 				'client_id' => (string) $client->client_id,
@@ -325,22 +340,53 @@ final class AuthorizeEndpoint {
 			);
 		}
 
+		if ( ConsentScreenRenderer::DECISION_DENY === $decision_field ) {
+			\oauth_log_boundary( 'boundary.oauth_authorization_denied', array(
+				'client_id' => (string) $client->client_id,
+				'user_id'   => $user_id,
+				'reason'    => 'operator_denied',
+			) );
+			self::redirect_with_error( $validation->redirect_uri, 'access_denied', 'The operator declined to grant access.', $validation->state );
+		}
+
 		// === H.4.5: role switcher must be a role the user currently holds. ===
 		$submitted_role  = (string) ( $params[ ConsentScreenRenderer::ROLE_FIELD ] ?? '' );
 		$available_roles = RoleSelector::roles_for_user_id( $user_id );
-		if ( ! empty( $available_roles ) ) {
-			// If the form sent any role, it must be one the user actually holds.
-			if ( '' !== $submitted_role && ! RoleSelector::user_holds_role( $user_id, $submitted_role ) ) {
-				\oauth_log_boundary( 'boundary.oauth_authorize_error', array(
-					'client_id' => (string) $client->client_id,
-					'user_id'   => $user_id,
-					'reason'    => 'role_escalation_attempt',
-				) );
-				ConsentScreenRenderer::render_error(
-					__( 'Role selection invalid', 'mcp-adapter' ),
-					__( 'You may only authorize the bridge as a role you already hold.', 'mcp-adapter' )
-				);
-			}
+		if ( '' === $submitted_role || ! RoleSelector::user_holds_role( $user_id, $submitted_role ) ) {
+			\oauth_log_boundary( 'boundary.oauth_authorize_error', array(
+				'client_id' => (string) $client->client_id,
+				'user_id'   => $user_id,
+				'reason'    => 'role_escalation_attempt',
+			) );
+			ConsentScreenRenderer::render_error(
+				__( 'Role selection invalid', 'mcp-adapter' ),
+				__( 'You may only authorize the bridge as a role you already hold.', 'mcp-adapter' )
+			);
+		}
+
+		if ( RenderedScopeNonce::requires_role_confirmation( $payload ) ) {
+			$prior_scopes = PriorGrantLookup::scopes_for( (string) $client->client_id, $user_id );
+			$confirmation = new ConsentDecision(
+				ConsentDecision::RENDER_FULL,
+				$submitted_scopes,
+				array_values( array_intersect( $submitted_scopes, $prior_scopes ) ),
+				array_values( array_diff( $submitted_scopes, $prior_scopes ) ),
+				array(),
+				'selected_role_confirmation'
+			);
+			self::render_consent( $validation, $confirmation, $user_id, LastConsentLookup::timestamp_for( (string) $client->client_id, $user_id ), $path_prefix, $submitted_role );
+		}
+
+		if ( ! RenderedScopeNonce::submitted_role_is_valid( $payload, $submitted_role ) ) {
+			\oauth_log_boundary( 'boundary.oauth_authorize_error', array(
+				'client_id' => (string) $client->client_id,
+				'user_id'   => $user_id,
+				'reason'    => 'bound_role_mismatch',
+			) );
+			ConsentScreenRenderer::render_error(
+				__( 'Consent form tampering detected', 'mcp-adapter' ),
+				__( 'The submitted role does not match the confirmed role. Please restart the authorization flow.', 'mcp-adapter' )
+			);
 		}
 
 		// All gates passed. Submitted scope set may be narrower than rendered.
@@ -348,9 +394,8 @@ final class AuthorizeEndpoint {
 		// We also persist the *submitted role* (#88): only minted on this
 		// interactive-consent path, so the operator's deliberate role choice
 		// rides the auth-code → token chain to bearer-auth time.
-		// Auto-approve from handle_get does not reach this branch and therefore
-		// always issues with an empty selected_role (today's behavior, tracked
-		// as a known limitation in CHANGELOG and as a follow-up issue).
+		// Silent authorization preserves the latest proven selected role; this
+		// branch handles only a role that was bound into the final consent nonce.
 		$decision = new ConsentDecision(
 			ConsentDecision::RENDER_FULL,
 			$validation->requested_scopes,

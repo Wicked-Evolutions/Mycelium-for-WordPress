@@ -33,6 +33,31 @@ use WickedEvolutions\McpAdapter\Infrastructure\Observability\Contracts\McpObserv
 final class ResponseRedactionGate {
 
 	/**
+	 * Meta-tools that dispatch exactly one ability named by `ability_name`.
+	 *
+	 * Both canonical and MCP wire names are listed explicitly so dispatcher
+	 * exemptions can never become the effective response policy.
+	 *
+	 * @var array<string,bool>
+	 */
+	private const SINGLE_ABILITY_DISPATCHERS = array(
+		'mcp-adapter/execute-ability' => true,
+		'mcp-adapter-execute-ability' => true,
+		'mycelium/abilities-call'      => true,
+		'mycelium-abilities-call'      => true,
+	);
+
+	/**
+	 * Multi-target dispatchers always use the fail-closed, no-exemption scope.
+	 *
+	 * @var array<string,bool>
+	 */
+	private const BATCH_DISPATCHERS = array(
+		'mcp-adapter/batch-execute' => true,
+		'mcp-adapter-batch-execute' => true,
+	);
+
+	/**
 	 * Apply redaction to a router result, in place of the router's return value.
 	 *
 	 * On success: returns the redacted result (same shape).
@@ -121,7 +146,10 @@ final class ResponseRedactionGate {
 	 * for the leak this closes.
 	 *
 	 * Strategy:
-	 *   - If `content[i].text` and a top-level `structuredContent` are both
+	 *   - Recurse through child arrays first so nested MCP results (notably
+	 *     `batch-execute` entries at `results[i]`) reconcile before an enclosing
+	 *     structured payload is serialized.
+	 *   - If `content[i].text` and a sibling `structuredContent` are both
 	 *     present, the text channel is a stale JSON snapshot — re-encode the
 	 *     (now redacted) `structuredContent` and stamp it into ALL text parts.
 	 *     Stamping every text part rather than just `[0]` is defensive: the
@@ -145,6 +173,14 @@ final class ResponseRedactionGate {
 	 * @return array
 	 */
 	private static function reconcile_tool_channels( array $redacted, ResponseRedactor $redactor ): array {
+		// Post-order traversal is load-bearing: an outer batch text channel must
+		// serialize inner results only after their own channels are reconciled.
+		foreach ( $redacted as $key => $value ) {
+			if ( is_array( $value ) ) {
+				$redacted[ $key ] = self::reconcile_tool_channels( $value, $redactor );
+			}
+		}
+
 		if ( ! isset( $redacted['content'] ) || ! is_array( $redacted['content'] ) ) {
 			return $redacted;
 		}
@@ -194,6 +230,7 @@ final class ResponseRedactionGate {
 				$redacted['content'][ $i ]['text'] = '[redacted:limit_exceeded]';
 				continue;
 			}
+			$redacted_decoded = self::reconcile_tool_channels( $redacted_decoded, $redactor );
 			$encoded = function_exists( 'wp_json_encode' )
 				? wp_json_encode( $redacted_decoded )
 				: json_encode( $redacted_decoded );
@@ -217,11 +254,12 @@ final class ResponseRedactionGate {
 	 * the slash form (canonical registry name), so any name the gate returns
 	 * MUST be in slash form before reaching `is_ability_exempt()`.
 	 *
-	 * The adapter's primary AI-client path goes through the
-	 * `mcp-adapter-execute-ability` meta-tool — `params['name']` is the
-	 * meta-tool, the *real* ability lives at `params['arguments']['ability_name']`
-	 * (which the operator typically passes in slash form already, but we
-	 * still normalise defensively).
+	 * The adapter's single-target meta-tools are
+	 * `mcp-adapter/execute-ability` and `mycelium/abilities-call`.
+	 * `params['name']` identifies the meta-tool, while the real ability lives
+	 * at `params['arguments']['ability_name']`. Both wrapper names and inner
+	 * targets may arrive in slash or MCP wire form, so both are normalised
+	 * defensively. The wrapper itself is never returned as an exemption scope.
 	 *
 	 * `mcp-adapter-batch-execute` carries multiple inner abilities at
 	 * `params['arguments']['requests'][i]['name']`. A single redaction pass
@@ -241,23 +279,57 @@ final class ResponseRedactionGate {
 			return null;
 		}
 
-		// Meta-tool: `mcp-adapter-execute-ability` — unwrap to the inner ability.
-		if ( 'mcp-adapter-execute-ability' === $outer || 'mcp-adapter/execute-ability' === $outer ) {
-			$args = isset( $params['arguments'] ) && is_array( $params['arguments'] ) ? $params['arguments'] : array();
-			if ( isset( $args['ability_name'] ) && is_string( $args['ability_name'] ) && '' !== $args['ability_name'] ) {
-				return self::tool_name_to_ability_name( $args['ability_name'] );
-			}
-			return null;
+		// Single-target meta-tools inherit policy only from their inner ability.
+		if ( isset( self::SINGLE_ABILITY_DISPATCHERS[ $outer ] ) ) {
+			return self::extract_single_dispatch_target( $params );
 		}
 
-		// Meta-tool: `mcp-adapter-batch-execute` — multiple inner abilities, can't pick one.
-		if ( 'mcp-adapter-batch-execute' === $outer || 'mcp-adapter/batch-execute' === $outer ) {
+		// Batch responses contain multiple policy scopes, so exemptions fail closed.
+		if ( isset( self::BATCH_DISPATCHERS[ $outer ] ) ) {
 			return null;
 		}
 
 		// Direct tools/call against an ability registered as an MCP tool.
 		// Outer name arrives in dash form — translate back to slash before lookup.
-		return self::tool_name_to_ability_name( $outer );
+		$ability_name = self::tool_name_to_ability_name( $outer );
+
+		// A dispatcher must never become an exemption scope, even if a registry
+		// alias caused it to reach the generic direct-tool path.
+		return self::is_meta_dispatcher( $ability_name ) ? null : $ability_name;
+	}
+
+	/**
+	 * Resolve the effective ability behind a single-target dispatcher.
+	 *
+	 * Missing, malformed, or nested dispatcher targets have no exemption scope,
+	 * preserving full redaction even if an operator exempted a wrapper name.
+	 *
+	 * @param array $params JSON-RPC tools/call params.
+	 * @return string|null
+	 */
+	private static function extract_single_dispatch_target( array $params ): ?string {
+		$args = isset( $params['arguments'] ) && is_array( $params['arguments'] ) ? $params['arguments'] : array();
+		if ( ! isset( $args['ability_name'] ) || ! is_string( $args['ability_name'] ) || '' === $args['ability_name'] ) {
+			return null;
+		}
+
+		$target = self::tool_name_to_ability_name( $args['ability_name'] );
+		if ( '' === $target || self::is_meta_dispatcher( $target ) ) {
+			return null;
+		}
+
+		return $target;
+	}
+
+	/**
+	 * Whether a canonical or wire name identifies a meta-dispatch tool.
+	 *
+	 * @param string $ability_name Ability or MCP tool name.
+	 * @return bool
+	 */
+	private static function is_meta_dispatcher( string $ability_name ): bool {
+		return isset( self::SINGLE_ABILITY_DISPATCHERS[ $ability_name ] )
+			|| isset( self::BATCH_DISPATCHERS[ $ability_name ] );
 	}
 
 	/**

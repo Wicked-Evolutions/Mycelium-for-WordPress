@@ -74,9 +74,7 @@ final class OAuthRequestContext {
 
 	/**
 	 * Operator-selected role slug from consent. Empty string when not an OAuth
-	 * request, when the operator was single-role, or when the token was issued
-	 * via the auto-approve path (which currently does not carry the prior
-	 * consent's role — see CHANGELOG known limitation, follow-up issue #94).
+	 * request or when handling a legacy token issued before role binding.
 	 *
 	 * Consumed by SelectedRoleEnforcer to downgrade effective capabilities
 	 * for the OAuth-bound user during request handling (#88).

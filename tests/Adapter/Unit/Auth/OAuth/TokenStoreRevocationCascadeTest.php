@@ -67,8 +67,7 @@ final class TokenStoreRevocationCascadeTest extends TestCase {
 			public function prepare( $q, ...$a ) { return $q; }
 			public function get_row( $q ) {
 				$this->n++;
-				// 1st call = refresh table → null; 2nd call = access table → meta.
-				return $this->n === 1 ? null : $this->meta;
+				return $this->meta;
 			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) { return 1; }
 			public function query( $sql ) { return true; }
@@ -88,9 +87,13 @@ final class TokenStoreRevocationCascadeTest extends TestCase {
 		$GLOBALS['wpdb'] = new class( $meta_row ) {
 			public string $prefix = 'wp_';
 			private object $meta;
+			private int $calls = 0;
 			public function __construct( object $m ) { $this->meta = $m; }
 			public function prepare( $q, ...$a ) { return $q; }
-			public function get_row( $q )         { return $this->meta; } // refresh found immediately
+			public function get_row( $q ) {
+				++$this->calls;
+				return 1 === $this->calls ? null : $this->meta;
+			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) { return 1; }
 			public function query( $sql ) { return true; }
 		};

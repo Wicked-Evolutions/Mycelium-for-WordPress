@@ -13,7 +13,7 @@
  *     provider_id filter, and refresh busting the cache.
  *   - set-default-model: round-trip, idempotent re-set, empty clears.
  *   - set-agent-model: round-trip + `resolved` falls back to the global default;
- *     a locked (bundled) agent rejects IDENTICALLY to mycelium/agents/update;
+ *     a locked (bundled) agent rejects IDENTICALLY to mycelium/agents-update;
  *     clearing falls the agent back to the global default; the optional
  *     fallback_models override stores + validates (candidates trimmed/deduped).
  *
@@ -30,9 +30,9 @@ use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
 
 class ModelSettingsAbilitiesTest extends TestCase {
 
-	private const GET_MODELS       = 'mycelium/settings/get-models';
-	private const SET_DEFAULT      = 'mycelium/settings/set-default-model';
-	private const SET_AGENT_MODEL  = 'mycelium/settings/set-agent-model';
+	private const GET_MODELS       = 'mycelium/settings-get-models';
+	private const SET_DEFAULT      = 'mycelium/settings-set-default-model';
+	private const SET_AGENT_MODEL  = 'mycelium/settings-set-agent-model';
 
 	protected function setUp(): void {
 		global $_wp_options_store, $_wp_transient_store, $_wp_registered_abilities, $_wp_test_action_callbacks;
@@ -237,7 +237,7 @@ class ModelSettingsAbilitiesTest extends TestCase {
 
 		$result = myc_test_execute_ability( self::SET_AGENT_MODEL, array( 'agent_id' => (int) $agent->id, 'model_id' => 'openai/gpt-4o' ) );
 		$this->assertTrue( is_wp_error( $result ) );
-		$this->assertSame( 'locked', $result->get_error_code(), 'rejects with the SAME error code Document::update() (and mycelium/agents/update) uses.' );
+		$this->assertSame( 'locked', $result->get_error_code(), 'rejects with the SAME error code Document::update() (and mycelium/agents-update) uses.' );
 
 		// Nothing was written.
 		$stored = Document::find( (int) $agent->id );
@@ -461,6 +461,10 @@ class ModelSettingsAbilitiesTest extends TestCase {
 
 			public function get_col( $query ) {
 				return array();
+			}
+
+			public function query( $query ) {
+				return 1;
 			}
 		};
 	}

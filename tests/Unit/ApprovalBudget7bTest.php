@@ -44,7 +44,7 @@ class ApprovalBudget7bTest extends TestCase {
 		global $_wp_registered_abilities, $_wp_test_action_callbacks;
 		$_wp_registered_abilities  = array();
 		$_wp_test_action_callbacks = array();
-		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_user_caps'] );
 
 		// A default model so the engine's model resolution succeeds (Stage A1 hard-
 		// errors when neither a per-agent nor a global default model is set).
@@ -136,6 +136,21 @@ class ApprovalBudget7bTest extends TestCase {
 		$this->assertSame( PolicyApprovalGate::ALLOW, $gate->decide( $this->call( 'content/update' ), $this->annotations( 'write' ), $agent, $session ) );
 	}
 
+	public function test_grant_store_rejects_unknown_decisions_without_persisting_them() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$grants          = new GrantStore();
+
+		foreach ( array( 'block', 'denied', 'ALLOW', '', null, true ) as $invalid ) {
+			$result = $grants->grant( 'agent-x', 'content/update', $invalid );
+
+			$this->assertTrue( is_wp_error( $result ) );
+			$this->assertSame( 'mycelium_invalid_approval_decision', $result->get_error_code() );
+		}
+
+		$this->assertSame( array(), $grants->grants_for_agent( 'agent-x' ) );
+		$this->assertNull( $grants->decision_for( 'agent-x', 'content/update' ) );
+	}
+
 	public function test_remembered_deny_is_enforced_and_wins_over_an_allow() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
 		$grants          = new GrantStore();
@@ -176,6 +191,52 @@ class ApprovalBudget7bTest extends TestCase {
 		$this->assertNull( $pre->requirement_for( 'agent-x', 'content/delete', array() ) );
 	}
 
+	public function test_failed_grant_store_read_denies_instead_of_falling_back_to_auto_policy() {
+		$wpdb              = $this->kl_wpdb();
+		$GLOBALS['wpdb']   = $wpdb;
+		$grants            = new GrantStore();
+		$gate              = new PolicyApprovalGate( $grants, new PreconditionStore() );
+		$wpdb->fail_reads  = true;
+		$read_error        = $grants->decision_for( 'agent-x', 'filesystem/delete-file' );
+
+		$this->assertTrue( is_wp_error( $read_error ) );
+		$this->assertSame( 'mycelium_approval_store_unreadable', $read_error->get_error_code() );
+
+		$decision = $gate->decide(
+			$this->call( 'filesystem/delete-file' ),
+			$this->annotations( 'delete' ),
+			$this->agent_with_policy( 'auto' ),
+			array( 'agent_slug' => 'agent-x', 'executed' => array() )
+		);
+
+		$this->assertSame( PolicyApprovalGate::DENY, $decision );
+		$this->assertSame( 'control_store_unreadable', $gate->last_reason()['reason'] );
+		$this->assertSame( 'mycelium_approval_store_unreadable', $gate->last_reason()['detail'] );
+	}
+
+	public function test_failed_precondition_store_read_denies_after_legitimate_empty_grant_read() {
+		$wpdb                           = $this->kl_wpdb();
+		$GLOBALS['wpdb']                = $wpdb;
+		$wpdb->fail_doc_type_reads_only = PreconditionStore::DOC_TYPE;
+		$preconditions                  = new PreconditionStore();
+		$gate                           = new PolicyApprovalGate( new GrantStore(), $preconditions );
+		$read_error                     = $preconditions->requirement_for( 'agent-x', 'filesystem/delete-file', array() );
+
+		$this->assertTrue( is_wp_error( $read_error ) );
+		$this->assertSame( 'mycelium_precondition_store_unreadable', $read_error->get_error_code() );
+
+		$decision = $gate->decide(
+			$this->call( 'filesystem/delete-file' ),
+			$this->annotations( 'delete' ),
+			$this->agent_with_policy( 'auto' ),
+			array( 'agent_slug' => 'agent-x', 'executed' => array() )
+		);
+
+		$this->assertSame( PolicyApprovalGate::DENY, $decision );
+		$this->assertSame( 'control_store_unreadable', $gate->last_reason()['reason'] );
+		$this->assertSame( 'mycelium_precondition_store_unreadable', $gate->last_reason()['detail'] );
+	}
+
 	public function test_precondition_unsatisfied_then_satisfied() {
 		$GLOBALS['wpdb'] = $this->kl_wpdb();
 		$pre             = new PreconditionStore();
@@ -210,6 +271,43 @@ class ApprovalBudget7bTest extends TestCase {
 		// Once the prerequisite has run, the call is allowed (auto policy).
 		$session['executed'] = array( 'content/get' );
 		$this->assertSame( PolicyApprovalGate::ALLOW, $gate->decide( $this->call( 'content/delete' ), $this->annotations( 'delete' ), $agent, $session ) );
+	}
+
+	public function test_wp_error_tool_result_does_not_satisfy_a_later_precondition() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$pre             = new PreconditionStore();
+		$pre->install_example_delete_after_read_rule( 'content' );
+		$this->register_read( 'content/get', 'content', new \WP_Error( 'read_failed', 'Could not read the content.' ) );
+		$this->register_write( 'content/delete', 'content' );
+
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'Read then delete.', array(
+				new ToolCall( 'content/get' ),
+				new ToolCall( 'content/delete' ),
+			) ),
+			new ProviderResult( 'Neither operation completed.' ),
+		) );
+		$agent = $this->agent_with_policy( 'auto' );
+
+		$result = ( new TurnEngine() )->run( $agent, 'Delete after checking', $this->ctx( $provider ) );
+
+		$this->assertSame( array(), $result->executed );
+		$this->assertSame( 'execution_error', $result->denials[0]['reason'] );
+		$this->assertSame( 'precondition_unmet', $result->denials[1]['reason'] );
+	}
+
+	public function test_grant_and_precondition_queries_read_past_the_first_hundred_documents() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$grants          = new GrantStore();
+		$preconditions   = new PreconditionStore();
+
+		for ( $i = 0; $i < 101; $i++ ) {
+			$grants->grant( 'agent-x', 'bulk/action-' . $i, GrantStore::ALLOW );
+			$preconditions->install_example_delete_after_read_rule( 'bulk-' . $i );
+		}
+
+		$this->assertCount( 101, $grants->grants_for_agent( 'agent-x' ) );
+		$this->assertCount( 101, $preconditions->all_rules() );
 	}
 
 	// ── budget exhaustion: turns + cost ──────────────────────────────────────────
@@ -633,6 +731,8 @@ class ApprovalBudget7bTest extends TestCase {
 			public $prefix = 'wp_';
 			public $insert_id = 0;
 			public $last_error = '';
+			public $fail_reads = false;
+			public $fail_doc_type_reads_only = '';
 			private $rows = array(); // id => row (assoc; metadata stored as JSON string).
 			private $next_id = 1;
 
@@ -701,6 +801,14 @@ class ApprovalBudget7bTest extends TestCase {
 			}
 
 			public function get_results( $query ) {
+				$should_fail = $this->fail_reads
+					|| ( '' !== $this->fail_doc_type_reads_only
+						&& false !== strpos( $query, "doc_type = '" . $this->fail_doc_type_reads_only . "'" ) );
+				if ( $should_fail ) {
+					$this->last_error = 'server has gone away';
+					return false;
+				}
+				$this->last_error = '';
 				// list_documents page fetch — filter by doc_type + status when present.
 				$doc_type = null;
 				$status   = null;
@@ -720,6 +828,9 @@ class ApprovalBudget7bTest extends TestCase {
 					}
 					$out[] = (object) $row;
 				}
+				if ( preg_match( '/LIMIT\s+(\d+)\s+OFFSET\s+(\d+)/i', $query, $m ) ) {
+					$out = array_slice( $out, (int) $m[2], (int) $m[1] );
+				}
 				return $out;
 			}
 
@@ -732,6 +843,10 @@ class ApprovalBudget7bTest extends TestCase {
 
 			public function get_col( $query ) {
 				return array();
+			}
+
+			public function query( $query ) {
+				return 1;
 			}
 		};
 	}

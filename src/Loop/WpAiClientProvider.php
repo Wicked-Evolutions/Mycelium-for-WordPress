@@ -248,7 +248,11 @@ final class WpAiClientProvider implements ProviderSeam {
 
 		$candidates = $result->getCandidates();
 		if ( empty( $candidates ) ) {
-			return new ProviderResult( '', array(), null, null, $served );
+			return ProviderResult::from_error(
+				'mycelium_ai_client_empty',
+				'The AI Client returned no candidates.',
+				array( 'status' => 502 )
+			);
 		}
 
 		$message = $candidates[0]->getMessage();

@@ -18,6 +18,7 @@ namespace WickedEvolutions\McpAdapter\Auth\OAuth;
  * CRUD operations for registered OAuth clients.
  */
 final class ClientRegistry {
+	private const SITE_CAP = 1000;
 
 	/** @return string */
 	private static function table(): string {
@@ -35,6 +36,7 @@ final class ClientRegistry {
 	 * @param string $software_version Bridge version string.
 	 * @param string $registered_ip   IP address of the registering agent.
 	 * @return string Opaque client_id (UUID).
+	 * @throws OAuthStorageException When the client row cannot be persisted.
 	 */
 	public static function register(
 		string $client_name,
@@ -48,12 +50,17 @@ final class ClientRegistry {
 
 		$client_id = wp_generate_uuid4();
 
-		$wpdb->insert(
+		$redirect_uris_json = wp_json_encode( $redirect_uris );
+		if ( false === $redirect_uris_json ) {
+			throw new OAuthStorageException( 'client_register_encode' );
+		}
+
+		$inserted = $wpdb->insert(
 			self::table(),
 			[
 				'client_id'        => $client_id,
 				'client_name'      => mb_substr( $client_name, 0, 255 ),
-				'redirect_uris'    => wp_json_encode( $redirect_uris ),
+				'redirect_uris'    => $redirect_uris_json,
 				'software_id'      => mb_substr( $software_id, 0, 128 ),
 				'software_version' => mb_substr( $software_version, 0, 32 ),
 				'scopes'           => $scope,
@@ -62,8 +69,126 @@ final class ClientRegistry {
 			],
 			[ '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s' ]
 		);
+		if ( false === $inserted ) {
+			throw self::storage_error( 'client_register' );
+		}
 
 		return $client_id;
+	}
+
+	/**
+	 * Register a client only when capacity remains, serialized across requests.
+	 *
+	 * The advisory lock covers the active-row count and insert. Unlike a separate
+	 * endpoint pre-check, concurrent requests cannot all observe the same final
+	 * slot. A null result means the configured site cap has been reached.
+	 *
+	 * @param string $client_name      Human-readable name.
+	 * @param array  $redirect_uris    Validated redirect URIs.
+	 * @param string $scope            Space-separated requested scopes.
+	 * @param string $software_id      Stable software product identifier.
+	 * @param string $software_version Bridge version string.
+	 * @param string $registered_ip    IP address of the registering agent.
+	 * @return string|null Opaque client_id, or null when the site cap is reached.
+	 * @throws OAuthStorageException When locking, counting, or persistence fails.
+	 */
+	public static function register_with_site_cap(
+		string $client_name,
+		array  $redirect_uris,
+		string $scope,
+		string $software_id,
+		string $software_version,
+		string $registered_ip
+	): ?string {
+		global $wpdb;
+
+		$lock_name = 'mycelium_oauth_clients_' . substr( hash( 'sha256', self::table() ), 0, 40 );
+		try {
+			$acquire_query = $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 2 );
+			if ( ! is_string( $acquire_query ) || '1' !== (string) $wpdb->get_var( $acquire_query ) ) {
+				throw self::storage_error( 'client_register_cap_lock_acquire' );
+			}
+		} catch ( OAuthStorageException $e ) {
+			throw $e;
+		} catch ( \Throwable $e ) {
+			throw new OAuthStorageException( 'client_register_cap_lock_acquire', self::last_error(), $e );
+		}
+
+		$client_id = null;
+		$failure   = null;
+		try {
+			$active_count = $wpdb->get_var( 'SELECT COUNT(*) FROM `' . self::table() . '` WHERE revoked_at IS NULL' );
+			if ( ! is_numeric( $active_count ) ) {
+				throw self::storage_error( 'client_register_cap_count' );
+			}
+
+			if ( (int) $active_count < self::SITE_CAP ) {
+				$client_id = self::register(
+					$client_name,
+					$redirect_uris,
+					$scope,
+					$software_id,
+					$software_version,
+					$registered_ip
+				);
+			}
+		} catch ( \Throwable $e ) {
+			$failure = $e;
+		}
+
+		try {
+			$release_query = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
+			$released      = is_string( $release_query ) && '1' === (string) $wpdb->get_var( $release_query );
+		} catch ( \Throwable $e ) {
+			if ( null === $failure ) {
+				$failure = new OAuthStorageException( 'client_register_cap_lock_release', self::last_error(), $e );
+			}
+			$released = false;
+		}
+
+		if ( ! $released && null === $failure ) {
+			$failure = self::storage_error( 'client_register_cap_lock_release' );
+		}
+		if ( ! $released && null !== $client_id ) {
+			if ( ! self::compensate_unreturned_registration( $client_id ) ) {
+				if ( function_exists( 'oauth_log_boundary' ) ) {
+					\oauth_log_boundary( 'boundary.oauth_client_registration_compensation_failed', [
+						'client_id' => $client_id,
+						'operation' => 'client_register_cap_lock_release',
+					] );
+				}
+
+				// The row may still be active. Returning its identifier discloses usable
+				// credentials instead of orphaning an unknown live client.
+				return $client_id;
+			}
+			$client_id = null;
+		}
+		if ( $failure instanceof OAuthStorageException ) {
+			throw $failure;
+		}
+		if ( $failure instanceof \Throwable ) {
+			throw new OAuthStorageException( 'client_register_cap', self::last_error(), $failure );
+		}
+
+		return $client_id;
+	}
+
+	/**
+	 * Remove a row whose client_id cannot be returned after lock-release failure.
+	 *
+	 * False means the row may still be active, so the caller must return its ID.
+	 */
+	private static function compensate_unreturned_registration( string $client_id ): bool {
+		global $wpdb;
+
+		try {
+			$deleted = $wpdb->delete( self::table(), [ 'client_id' => $client_id ], [ '%s' ] );
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+
+		return false !== $deleted;
 	}
 
 	/**
@@ -71,16 +196,24 @@ final class ClientRegistry {
 	 *
 	 * @param string $client_id
 	 * @return object|null Row from kl_oauth_clients.
+	 * @throws OAuthStorageException When the lookup query fails.
 	 */
 	public static function find( string $client_id ): ?object {
 		global $wpdb;
 
-		$row = $wpdb->get_row(
-			$wpdb->prepare(
-				'SELECT * FROM `' . self::table() . '` WHERE client_id = %s AND revoked_at IS NULL',
-				$client_id
-			)
-		);
+		try {
+			$row = $wpdb->get_row(
+				$wpdb->prepare(
+					'SELECT * FROM `' . self::table() . '` WHERE client_id = %s AND revoked_at IS NULL',
+					$client_id
+				)
+			);
+		} catch ( \Throwable $e ) {
+			throw new OAuthStorageException( 'client_find', self::last_error(), $e );
+		}
+		if ( '' !== self::last_error() ) {
+			throw self::storage_error( 'client_find' );
+		}
 
 		return $row ?: null;
 	}
@@ -198,21 +331,47 @@ final class ClientRegistry {
 	 * All four writes happen in a single DB transaction.
 	 *
 	 * @param string $client_id
+	 * @throws OAuthStorageException When any cascade write or transaction boundary fails.
 	 */
 	public static function revoke( string $client_id ): void {
 		global $wpdb;
 
-		$wpdb->query( 'START TRANSACTION' );
-		try {
-			$wpdb->update( $wpdb->prefix . 'kl_oauth_tokens', [ 'revoked' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] );
-			$wpdb->update( $wpdb->prefix . 'kl_oauth_refresh_tokens', [ 'revoked' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] );
-			$wpdb->update( $wpdb->prefix . 'kl_oauth_codes', [ 'used' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] );
-			$wpdb->update( self::table(), [ 'revoked_at' => gmdate( 'Y-m-d H:i:s' ) ], [ 'client_id' => $client_id ], [ '%s' ], [ '%s' ] );
-			$wpdb->query( 'COMMIT' );
-		} catch ( \Throwable $e ) {
-			$wpdb->query( 'ROLLBACK' );
-			throw $e;
+		if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+			throw self::storage_error( 'client_revoke_begin' );
 		}
+		try {
+			self::require_write( $wpdb->update( $wpdb->prefix . 'kl_oauth_tokens', [ 'revoked' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] ), 'client_revoke_access_tokens' );
+			self::require_write( $wpdb->update( $wpdb->prefix . 'kl_oauth_refresh_tokens', [ 'revoked' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] ), 'client_revoke_refresh_tokens' );
+			self::require_write( $wpdb->update( $wpdb->prefix . 'kl_oauth_codes', [ 'used' => 1 ], [ 'client_id' => $client_id ], [ '%d' ], [ '%s' ] ), 'client_revoke_codes' );
+			self::require_write( $wpdb->update( self::table(), [ 'revoked_at' => gmdate( 'Y-m-d H:i:s' ) ], [ 'client_id' => $client_id ], [ '%s' ], [ '%s' ] ), 'client_revoke_client' );
+			if ( false === $wpdb->query( 'COMMIT' ) ) {
+				throw self::storage_error( 'client_revoke_commit' );
+			}
+		} catch ( \Throwable $e ) {
+			if ( false === $wpdb->query( 'ROLLBACK' ) ) {
+				throw new OAuthStorageException( 'client_revoke_rollback', self::last_error(), $e );
+			}
+			if ( $e instanceof OAuthStorageException ) {
+				throw $e;
+			}
+			throw new OAuthStorageException( 'client_revoke', self::last_error(), $e );
+		}
+	}
+
+	/** Accept zero affected rows as an idempotent success; only false is a DB failure. */
+	private static function require_write( int|false $result, string $operation ): void {
+		if ( false === $result ) {
+			throw self::storage_error( $operation );
+		}
+	}
+
+	private static function storage_error( string $operation ): OAuthStorageException {
+		return new OAuthStorageException( $operation, self::last_error() );
+	}
+
+	private static function last_error(): string {
+		global $wpdb;
+		return isset( $wpdb->last_error ) ? (string) $wpdb->last_error : '';
 	}
 
 	/** Count active (non-revoked) clients for a given site. Used for site-level abuse cap. */

@@ -92,6 +92,9 @@ final class KnowledgeDelivery implements JobDelivery {
 		);
 
 		$doc = Document::create( $data );
+		if ( $doc instanceof \WP_Error ) {
+			return $doc;
+		}
 		if ( ! is_object( $doc ) ) {
 			return new \WP_Error( 'mycelium_job_delivery_failed', 'The job result document could not be created.' );
 		}

@@ -8,12 +8,21 @@
     </div>
 
     <!-- Bulk Action Bar -->
-    <div class="kl-bulk-bar" :class="{ visible: selectedIds.length > 0 }">
-      <span class="kl-bulk-count">{{ selectedIds.length }} selected</span>
-      <button class="kl-btn kl-btn-sm kl-btn-secondary" @click="bulkAddTags">Add Tags</button>
-      <button class="kl-btn kl-btn-sm kl-btn-secondary" @click="bulkChangeStatus">Change Status</button>
-      <button class="kl-btn kl-btn-sm kl-btn-danger" @click="bulkArchive">Archive</button>
+    <div class="kl-bulk-bar" :class="{ visible: selectedIds.length > 0 || bulkProcessed !== null || bulkRequestError }">
+      <template v-if="selectedIds.length > 0">
+        <span class="kl-bulk-count">{{ selectedIds.length }} selected</span>
+        <button class="kl-btn kl-btn-sm kl-btn-secondary" :disabled="bulkRunning" @click="bulkAddTags">Add Tags</button>
+        <button class="kl-btn kl-btn-sm kl-btn-secondary" :disabled="bulkRunning" @click="bulkChangeStatus">Change Status</button>
+        <button class="kl-btn kl-btn-sm kl-btn-danger" :disabled="bulkRunning" @click="bulkArchive">Archive</button>
+      </template>
+      <span v-if="bulkProcessed !== null" class="kl-bulk-feedback">{{ bulkProcessed }} processed</span>
+      <span v-if="bulkRequestError" class="kl-bulk-feedback is-error" role="alert">{{ bulkRequestError }}</span>
     </div>
+    <ul v-if="bulkErrors.length" class="kl-bulk-errors" role="alert">
+      <li v-for="error in bulkErrors" :key="`${error.id}-${error.code}`">
+        Document {{ error.id }}: {{ error.error || error.code || 'Unknown error' }}
+      </li>
+    </ul>
 
     <!-- Toolbar -->
     <div class="kl-toolbar">
@@ -37,7 +46,7 @@
       </select>
       <select class="kl-filter" v-model="store.filters.tags" @change="applyFilters">
         <option value="">All Tags</option>
-        <option v-for="tag in tagsStore.items" :key="tag.id" :value="tag.slug">{{ tag.name }}</option>
+        <option v-for="tag in tagsStore.items" :key="tag.id" :value="tag.id">{{ tag.title }}</option>
       </select>
     </div>
 
@@ -77,7 +86,7 @@
                 <TagChip
                   v-for="tag in (doc.tags || [])"
                   :key="tag.id || tag.slug"
-                  :label="tag.name || tag.slug"
+                  :label="tag.title || tag.slug"
                   :color="tag.color || ''"
                 />
               </div>
@@ -115,8 +124,8 @@
         <el-option
           v-for="tag in tagsStore.items"
           :key="tag.id"
-          :label="tag.name"
-          :value="tag.slug"
+          :label="tag.title"
+          :value="tag.id"
         />
       </el-select>
       <template #footer>
@@ -184,7 +193,7 @@
             <el-option
               v-for="tag in tagsStore.items"
               :key="tag.id"
-              :label="tag.name"
+              :label="tag.title"
               :value="tag.id"
             />
           </el-select>
@@ -210,6 +219,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDocumentsStore, useTagsStore } from '../stores/index.js'
+import { bulkActionOutcome } from '../stores/documents.js'
 import TypeBadge from '../components/TypeBadge.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TagChip from '../components/TagChip.vue'
@@ -240,6 +250,10 @@ const showBulkTags = ref(false)
 const showBulkStatus = ref(false)
 const bulkTagSelection = ref([])
 const bulkStatusSelection = ref('')
+const bulkProcessed = ref(null)
+const bulkErrors = ref([])
+const bulkRequestError = ref('')
+const bulkRunning = ref(false)
 
 const docTypes = [
   'skill', 'agent', 'knowledge', 'course', 'config',
@@ -289,10 +303,14 @@ function toggleSelect(id) {
 }
 
 function toggleAll() {
+  const pageIds = new Set(store.items.map((document) => Number(document.id)))
   if (allSelected.value) {
-    selectedIds.value = []
+    selectedIds.value = selectedIds.value.filter((id) => !pageIds.has(Number(id)))
   } else {
-    selectedIds.value = store.items.map(d => d.id)
+    selectedIds.value = [
+      ...selectedIds.value,
+      ...store.items.map((document) => document.id).filter((id) => !selectedIds.value.includes(id)),
+    ]
   }
 }
 
@@ -302,10 +320,9 @@ function bulkAddTags() {
 }
 
 async function confirmBulkTags() {
-  await store.bulkAction('add_tags', selectedIds.value, { tags: bulkTagSelection.value })
-  showBulkTags.value = false
-  selectedIds.value = []
-  store.fetchDocuments()
+  if (await runBulkAction('tag', { tag_ids: bulkTagSelection.value })) {
+    showBulkTags.value = false
+  }
 }
 
 function bulkChangeStatus() {
@@ -314,16 +331,41 @@ function bulkChangeStatus() {
 }
 
 async function confirmBulkStatus() {
-  await store.bulkAction('change_status', selectedIds.value, { status: bulkStatusSelection.value })
-  showBulkStatus.value = false
-  selectedIds.value = []
-  store.fetchDocuments()
+  if (await runBulkAction('status', { status: bulkStatusSelection.value })) {
+    showBulkStatus.value = false
+  }
 }
 
 async function bulkArchive() {
-  await store.bulkAction('archive', selectedIds.value)
-  selectedIds.value = []
-  store.fetchDocuments()
+  await runBulkAction('archive')
+}
+
+async function runBulkAction(action, extra = {}) {
+  const attemptedIds = [...selectedIds.value]
+  bulkProcessed.value = null
+  bulkErrors.value = []
+  bulkRequestError.value = ''
+  bulkRunning.value = true
+
+  try {
+    const result = await store.bulkAction(action, attemptedIds, extra)
+    const outcome = bulkActionOutcome(attemptedIds, result)
+    bulkProcessed.value = outcome.processed
+    bulkErrors.value = outcome.errors
+    selectedIds.value = outcome.retainedIds
+
+    try {
+      await store.fetchDocuments()
+    } catch (error) {
+      bulkRequestError.value = 'Bulk action completed, but the document list could not be refreshed.'
+    }
+    return true
+  } catch (error) {
+    bulkRequestError.value = `Bulk action failed: ${error?.message || 'Request failed.'}`
+    return false
+  } finally {
+    bulkRunning.value = false
+  }
 }
 
 async function confirmCreate() {
@@ -356,3 +398,27 @@ onMounted(() => {
   tagsStore.fetchTags()
 })
 </script>
+
+<style scoped>
+.kl-bulk-feedback {
+  margin-left: auto;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: .75rem;
+}
+
+.kl-bulk-feedback.is-error,
+.kl-bulk-errors {
+  color: var(--sev-action);
+}
+
+.kl-bulk-errors {
+  margin: 0;
+  padding: 8px var(--content-pad) 8px calc(var(--content-pad) + 18px);
+  border-bottom: 1px solid var(--border-default);
+  background: var(--bg-elevated);
+  font-family: var(--font-mono);
+  font-size: .75rem;
+  line-height: 1.6;
+}
+</style>

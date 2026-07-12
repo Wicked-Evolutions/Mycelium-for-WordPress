@@ -13,6 +13,127 @@
 
 defined( 'ABSPATH' ) || exit;
 
+/**
+ * Resolve generic settings-ability access for an option.
+ *
+ * Credential stores and authorization/control-plane state are never exposed or
+ * deleted through the generic option abilities. Core settings remain readable,
+ * but callers may supply the complete core list to protect them from deletion.
+ *
+ * @param string $option_name      Option name.
+ * @param array  $delete_protected Additional exact option names protected from deletion.
+ * @return array{read: bool, delete: bool, reason: string}
+ */
+function wp_abilities_settings_option_access_policy( $option_name, $delete_protected = array() ) {
+	$name = strtolower( trim( (string) $option_name ) );
+
+	$credential_options = array(
+		'wp_ai_client_provider_credentials',
+		'email_config',
+		'fluentmail-settings',
+		'fluent_cart_payment_methods',
+		'fluent_cart_storage_drivers',
+		'__fluent_booking_pro_payment_methods',
+		'__fluent_booking_pro_twilio_config',
+		'fls_auth_settings',
+		'fls_login_settings',
+	);
+
+	$control_plane_options = array(
+		'mycelium_permissions',
+		'abilities_for_ai_permissions',
+		'fluent_abilities_enabled_modules',
+		'mcp_adapter_ability_settings',
+		'mcp_adapter_settings',
+		'mycelium_mcp_connection_enabled',
+	);
+
+	$control_plane_prefixes = array(
+		'abilities_mcp_',
+		'abilities_oauth_',
+		'mcp_adapter_',
+	);
+
+	if ( in_array( $name, $credential_options, true ) ) {
+		return array( 'read' => false, 'delete' => false, 'reason' => 'credential store' );
+	}
+
+	if ( in_array( $name, $control_plane_options, true ) ) {
+		return array( 'read' => false, 'delete' => false, 'reason' => 'protected control-plane option' );
+	}
+
+	foreach ( $control_plane_prefixes as $prefix ) {
+		if ( strpos( $name, $prefix ) === 0 ) {
+			return array( 'read' => false, 'delete' => false, 'reason' => 'protected control-plane option' );
+		}
+	}
+
+	if ( preg_match( '/^_(?:site_)?transient_(?:timeout_)?(?:abilities_mcp_|abilities_oauth_)/', $name ) ) {
+		return array( 'read' => false, 'delete' => false, 'reason' => 'protected control-plane state' );
+	}
+
+	$credential_suffix = '/(?:^|[_-])(?:api[_-]?(?:key|secret)|client[_-]?secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key|secret[_-]?key|webhook[_-]?secret|password|passwd|credentials?|license(?:[_-]?key)?|secret|token)$/i';
+	if ( preg_match( '/^connectors_ai_[a-z0-9][a-z0-9_-]*_api_key$/i', $name ) || preg_match( $credential_suffix, $name ) ) {
+		return array( 'read' => false, 'delete' => false, 'reason' => 'credential-bearing option' );
+	}
+
+	$core_control_options = array(
+		'active_plugins',
+		'auto_update_plugins',
+		'auto_update_themes',
+		'cron',
+		'current_theme',
+		'db_version',
+		'default_role',
+		'home',
+		'new_admin_email',
+		'recently_activated',
+		'rewrite_rules',
+		'siteurl',
+		'sidebars_widgets',
+		'stylesheet',
+		'template',
+		'uninstall_plugins',
+		'upload_path',
+		'upload_url_path',
+		'users_can_register',
+		'wp_user_roles',
+	);
+	$delete_protected    = array_map( 'strtolower', array_map( 'strval', $delete_protected ) );
+	$delete_protected    = array_unique( array_merge( $core_control_options, $delete_protected ) );
+
+	if ( in_array( $name, $delete_protected, true ) ) {
+		return array( 'read' => true, 'delete' => false, 'reason' => 'core/protected option' );
+	}
+
+	return array( 'read' => true, 'delete' => true, 'reason' => '' );
+}
+
+/**
+ * Enforce the centralized generic option-access policy.
+ *
+ * @param string $option_name      Option name.
+ * @param string $operation        Either read or delete.
+ * @param array  $delete_protected Additional exact option names protected from deletion.
+ * @return true|WP_Error
+ */
+function wp_abilities_settings_require_option_access( $option_name, $operation, $delete_protected = array() ) {
+	$policy = wp_abilities_settings_option_access_policy( $option_name, $delete_protected );
+	if ( ! isset( $policy[ $operation ] ) || true !== $policy[ $operation ] ) {
+		return wp_abilities_error(
+			'rest_forbidden',
+			sprintf(
+				"Option '%s' cannot be accessed through the generic settings abilities (%s).",
+				$option_name,
+				$policy['reason'] ?: 'operation is not allowed'
+			),
+			array( 'status' => 403 )
+		);
+	}
+
+	return true;
+}
+
 add_action( 'wp_abilities_api_init', function() {
 
 	// Settings groups and their option keys.
@@ -25,6 +146,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'permalink'  => array( 'permalink_structure', 'category_base', 'tag_base' ),
 		'privacy'    => array( 'wp_page_for_privacy_policy' ),
 	);
+	$readable_settings = array_values( array_unique( array_merge( ...array_values( $settings_groups ) ) ) );
 
 	// Safe-to-write settings (V1.0 allowlist).
 	$writable_settings = array(
@@ -77,8 +199,15 @@ add_action( 'wp_abilities_api_init', function() {
 			'option_name' => array( 'type' => 'string' ),
 			'value'       => array( 'description' => 'Option value (string, integer, boolean, array, or object)' ),
 		) ),
-		'callback' => function( $params ) {
-			$name  = sanitize_text_field( $params['option_name'] ?? '' );
+		'callback' => function( $params ) use ( $readable_settings ) {
+			$name   = sanitize_text_field( $params['option_name'] ?? '' );
+			if ( ! in_array( $name, $readable_settings, true ) ) {
+				return wp_abilities_error( 'rest_forbidden', "Option '{$name}' is not in the readable core-settings allowlist.", array( 'status' => 403 ) );
+			}
+			$access = wp_abilities_settings_require_option_access( $name, 'read' );
+			if ( is_wp_error( $access ) ) {
+				return $access;
+			}
 			$value = get_option( $name );
 			if ( $value === false ) {
 				return wp_abilities_error( 'not_found', "Option '{$name}' not found." );
@@ -193,20 +322,15 @@ add_action( 'wp_abilities_api_init', function() {
 		'callback' => function( $params ) use ( $settings_groups ) {
 			$name = sanitize_text_field( $params['option_name'] ?? '' );
 
-			// Block deletion of core settings.
+			// Block deletion of core settings through the centralized option policy.
 			$core_options = array();
 			foreach ( $settings_groups as $keys ) {
 				$core_options = array_merge( $core_options, $keys );
 			}
-			// Also block critical WP internals.
-			$protected = array_merge( $core_options, array(
-				'siteurl', 'home', 'admin_email', 'active_plugins',
-				'template', 'stylesheet', 'db_version', 'initial_db_version',
-				'wp_user_roles', 'auth_key', 'auth_salt',
-			) );
-
-			if ( in_array( $name, $protected, true ) ) {
-				return wp_abilities_error( 'rest_forbidden', "Option '{$name}' is a core/protected option and cannot be deleted." );
+			$core_options = array_merge( $core_options, array( 'initial_db_version', 'auth_key', 'auth_salt' ) );
+			$access       = wp_abilities_settings_require_option_access( $name, 'delete', $core_options );
+			if ( is_wp_error( $access ) ) {
+				return $access;
 			}
 
 			if ( get_option( $name ) === false ) {

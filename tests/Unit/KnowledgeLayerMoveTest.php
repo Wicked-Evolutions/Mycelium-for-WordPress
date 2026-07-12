@@ -76,6 +76,18 @@ final class KnowledgeLayerMoveTest extends TestCase {
 		self::$captured_module_actions = $_wp_test_action_callbacks['mycelium_register_modules'] ?? array();
 	}
 
+	protected function setUp(): void {
+		global $_wp_options_store;
+		$_wp_options_store = array();
+		$GLOBALS['_wp_test_is_multisite'] = false;
+		unset(
+			$GLOBALS['_wp_test_fail_add_option'],
+			$GLOBALS['_wp_test_fail_update_option'],
+			$GLOBALS['_wp_test_fail_add_site_option'],
+			$GLOBALS['_wp_test_throw_get_option']
+		);
+	}
+
 	private function fresh_registry(): ModuleRegistry {
 		global $_wp_test_action_callbacks;
 		$_wp_test_action_callbacks = array(
@@ -237,6 +249,23 @@ final class KnowledgeLayerMoveTest extends TestCase {
 			$this->assertTrue( (bool) $_wp_registered_abilities['knowledge/discover-memory']['meta']['annotations']['readonly'] );
 			$this->assertSame( array( 'type' => 'object' ), $_wp_registered_abilities['knowledge/discover-memory']['input_schema'],
 				'No-arg C7 discovery ability must omit an empty properties map so JSON emits properties as an object nowhere.' );
+			foreach ( array( 'knowledge/update', 'knowledge/delete', 'knowledge/restore-revision' ) as $slug ) {
+				$schema = $_wp_registered_abilities[ $slug ]['input_schema'];
+				$this->assertContains( 'expected_version', $schema['required'], "{$slug} must require a caller-held version." );
+				$this->assertSame( 1, $schema['properties']['expected_version']['minimum'] );
+			}
+
+			$missing_versions = array(
+				'knowledge/update'           => array( 'id' => 1, 'title' => 'Stale' ),
+				'knowledge/delete'           => array( 'id' => 1 ),
+				'knowledge/restore-revision' => array( 'document_id' => 1, 'version' => 1 ),
+			);
+			foreach ( $missing_versions as $slug => $input ) {
+				$result = wp_get_ability( $slug )->execute( $input );
+				$this->assertInstanceOf( WP_Error::class, $result );
+				$this->assertSame( 'missing_expected_version', $result->get_error_code() );
+				$this->assertSame( 428, $result->get_error_data()['status'] );
+			}
 		}
 
 	public function test_memory_discovery_ability_returns_read_only_annotations(): void {

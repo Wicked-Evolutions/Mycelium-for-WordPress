@@ -14,7 +14,7 @@
  * What it does NOT change:
  *   - A remembered ALLOW still allows (an operator pre-approved the action OUT of
  *     band — that is not a runtime pause, so it is honoured). This is how a job CAN
- *     be granted a write: the operator records the allow first, via mycelium/approvals/grant.
+ *     be granted a write: the operator records the allow first, via mycelium/approvals-grant.
  *   - A remembered DENY still denies (deny wins, unchanged).
  *   - A precondition-unmet DENY still denies (unchanged).
  *   - An ALLOW from the policy matrix (e.g. a read under read-only, or any op under

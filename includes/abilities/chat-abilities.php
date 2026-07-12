@@ -7,23 +7,23 @@
  * (Registry First — PRINCIPLES). Four slugs in the Mycelium-native `chat`
  * namespace:
  *
- *   mycelium/chat/start-session  write  — open a chat session bound to an agent
- *   mycelium/chat/send-turn      write  — run one turn for the session (interactive posture:
+ *   mycelium/chat-start-session  write  — open a chat session bound to an agent
+ *   mycelium/chat-send-turn      write  — run one turn for the session (interactive posture:
  *                                a DEFER pauses for real; resume by sending again
  *                                after approving)
- *   mycelium/chat/get-transcript read   — read the session + its accumulated transcript
- *   mycelium/chat/close-session  delete — close a session (no further turns)
+ *   mycelium/chat-get-transcript read   — read the session + its accumulated transcript
+ *   mycelium/chat-close-session  delete — close a session (no further turns)
  *
- * ── The approval answer REUSES mycelium/approvals/respond (NOT a new chat/respond) ─────
- * The brief offered "chat/respond-approval OR reuse mycelium/approvals/respond — judge,
- * don't duplicate." DECISION: REUSE mycelium/approvals/respond. A chat/respond-approval
- * would be a byte-identical duplicate of mycelium/approvals/respond (both write a remembered
+ * ── The approval answer REUSES mycelium/approvals-respond (NOT a new chat/respond) ─────
+ * The brief offered "chat/respond-approval OR reuse mycelium/approvals-respond — judge,
+ * don't duplicate." DECISION: REUSE mycelium/approvals-respond. A chat/respond-approval
+ * would be a byte-identical duplicate of mycelium/approvals-respond (both write a remembered
  * allow/deny grant for an agent + ability, both operator-gated on manage_options),
  * doubling the frozen ability surface (PRINCIPLES 10) for zero gain. The cockpit
- * answers a paused chat turn by calling mycelium/approvals/respond with the agent_slug +
- * ability from the run's `pending` action, then calls mycelium/chat/send-turn again — the
+ * answers a paused chat turn by calling mycelium/approvals-respond with the agent_slug +
+ * ability from the run's `pending` action, then calls mycelium/chat-send-turn again — the
  * remembered allow short-circuits the DEFER and the run resumes (the 7b
- * resumable-pause mechanism, unchanged). mycelium/chat/get-transcript surfaces the pending
+ * resumable-pause mechanism, unchanged). mycelium/chat-get-transcript surfaces the pending
  * action the admin must answer.
  *
  * The engine runs under THE ADMIN'S identity (the ability permission_callbacks
@@ -55,9 +55,9 @@ add_action(
 		}
 		$reg = new Registrar( 'chat', 'chat', $args );
 
-		// ── mycelium/chat/start-session ───────────────────────────────────────────────
+		// ── mycelium/chat-start-session ───────────────────────────────────────────────
 		$reg->write(
-			'mycelium/chat/start-session',
+			'mycelium/chat-start-session',
 			array(
 				'label'        => 'Start Chat Session',
 				'description'  => 'Open a cockpit chat session bound to an agent. Returns the session id and the stable engine session the turns run against.',
@@ -79,12 +79,12 @@ add_action(
 			)
 		);
 
-		// ── mycelium/chat/send-turn ───────────────────────────────────────────────────
+		// ── mycelium/chat-send-turn ───────────────────────────────────────────────────
 		$reg->write(
-			'mycelium/chat/send-turn',
+			'mycelium/chat-send-turn',
 			array(
 				'label'        => 'Send Chat Turn',
-				'description'  => "Run one engine turn for a chat session against an objective, under the interactive approval posture (a deferred write pauses for the admin to approve). When the run pauses, the `pending` action is returned; answer it with mycelium/approvals/respond, then call this again to resume.",
+				'description'  => "Run one engine turn for a chat session against an objective, under the interactive approval posture (a deferred write pauses for the admin to approve). When the run pauses, the `pending` action is returned; answer it with mycelium/approvals-respond, then call this again to resume.",
 				'input_schema' => array(
 					'type'       => 'object',
 					'required'   => array( 'session_id', 'objective' ),
@@ -103,9 +103,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/chat/get-transcript ──────────────────────────────────────────────
+		// ── mycelium/chat-get-transcript ──────────────────────────────────────────────
 		$reg->read(
-			'mycelium/chat/get-transcript',
+			'mycelium/chat-get-transcript',
 			array(
 				'label'        => 'Get Chat Transcript',
 				'description'  => 'Read a chat session and its accumulated transcript (turn-by-turn record, plus any pending approval action the admin must answer).',
@@ -155,9 +155,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/chat/close-session ───────────────────────────────────────────────
+		// ── mycelium/chat-close-session ───────────────────────────────────────────────
 		$reg->delete(
-			'mycelium/chat/close-session',
+			'mycelium/chat-close-session',
 			array(
 				'label'        => 'Close Chat Session',
 				'description'  => 'Close a chat session (status -> closed). No further turns can be sent.',

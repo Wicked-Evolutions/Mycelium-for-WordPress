@@ -146,7 +146,7 @@ class ResponseRedactorTest extends TestCase {
 		$this->assertSame( array( '[redacted:bucket_3]' ), $out['phone'] );
 	}
 
-	public function test_custom_keyword_added_to_bucket3_list(): void {
+	public function test_always_on_secret_classification_overrides_custom_bucket3_classification(): void {
 		update_option(
 			RedactionConfig::OPTION_BUCKET3_KEYWORDS,
 			array( 'gravity_forms_secret' )
@@ -156,7 +156,7 @@ class ResponseRedactorTest extends TestCase {
 			array( 'gravity_forms_secret' => 'something' )
 		);
 
-		$this->assertSame( '[redacted:bucket_3]', $out['gravity_forms_secret'] );
+		$this->assertSame( '[redacted:bucket_1]', $out['gravity_forms_secret'] );
 	}
 
 	// ── Implementation acceptance ─────────────────────────────────────────────
@@ -255,6 +255,101 @@ class ResponseRedactorTest extends TestCase {
 		$this->assertSame( '[redacted:bucket_3]', $out['EMAIL'] );
 		$this->assertSame( '[redacted:bucket_3]', $out['Email'] );
 		$this->assertSame( '[redacted:bucket_3]', $out['email'] );
+	}
+
+	public function test_compound_credential_names_are_redacted_without_hiding_benign_metadata(): void {
+		$response = array(
+			'clientSecretKey'       => 'client-secret',
+			'consumerKey'           => 'consumer-secret',
+			'authorization'         => 'Bearer top-secret',
+			'accessKey'             => 'access-secret',
+			'awsAccessKeyId'        => 'aws-secret',
+			'woocommerce-api-key'   => 'store-secret',
+			'key'                   => 'row-17',
+			'client_id'             => 'public-client-id',
+			'public_key'            => 'verification-material',
+			'access_level'          => 'administrator',
+			'consumer_name'         => 'Storefront',
+			'authorization_endpoint' => 'https://example.test/oauth/authorize',
+			'authorization_status'  => 'approved',
+		);
+
+		$out = ( new ResponseRedactor() )->redact( $response );
+
+		foreach ( array( 'clientSecretKey', 'consumerKey', 'authorization', 'accessKey', 'awsAccessKeyId', 'woocommerce-api-key' ) as $field ) {
+			$this->assertSame( '[redacted:bucket_1]', $out[ $field ], $field );
+		}
+		foreach ( array( 'key', 'client_id', 'public_key', 'access_level', 'consumer_name', 'authorization_endpoint', 'authorization_status' ) as $field ) {
+			$this->assertSame( $response[ $field ], $out[ $field ], $field );
+		}
+	}
+
+	/**
+	 * @dataProvider opaque_credential_field_provider
+	 */
+	public function test_opaque_credential_fields_are_redacted( string $field ): void {
+		$out = ( new ResponseRedactor() )->redact( array( $field => 'configured-secret' ) );
+
+		$this->assertSame( '[redacted:bucket_1]', $out[ $field ], $field );
+	}
+
+	public static function opaque_credential_field_provider(): array {
+		return array(
+			'lowercase API key'           => array( 'apikey' ),
+			'lowercase access key'        => array( 'accesskey' ),
+			'lowercase access token'      => array( 'accesstoken' ),
+			'lowercase refresh token'     => array( 'refreshtoken' ),
+			'lowercase client secret'     => array( 'clientsecret' ),
+			'lowercase client secret key' => array( 'clientsecretkey' ),
+			'lowercase consumer key'      => array( 'consumerkey' ),
+			'lowercase auth header'       => array( 'authorizationheader' ),
+			'lowercase bearer token'      => array( 'bearertoken' ),
+			'lowercase credential value'  => array( 'credentialvalue' ),
+			'lowercase basic auth'        => array( 'basicauth' ),
+			'provider-prefixed compact'   => array( 'stripeclientsecretkey' ),
+			'provider-suffixed compact'   => array( 'apikeymailchimp' ),
+			'opaque auth'                 => array( 'auth' ),
+			'auth header'                 => array( 'auth_header' ),
+			'basic auth'                  => array( 'basicAuth' ),
+			'authentication payload'      => array( 'authentication_payload' ),
+			'opaque credentials'          => array( 'credentials' ),
+			'credential value'            => array( 'credential-value' ),
+			'provider credential payload' => array( 'stripeCredentialPayload' ),
+			'authorization header'        => array( 'authorization_header' ),
+			'bearer token'                => array( 'bearerToken' ),
+		);
+	}
+
+	/**
+	 * @dataProvider benign_credential_metadata_provider
+	 */
+	public function test_credential_metadata_fields_remain_visible( string $field ): void {
+		$out = ( new ResponseRedactor() )->redact( array( $field => 'visible-metadata' ) );
+
+		$this->assertSame( 'visible-metadata', $out[ $field ], $field );
+	}
+
+	public static function benign_credential_metadata_provider(): array {
+		return array(
+			'auth provider'           => array( 'auth_provider' ),
+			'auth enabled'            => array( 'auth_enabled' ),
+			'authentication required' => array( 'authentication_required' ),
+			'credentials configured'  => array( 'credentials_configured' ),
+			'token present'           => array( 'token_present' ),
+			'password enabled'        => array( 'password_enabled' ),
+			'provider auth enabled'   => array( 'stripeAuthEnabled' ),
+			'public key'            => array( 'public_key' ),
+			'authorization URL'     => array( 'authorizationUrl' ),
+			'auth method'           => array( 'auth_method' ),
+			'auth scheme'           => array( 'auth-scheme' ),
+			'authentication type'   => array( 'authenticationType' ),
+			'credentials URL'       => array( 'credentials_url' ),
+			'credential identifier' => array( 'credentialId' ),
+			'credential label'      => array( 'credential_label' ),
+			'token endpoint'        => array( 'token_endpoint' ),
+			'token expiry'          => array( 'tokenExpiresAt' ),
+			'password policy'       => array( 'password_policy' ),
+		);
 	}
 
 	public function test_no_regex_over_full_json_document(): void {

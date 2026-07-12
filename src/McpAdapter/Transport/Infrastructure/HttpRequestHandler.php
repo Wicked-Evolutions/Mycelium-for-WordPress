@@ -45,7 +45,7 @@ class HttpRequestHandler {
 	/**
 	 * Route HTTP request to appropriate handler.
 	 *
-	 * GET requests stream SSE and exit — they never return.
+	 * GET listening streams are not implemented; they return 405 per Streamable HTTP.
 	 *
 	 * @param \WickedEvolutions\McpAdapter\Transport\Infrastructure\HttpRequestContext $context The HTTP request context.
 	 *
@@ -57,13 +57,11 @@ class HttpRequestHandler {
 			return $this->handle_mcp_request( $context );
 		}
 
-		// Handle GET requests (SSE stream). This call does not return — the
-		// stream loop calls exit() after the duration cap or on client abort.
+		// This server has no asynchronous server-message queue. A heartbeat-only
+		// SSE loop would hold scarce PHP workers without delivering MCP messages,
+		// so Streamable HTTP GET is explicitly unsupported.
 		if ( 'GET' === $context->method ) {
-			$this->handle_sse_request( $context );
-			// Defensive fallthrough: handle_sse_request() exits, but if some
-			// unforeseen path returns we fail closed with an empty 200.
-			return new \WP_REST_Response( null, 200 );
+			return new \WP_REST_Response( null, 405 );
 		}
 
 		// Handle DELETE requests (session termination)
@@ -162,10 +160,15 @@ class HttpRequestHandler {
 		$response_body = JsonRpcResponseBuilder::process_messages(
 			$messages,
 			$is_batch_request,
-			function ( array $message ) use ( $context ) {
+			function ( $message ) use ( $context ) {
 				return $this->process_single_message( $message, $context );
 			}
 		);
+
+		// Streamable HTTP accepts notification-only messages with an empty 202.
+		if ( null === $response_body || ( $is_batch_request && array() === $response_body ) ) {
+			return new \WP_REST_Response( null, 202 );
+		}
 
 		// Determine HTTP status code based on error type.
 		$top_level_is_error = isset( $response_body['error']['code'], $response_body['error']['message'] )
@@ -188,7 +191,7 @@ class HttpRequestHandler {
 	 *
 	 * @return array|null JSON-RPC response or null for notifications.
 	 */
-	private function process_single_message( array $message, HttpRequestContext $context ): ?array {
+	private function process_single_message( $message, HttpRequestContext $context ): ?array {
 		// Validate JSON-RPC message format
 		$validation = McpErrorFactory::validate_jsonrpc_message( $message );
 		if ( isset( $validation['error'] ) ) {
@@ -272,7 +275,8 @@ class HttpRequestHandler {
 			unset( $result['_session_id'] );
 		}
 
-		// Send the per-session HMAC token the client must echo back in Mcp-Session-Token.
+		// Advertise the optional HMAC hardening extension. Standard MCP clients may
+		// ignore it and use Mcp-Session-Id alone.
 		if ( isset( $result['_session_token'] ) ) {
 			$this->add_response_header( 'Mcp-Session-Token', $result['_session_token'] );
 			unset( $result['_session_token'] );

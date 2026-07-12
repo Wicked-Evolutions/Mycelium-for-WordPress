@@ -29,7 +29,7 @@ class Bucket3EmailFamilyTest extends TestCase {
 	/**
 	 * @return iterable<string,array{0:string,1:string}>
 	 */
-	public function emailFamilyVariantProvider(): iterable {
+	public static function emailFamilyVariantProvider(): iterable {
 		// Variants observed live + likely prefixed forms — every one must
 		// redact under default settings. The acceptance gate explicitly
 		// names the first four; the rest are anti-regression coverage so

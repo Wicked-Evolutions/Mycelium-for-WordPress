@@ -11,9 +11,8 @@
  * Requires at least: 6.9
  * Network: true
  *
- * License: TBD — Slot 4 (license header) deferred per the ratified Stage 1 ledger.
- *          The official GPL-2.0-or-later header line wires in at release, with the
- *          LICENSE file, once Slot 4 is ratified. Do not assume a license is set.
+ * License: GPL-2.0-or-later
+ * License URI: https://www.gnu.org/licenses/gpl-2.0.html
  *
  * @package WickedEvolutions\Mycelium
  */
@@ -181,8 +180,8 @@ if ( file_exists( $mycelium_fluent_loader ) ) {
 
 // The third-party vendor suites loader (Stage 2.3): the byte-faithful Astra,
 // Spectra, Presto Player, and SureCart ability files, each behind its own vendor
-// detection symbol. Invoked after the sibling guard boots (step 4e) so its
-// should_register() gating is authoritative.
+// detection symbol. Invoked after the sibling guard boots (step 4e) to schedule
+// plugin integrations after plugins_loaded and Astra after after_setup_theme.
 $mycelium_suites_loader = MYCELIUM_PATH . 'includes/abilities/suites/loader.php';
 if ( file_exists( $mycelium_suites_loader ) ) {
 	require_once $mycelium_suites_loader;
@@ -377,14 +376,11 @@ if ( function_exists( 'mycelium_load_fluent_suite' ) ) {
 }
 
 // ── 4e. Third-party vendor suites load (Stage 2.3) ───────────────────────────
-// Loads the moved Astra, Spectra, Presto Player, and SureCart suites: each suite
-// only when the sibling guard permits AND the suite's vendor detection symbol is
-// present (ASTRA_THEME_VERSION / UAGB_Loader / PrestoPlayer\Plugin /
-// SURECART_PLUGIN_FILE). The Astra/Spectra/SureCart ability files each add their
-// own wp_abilities_api_init action; the Presto files register directly at include
-// time, so the loader requires them inside a wp_abilities_api_init callback —
-// byte-faithful to the alpha. Abilities register in Phase 2 after the suite
-// categories register in Phase 1 (includes/modules-suites.php).
+// Schedules the moved suites at the point their dependency is authoritative:
+// Spectra, Presto Player, and SureCart on plugins_loaded:20; Astra on
+// after_setup_theme:20. The Astra/Spectra/SureCart ability files then add their
+// own wp_abilities_api_init actions; Presto retains its direct-include callback
+// on that hook. One-shot guards prevent duplicate scheduling or registration.
 if ( function_exists( 'mycelium_load_vendor_suites' ) ) {
 	mycelium_load_vendor_suites( $mycelium_sibling_guard );
 }
@@ -558,9 +554,9 @@ register_activation_hook(
 		// Stage 5: Knowledge Layer table creation + seed, byte-faithful to the
 		// alpha activation block (minus the legacy abilities_for_ai_permissions
 		// default-set — Mycelium's one permission store owns per-site defaults,
-		// ledger Slot 5). Existing-data-safe: Schema::up() runs dbDelta
-		// (idempotent — existing kl_* tables/rows read back unchanged) then writes
-		// kl_schema_version; Seeder::seed() is idempotent (bails when docs exist).
+		// ledger Slot 5). Existing-data-safe: Schema::up() runs idempotent DDL,
+		// verifies all tables + idx_fulltext, and only then writes kl_schema_version.
+		// Seeder::seed() runs only after that succeeds and is itself idempotent.
 		// On a network-wide activation, create per site (the alpha pattern).
 		if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::class ) ) {
 			if ( is_multisite() && $network_wide ) {
@@ -569,15 +565,18 @@ register_activation_hook(
 					: array();
 				foreach ( $mycelium_site_ids as $mycelium_site_id ) {
 					switch_to_blog( (int) $mycelium_site_id );
-					\WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
-					if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
-						\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+					try {
+						$mycelium_schema_ready = \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
+						if ( $mycelium_schema_ready && class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
+							\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
+						}
+					} finally {
+						restore_current_blog();
 					}
-					restore_current_blog();
 				}
 			} else {
-				\WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
-				if ( class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
+				$mycelium_schema_ready = \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::up();
+				if ( $mycelium_schema_ready && class_exists( \WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::class ) ) {
 					\WickedEvolutions\AbilitiesForAI\Knowledge\Seeder::seed();
 				}
 			}

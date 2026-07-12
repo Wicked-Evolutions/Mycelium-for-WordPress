@@ -1,9 +1,22 @@
 import { defineStore } from 'pinia'
 import { api } from '../api.js'
 
+export function bulkActionOutcome(selectedIds, result) {
+  const errors = Array.isArray(result?.errors) ? result.errors : []
+  const failedIds = new Set(errors.map((error) => Number(error.id)))
+  const processed = Number(result?.processed)
+
+  return {
+    processed: Number.isFinite(processed) && processed >= 0 ? processed : 0,
+    errors,
+    retainedIds: selectedIds.filter((id) => failedIds.has(Number(id))),
+  }
+}
+
 export const useDocumentsStore = defineStore('documents', {
   state: () => ({
     items: [],
+    versionsById: {},
     total: 0,
     page: 1,
     perPage: 20,
@@ -11,6 +24,7 @@ export const useDocumentsStore = defineStore('documents', {
     current: null,
     currentLoading: false,
     revisions: [],
+    revisionsTotal: 0,
     revisionsLoading: false,
     filters: {
       doc_type: '',
@@ -37,9 +51,10 @@ export const useDocumentsStore = defineStore('documents', {
         if (this.filters.search) params.search = this.filters.search
         if (this.filters.tags) params.tags = this.filters.tags
 
-        const data = await api.get('documents', params)
-        this.items = Array.isArray(data) ? data : (data.items || [])
-        this.total = Array.isArray(data) ? data.length : (data.total || 0)
+        const result = await api.getCollection('documents', params)
+        this.items = result.items
+        this.total = result.total
+        this.cacheDocumentVersions(result.items)
       } finally {
         this.loading = false
       }
@@ -49,14 +64,20 @@ export const useDocumentsStore = defineStore('documents', {
       this.currentLoading = true
       try {
         this.current = await api.get(`documents/${id}`)
+        this.cacheDocumentVersions([this.current])
       } finally {
         this.currentLoading = false
       }
     },
 
-    async updateDocument(id, data) {
-      const updated = await api.put(`documents/${id}`, data)
+    async updateDocument(id, data, expectedVersion) {
+      const version = Number(expectedVersion)
+      if (!Number.isInteger(version) || version < 1) {
+        throw new Error('A valid loaded document version is required before updating.')
+      }
+      const updated = await api.put(`documents/${id}`, { ...data, expected_version: version })
       this.current = updated
+      this.cacheDocumentVersions([updated])
       return updated
     },
 
@@ -68,8 +89,9 @@ export const useDocumentsStore = defineStore('documents', {
     async fetchRevisions(id) {
       this.revisionsLoading = true
       try {
-        const data = await api.get(`documents/${id}/revisions`)
-        this.revisions = data.items || data || []
+        const result = await api.getCollection(`documents/${id}/revisions`)
+        this.revisions = result.items
+        this.revisionsTotal = result.total
       } finally {
         this.revisionsLoading = false
       }
@@ -80,8 +102,39 @@ export const useDocumentsStore = defineStore('documents', {
       return doc
     },
 
+    async restoreRevision(id, version, expectedVersion) {
+      const currentVersion = Number(expectedVersion)
+      if (!Number.isInteger(currentVersion) || currentVersion < 1) {
+        throw new Error('A valid loaded document version is required before restoring.')
+      }
+      const restored = await api.post(`documents/${id}/restore/${version}`, { expected_version: currentVersion })
+      this.current = restored
+      this.cacheDocumentVersions([restored])
+      return restored
+    },
+
     async bulkAction(action, ids, extra = {}) {
-      return api.post('documents/bulk-action', { action, ids, ...extra })
+      const versions = Object.fromEntries(
+        ids
+          .map((id) => [id, this.versionsById[String(id)]])
+          .filter(([, version]) => Number.isInteger(Number(version)) && Number(version) > 0),
+      )
+      const result = await api.post('documents/bulk-action', { action, ids, versions, ...extra })
+      const failedIds = new Set((result?.errors || []).map((error) => Number(error.id)))
+      for (const id of ids) {
+        if (!failedIds.has(Number(id))) delete this.versionsById[String(id)]
+      }
+      return result
+    },
+
+    cacheDocumentVersions(documents) {
+      for (const document of documents || []) {
+        const id = document?.id
+        const version = Number(document?.version)
+        if (id !== undefined && id !== null && Number.isInteger(version) && version > 0) {
+          this.versionsById[String(id)] = version
+        }
+      }
     },
 
     setFilter(key, value) {

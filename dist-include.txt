@@ -1,0 +1,15 @@
+# Runtime plugin files copied into the release archive.
+# Directories are recursive. Keep this list explicit: unlisted development,
+# test, CI, and local dependency files cannot enter the package.
+mycelium.php
+includes
+src
+admin
+knowledge
+seed-content
+README.md
+CHANGELOG.md
+LICENSE
+THIRD_PARTY_NOTICES.md
+composer.json
+composer.lock

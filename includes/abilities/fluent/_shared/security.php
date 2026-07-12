@@ -181,6 +181,146 @@ function fluent_abilities_user_can( $module, $level = 'read' ) {
 }
 
 /**
+ * Recursively redact credential fields before Fluent data crosses an ability boundary.
+ *
+ * @param mixed $value Value returned by a vendor integration.
+ * @return mixed Redacted value with its container shape preserved.
+ */
+function fluent_abilities_redact_secret_fields( $value ) {
+	if ( is_object( $value ) ) {
+		$copy = clone $value;
+		foreach ( get_object_vars( $copy ) as $key => $item ) {
+			$copy->{$key} = fluent_abilities_is_secret_field( $key )
+				? fluent_abilities_redacted_secret_value( $item )
+				: fluent_abilities_redact_secret_fields( $item );
+		}
+		return $copy;
+	}
+	if ( ! is_array( $value ) ) {
+		return $value;
+	}
+
+	$out = array();
+	foreach ( $value as $key => $item ) {
+		$out[ $key ] = is_string( $key ) && fluent_abilities_is_secret_field( $key )
+			? fluent_abilities_redacted_secret_value( $item )
+			: fluent_abilities_redact_secret_fields( $item );
+	}
+	return $out;
+}
+
+/**
+ * @param string $field Field name from integration settings.
+ * @return bool
+ */
+function fluent_abilities_is_secret_field( $field ) {
+	$normalized = preg_replace( '/([A-Z]+)([A-Z][a-z])/', '$1_$2', (string) $field );
+	$normalized = preg_replace( '/([a-z0-9])([A-Z])/', '$1_$2', (string) $normalized );
+	$normalized = strtolower( (string) preg_replace( '/[^a-zA-Z0-9]+/', '_', (string) $normalized ) );
+	$normalized = trim( $normalized, '_' );
+	$compact    = str_replace( '_', '', $normalized );
+	$tokens     = array_values( array_filter( explode( '_', trim( $normalized, '_' ) ), 'strlen' ) );
+
+	if ( array() === $tokens ) {
+		return false;
+	}
+
+	$has = static function ( $token ) use ( $tokens ) {
+		return in_array( $token, $tokens, true );
+	};
+
+	// Explicit secret markers win even when another token resembles metadata.
+	if ( array_intersect( $tokens, array( 'secret', 'bearer' ) ) ) {
+		return true;
+	}
+
+	// Status and configuration metadata describe credentials without containing them.
+	$metadata_phrases = array(
+		'auth_provider',
+		'auth_enabled',
+		'authentication_required',
+		'credentials_configured',
+		'token_present',
+		'password_enabled',
+	);
+	foreach ( $metadata_phrases as $phrase ) {
+		if ( $normalized === $phrase || str_ends_with( $normalized, '_' . $phrase ) ) {
+			return false;
+		}
+	}
+
+	// Public verification material and descriptive authentication metadata are not credentials.
+	if ( $has( 'public' ) && $has( 'key' ) ) {
+		return false;
+	}
+	if ( array_intersect( $tokens, array( 'auth', 'authentication', 'authorization' ) )
+		&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'scheme', 'method' ) ) ) {
+		return false;
+	}
+	if ( array_intersect( $tokens, array( 'credential', 'credentials' ) )
+		&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'id', 'identifier', 'name', 'label', 'description' ) ) ) {
+		return false;
+	}
+	if ( $has( 'token' ) && array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'type', 'status', 'expires', 'expiry', 'lifetime', 'scope' ) ) ) {
+		return false;
+	}
+	if ( array_intersect( $tokens, array( 'password', 'passwd' ) )
+		&& array_intersect( $tokens, array( 'policy', 'requirements', 'minimum', 'length' ) ) ) {
+		return false;
+	}
+
+	// Separator-free integration keys still carry recognizable credential phrases.
+	$compact_secret_patterns = array(
+		'authorizationheader',
+		'clientsecretkey',
+		'credentialvalue',
+		'accesstoken',
+		'refreshtoken',
+		'clientsecret',
+		'consumerkey',
+		'bearertoken',
+		'accesskey',
+		'basicauth',
+		'apikey',
+	);
+	foreach ( $compact_secret_patterns as $pattern ) {
+		if ( str_contains( $compact, $pattern ) ) {
+			return true;
+		}
+	}
+
+	if ( array_intersect( $tokens, array( 'password', 'passwd', 'auth', 'authentication', 'authorization', 'credential', 'credentials' ) ) ) {
+		return true;
+	}
+
+	if ( $has( 'token' ) ) {
+		// A token identifier or display label is metadata; token values are credentials.
+		return ! array_intersect( $tokens, array( 'id', 'identifier', 'label', 'name', 'description' ) );
+	}
+
+	if ( $has( 'key' ) ) {
+		$credential_families = array( 'api', 'access', 'consumer', 'client', 'private', 'signing', 'webhook', 'license', 'credential' );
+		if ( array_intersect( $tokens, $credential_families ) ) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/**
+ * Preserve the natural unconfigured state while masking configured credentials.
+ *
+ * @param mixed $value Credential value.
+ * @return mixed
+ */
+function fluent_abilities_redacted_secret_value( $value ) {
+	return '' === $value || null === $value || false === $value || array() === $value
+		? $value
+		: '[REDACTED]';
+}
+
+/**
  * True when the current request is an anonymous WP-CLI / stdio bridge invocation
  * — i.e. running under WP-CLI with no resolved WordPress user.
  *

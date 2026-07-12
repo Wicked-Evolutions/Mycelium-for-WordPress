@@ -52,6 +52,9 @@ class PermissionManager {
 	 */
 	private static ?array $cached_settings = null;
 
+	/** Whether the cached settings were verified from persistent storage. */
+	private static bool $storage_trusted = false;
+
 	/**
 	 * Get the permission level for an ability.
 	 *
@@ -103,6 +106,9 @@ class PermissionManager {
 	 */
 	public static function is_enabled( string $ability_name ): bool {
 		$settings = self::get_settings();
+		if ( ! self::$storage_trusted ) {
+			return false;
+		}
 
 		// Default to enabled if no setting exists.
 		if ( ! isset( $settings[ $ability_name ] ) ) {
@@ -122,15 +128,16 @@ class PermissionManager {
 	 */
 	public static function set_enabled( string $ability_name, bool $enabled ): bool {
 		$settings = self::get_settings();
+		if ( ! self::$storage_trusted ) {
+			return false;
+		}
 
 		if ( ! isset( $settings[ $ability_name ] ) ) {
 			$settings[ $ability_name ] = array();
 		}
 
 		$settings[ $ability_name ]['enabled'] = $enabled;
-		self::$cached_settings                = $settings;
-
-		return update_option( self::OPTION_NAME, $settings, false );
+		return self::persist_verified( $settings );
 	}
 
 	/**
@@ -143,9 +150,27 @@ class PermissionManager {
 			return self::$cached_settings;
 		}
 
-		$settings = get_option( self::OPTION_NAME, array() );
-		if ( ! is_array( $settings ) ) {
-			$settings = array();
+		$missing = new \stdClass();
+		try {
+			$settings = get_option( self::OPTION_NAME, $missing );
+		} catch ( \Throwable $exception ) {
+			$settings = $missing;
+		}
+		if ( $missing === $settings ) {
+			// add_option() distinguishes an actual first install from an ambiguous
+			// failed update. A race is safe only when the winner's value rereads valid.
+			try {
+				add_option( self::OPTION_NAME, array(), '', false );
+				$settings = get_option( self::OPTION_NAME, $missing );
+			} catch ( \Throwable $exception ) {
+				$settings = $missing;
+			}
+		}
+
+		self::$storage_trusted = self::valid_settings( $settings );
+		if ( ! self::$storage_trusted ) {
+			self::$cached_settings = array();
+			return self::$cached_settings;
 		}
 
 		self::$cached_settings = $settings;
@@ -161,9 +186,10 @@ class PermissionManager {
 	 * @return bool True on success.
 	 */
 	public static function save_settings( array $settings ): bool {
-		self::$cached_settings = $settings;
-
-		return update_option( self::OPTION_NAME, $settings, false );
+		if ( ! self::valid_settings( $settings ) ) {
+			return false;
+		}
+		return self::persist_verified( $settings );
 	}
 
 	/**
@@ -173,6 +199,43 @@ class PermissionManager {
 	 */
 	public static function clear_cache(): void {
 		self::$cached_settings = null;
+		self::$storage_trusted = false;
+	}
+
+	/** @param mixed $settings Raw or submitted settings. */
+	private static function valid_settings( $settings ): bool {
+		if ( ! is_array( $settings ) ) {
+			return false;
+		}
+		foreach ( $settings as $ability_name => $ability_settings ) {
+			if ( ! is_string( $ability_name ) || '' === $ability_name || ! is_array( $ability_settings ) ) {
+				return false;
+			}
+			if ( array_key_exists( 'enabled', $ability_settings ) && ! is_bool( $ability_settings['enabled'] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Persist and reread, treating WordPress's false-on-no-change as success. */
+	private static function persist_verified( array $settings ): bool {
+		$missing = new \stdClass();
+		try {
+			update_option( self::OPTION_NAME, $settings, false );
+			$stored = get_option( self::OPTION_NAME, $missing );
+		} catch ( \Throwable $exception ) {
+			$stored = $missing;
+		}
+		if ( $stored !== $settings || ! self::valid_settings( $stored ) ) {
+			self::$cached_settings = array();
+			self::$storage_trusted = false;
+			return false;
+		}
+
+		self::$cached_settings = $stored;
+		self::$storage_trusted = true;
+		return true;
 	}
 
 	/**

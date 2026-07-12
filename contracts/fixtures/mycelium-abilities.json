@@ -9,11 +9,11 @@
     "distinct_slugs": 35,
     "duplicate_slugs": {},
     "ambiguities": [],
-    "note": "Mycelium-native management surface for Skills + Agents + Abilities + Approvals + Jobs + Chat as first-class stored/control-plane assets, plus the Stage B1 Settings provider-credentials surface and the Stage B2 stitch model-settings surface. doc_type skill/agent over the existing kl_documents model, approval-grant for remembered approval decisions, agent-job/job-result for scheduled autonomous runs, and chat-session for the cockpit chat door (no new tables); mycelium/abilities/search exposes governed registry discovery, and mycelium/abilities/call is recognized by TurnEngine as a meta-dispatch wrapper so the inner target is still preflighted through scope and approval before execution; the settings/get-provider-config + settings/set-provider-key pair reads/writes provider API keys over the core-Connectors store (connectors_ai_{id}_api_key); settings/get-models reads the normalized B2 ModelCatalog (capability data + a reason for any tool-incapable model, degrading to a typed error rather than fabricating entries); settings/set-default-model writes the global default model (ModelSettings); settings/set-agent-model writes one agent's per-agent model override (and optionally a per-agent #28 fallback candidate override) via the SAME Document::update() metadata-merge mechanics mycelium/agents/update uses. All five settings/* abilities register into the EXISTING always-active `settings` module/category (includes/modules.php) — reused, not a new manifest. All these namespaces are always-active core categories (detection null) — not detection-guarded, so all slugs are unconditionally required."
+    "note": "Mycelium-native management surface for Skills + Agents + Abilities + Approvals + Jobs + Chat as first-class stored/control-plane assets, plus the Stage B1 Settings provider-credentials surface and the Stage B2 stitch model-settings surface. doc_type skill/agent over the existing kl_documents model, approval-grant for remembered approval decisions, agent-job/job-result for scheduled autonomous runs, and chat-session for the cockpit chat door (no new tables); mycelium/abilities-search exposes governed registry discovery, and mycelium/abilities-call is recognized by TurnEngine as a meta-dispatch wrapper so the inner target is still preflighted through scope and approval before execution; the settings/get-provider-config + settings/set-provider-key pair reads/writes provider API keys over the core-Connectors store (connectors_ai_{id}_api_key); settings/get-models reads the normalized B2 ModelCatalog (capability data + a reason for any tool-incapable model, degrading to a typed error rather than fabricating entries); settings/set-default-model writes the global default model (ModelSettings); settings/set-agent-model writes one agent's per-agent model override (and optionally a per-agent #28 fallback candidate override) via the SAME Document::update() metadata-merge mechanics mycelium/agents-update uses. All five settings/* abilities register into the EXISTING always-active `settings` module/category (includes/modules.php) — reused, not a new manifest. All these namespaces are always-active core categories (detection null) — not detection-guarded, so all slugs are unconditionally required."
   },
   "abilities": [
     {
-      "slug": "mycelium/abilities/call",
+      "slug": "mycelium/abilities-call",
       "category": "abilities",
       "tier": "pro",
       "operation": "write",
@@ -21,7 +21,7 @@
       "module": "abilities"
     },
     {
-      "slug": "mycelium/abilities/search",
+      "slug": "mycelium/abilities-search",
       "category": "abilities",
       "tier": "free",
       "operation": "read",
@@ -29,7 +29,7 @@
       "module": "abilities"
     },
     {
-      "slug": "mycelium/agents/archive",
+      "slug": "mycelium/agents-archive",
       "category": "agents",
       "tier": "pro",
       "operation": "delete",
@@ -37,7 +37,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/agents/create",
+      "slug": "mycelium/agents-create",
       "category": "agents",
       "tier": "pro",
       "operation": "write",
@@ -45,7 +45,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/agents/get",
+      "slug": "mycelium/agents-get",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -53,7 +53,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/agents/list",
+      "slug": "mycelium/agents-list",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -61,7 +61,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/agents/resolve-scope",
+      "slug": "mycelium/agents-resolve-scope",
       "category": "agents",
       "tier": "free",
       "operation": "read",
@@ -69,7 +69,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/agents/update",
+      "slug": "mycelium/agents-update",
       "category": "agents",
       "tier": "pro",
       "operation": "write",
@@ -77,7 +77,7 @@
       "module": "agents"
     },
     {
-      "slug": "mycelium/approvals/grant",
+      "slug": "mycelium/approvals-grant",
       "category": "approvals",
       "tier": "pro",
       "operation": "write",
@@ -85,7 +85,7 @@
       "module": "approvals"
     },
     {
-      "slug": "mycelium/approvals/list",
+      "slug": "mycelium/approvals-list",
       "category": "approvals",
       "tier": "free",
       "operation": "read",
@@ -93,7 +93,7 @@
       "module": "approvals"
     },
     {
-      "slug": "mycelium/approvals/respond",
+      "slug": "mycelium/approvals-respond",
       "category": "approvals",
       "tier": "pro",
       "operation": "delete",
@@ -101,7 +101,7 @@
       "module": "approvals"
     },
     {
-      "slug": "mycelium/approvals/revoke",
+      "slug": "mycelium/approvals-revoke",
       "category": "approvals",
       "tier": "pro",
       "operation": "delete",
@@ -109,7 +109,7 @@
       "module": "approvals"
     },
     {
-      "slug": "mycelium/chat/close-session",
+      "slug": "mycelium/chat-close-session",
       "category": "chat",
       "tier": "pro",
       "operation": "delete",
@@ -117,7 +117,7 @@
       "module": "chat"
     },
     {
-      "slug": "mycelium/chat/get-transcript",
+      "slug": "mycelium/chat-get-transcript",
       "category": "chat",
       "tier": "free",
       "operation": "read",
@@ -125,7 +125,7 @@
       "module": "chat"
     },
     {
-      "slug": "mycelium/chat/send-turn",
+      "slug": "mycelium/chat-send-turn",
       "category": "chat",
       "tier": "pro",
       "operation": "write",
@@ -133,7 +133,7 @@
       "module": "chat"
     },
     {
-      "slug": "mycelium/chat/start-session",
+      "slug": "mycelium/chat-start-session",
       "category": "chat",
       "tier": "pro",
       "operation": "write",
@@ -141,7 +141,7 @@
       "module": "chat"
     },
     {
-      "slug": "mycelium/jobs/create",
+      "slug": "mycelium/jobs-create",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -149,7 +149,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/jobs/delete",
+      "slug": "mycelium/jobs-delete",
       "category": "jobs",
       "tier": "pro",
       "operation": "delete",
@@ -157,7 +157,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/jobs/get",
+      "slug": "mycelium/jobs-get",
       "category": "jobs",
       "tier": "free",
       "operation": "read",
@@ -165,7 +165,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/jobs/list",
+      "slug": "mycelium/jobs-list",
       "category": "jobs",
       "tier": "free",
       "operation": "read",
@@ -173,7 +173,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/jobs/run-now",
+      "slug": "mycelium/jobs-run-now",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -181,7 +181,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/jobs/update",
+      "slug": "mycelium/jobs-update",
       "category": "jobs",
       "tier": "pro",
       "operation": "write",
@@ -189,7 +189,7 @@
       "module": "jobs"
     },
     {
-      "slug": "mycelium/settings/get-models",
+      "slug": "mycelium/settings-get-models",
       "category": "settings",
       "tier": "free",
       "operation": "read",
@@ -197,7 +197,7 @@
       "module": "settings"
     },
     {
-      "slug": "mycelium/settings/get-provider-config",
+      "slug": "mycelium/settings-get-provider-config",
       "category": "settings",
       "tier": "free",
       "operation": "read",
@@ -205,7 +205,7 @@
       "module": "settings"
     },
     {
-      "slug": "mycelium/settings/set-agent-model",
+      "slug": "mycelium/settings-set-agent-model",
       "category": "settings",
       "tier": "pro",
       "operation": "write",
@@ -213,7 +213,7 @@
       "module": "settings"
     },
     {
-      "slug": "mycelium/settings/set-default-model",
+      "slug": "mycelium/settings-set-default-model",
       "category": "settings",
       "tier": "pro",
       "operation": "write",
@@ -221,7 +221,7 @@
       "module": "settings"
     },
     {
-      "slug": "mycelium/settings/set-provider-key",
+      "slug": "mycelium/settings-set-provider-key",
       "category": "settings",
       "tier": "pro",
       "operation": "write",
@@ -229,7 +229,7 @@
       "module": "settings"
     },
     {
-      "slug": "mycelium/skills/archive",
+      "slug": "mycelium/skills-archive",
       "category": "skills",
       "tier": "pro",
       "operation": "delete",
@@ -237,7 +237,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/create",
+      "slug": "mycelium/skills-create",
       "category": "skills",
       "tier": "pro",
       "operation": "write",
@@ -245,7 +245,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/export",
+      "slug": "mycelium/skills-export",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -253,7 +253,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/get",
+      "slug": "mycelium/skills-get",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -261,7 +261,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/import",
+      "slug": "mycelium/skills-import",
       "category": "skills",
       "tier": "pro",
       "operation": "write",
@@ -269,7 +269,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/list",
+      "slug": "mycelium/skills-list",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -277,7 +277,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/resolve",
+      "slug": "mycelium/skills-resolve",
       "category": "skills",
       "tier": "free",
       "operation": "read",
@@ -285,7 +285,7 @@
       "module": "skills"
     },
     {
-      "slug": "mycelium/skills/update",
+      "slug": "mycelium/skills-update",
       "category": "skills",
       "tier": "pro",
       "operation": "write",

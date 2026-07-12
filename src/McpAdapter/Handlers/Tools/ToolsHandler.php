@@ -13,6 +13,8 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Handlers\Tools;
 
+use WickedEvolutions\McpAdapter\Abilities\ExecuteAbilityAbility;
+use WickedEvolutions\McpAdapter\Abilities\MetaDispatchGuard;
 use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthScopeEnforcer;
 use WickedEvolutions\McpAdapter\Core\McpServer;
@@ -46,11 +48,11 @@ class ToolsHandler {
 	/**
 	 * Handles the tools/list request.
 	 *
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with tools list and metadata.
 	 */
-	public function list_tools( $request_id = 0 ): array {
+	public function list_tools( string|int|float|null $request_id = 0 ): array {
 		$tools      = $this->mcp->get_tools();
 		$safe_tools = array();
 
@@ -70,11 +72,11 @@ class ToolsHandler {
 	/**
 	 * Handles the tools/list/all request.
 	 *
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with all tools including availability status and metadata.
 	 */
-	public function list_all_tools( $request_id = 0 ): array {
+	public function list_all_tools( string|int|float|null $request_id = 0 ): array {
 		// Return all tools with additional details.
 		$tools      = $this->mcp->get_tools();
 		$safe_tools = array();
@@ -97,12 +99,12 @@ class ToolsHandler {
 	/**
 	 * Handles the tools/call request.
 	 *
-	 * @param array $message    Request message.
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param array                 $message    Request message.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with tool execution results or error.
 	 */
-	public function call_tool( array $message, $request_id = 0 ): array {
+	public function call_tool( array $message, string|int|float|null $request_id = 0 ): array {
 		// Extract parameters using helper method.
 		$request_params = $this->extract_params( $message );
 
@@ -150,9 +152,6 @@ class ToolsHandler {
 					$error_parts[] = '[' . $error_code . ']';
 				}
 				$error_parts[] = $error_message;
-				if ( $error_data && is_array( $error_data ) ) {
-					$error_parts[] = 'Details: ' . wp_json_encode( $error_data );
-				}
 				$error_text = implode( ' ', $error_parts );
 
 				$response = array(
@@ -164,6 +163,15 @@ class ToolsHandler {
 					),
 					'isError' => true,
 				);
+				if ( is_array( $error_data ) ) {
+					$response['structuredContent'] = array(
+						'error' => array(
+							'code'    => $error_code,
+							'message' => $error_message,
+							'data'    => $error_data,
+						),
+					);
+				}
 
 				// Preserve metadata if present.
 				if ( isset( $result['_metadata'] ) ) {
@@ -266,12 +274,12 @@ class ToolsHandler {
 	/**
 	 * Handles tool call request.
 	 *
-	 * @param array $params     The request parameters.
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param array                 $params     The request parameters.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with tool execution results or error.
 	 */
-	public function handle_tool_call( array $params, $request_id = 0 ): array {
+	public function handle_tool_call( array $params, string|int|float|null $request_id = 0 ): array {
 		$tool_name = $params['name'];
 		$args      = $params['arguments'] ?? array();
 
@@ -467,6 +475,36 @@ class ToolsHandler {
 			);
 		}
 
+		// mycelium/abilities-call is also a meta-dispatcher. Because this handler
+		// is the MCP boundary, govern its inner target here while leaving direct
+		// PHP and TurnEngine calls to the wrapper's established contract.
+		$target_permission = self::check_meta_dispatch_target( $ability->get_name(), $args );
+		if ( true !== $target_permission ) {
+			if ( is_wp_error( $target_permission ) ) {
+				$error_block    = McpErrorMapper::from_wp_error(
+					$request_id,
+					$target_permission,
+					McpErrorFactory::PERMISSION_DENIED
+				)['error'];
+				$failure_reason = $target_permission->get_error_code();
+			} else {
+				$error_block    = McpErrorFactory::permission_denied( $request_id )['error'];
+				$failure_reason = 'permission_denied';
+			}
+
+			return array(
+				'error'     => $error_block,
+				'_metadata' => array(
+					'component_type' => 'tool',
+					'tool_name'      => $tool_name,
+					'ability_name'   => $ability->get_name(),
+					'target_ability' => is_array( $args ) ? (string) ( $args['ability_name'] ?? '' ) : '',
+					'failure_reason' => $failure_reason,
+					'input_schema'   => $ability->get_input_schema(),
+				),
+			);
+		}
+
 		// Execute the tool callback.
 		try {
 			$result = $ability->execute( $args );
@@ -542,5 +580,26 @@ class ToolsHandler {
 				),
 			);
 		}
+	}
+
+	/**
+	 * Preflight the inner target of MCP meta-dispatchers governed by the adapter.
+	 *
+	 * @param string $outer_ability Outer ability slug.
+	 * @param mixed  $args          Outer ability arguments.
+	 * @return bool|\WP_Error
+	 */
+	protected static function check_meta_dispatch_target( string $outer_ability, $args ) {
+		if ( 'mycelium/abilities-call' !== $outer_ability ) {
+			return true;
+		}
+
+		$input = is_array( $args ) ? $args : array();
+		$dispatch_check = MetaDispatchGuard::check_target( $input['ability_name'] ?? '' );
+		if ( is_wp_error( $dispatch_check ) ) {
+			return $dispatch_check;
+		}
+
+		return ExecuteAbilityAbility::check_target_access( $input, true, false );
 	}
 }

@@ -60,6 +60,8 @@ class SessionsController extends \WP_REST_Controller {
 	 * GET /sessions — paginated list with filters.
 	 */
 	public function get_items( $request ) {
+		global $wpdb;
+
 		$args = array(
 			'per_page' => $request->get_param( 'per_page' ) ?? 20,
 			'page'     => $request->get_param( 'page' ) ?? 1,
@@ -71,8 +73,32 @@ class SessionsController extends \WP_REST_Controller {
 		if ( $request->get_param( 'since' ) ) {
 			$args['since'] = $request->get_param( 'since' );
 		}
+		if ( $request->get_param( 'document_id' ) ) {
+			$args['document_id'] = (int) $request->get_param( 'document_id' );
+		}
 
 		$result = Session::list_sessions( $args );
+
+		$session_ids = array_values( array_filter( array_map(
+			static function ( $session ) {
+				return $session->session_id ?? '';
+			},
+			$result['items']
+		) ) );
+		$counts      = array();
+		if ( ! empty( $session_ids ) ) {
+			$placeholders = implode( ',', array_fill( 0, count( $session_ids ), '%s' ) );
+			$rows         = $wpdb->get_results( $wpdb->prepare(
+				"SELECT session_id, COUNT(*) AS observation_count FROM %i WHERE session_id IN ({$placeholders}) GROUP BY session_id",
+				array_merge( array( Observation::table() ), $session_ids )
+			) );
+			foreach ( $rows ?: array() as $row ) {
+				$counts[ $row->session_id ] = (int) $row->observation_count;
+			}
+		}
+		foreach ( $result['items'] as $session ) {
+			$session->observation_count = $counts[ $session->session_id ] ?? 0;
+		}
 
 		$response = rest_ensure_response( $result['items'] );
 		$response->header( 'X-WP-Total', $result['total'] );
@@ -141,6 +167,7 @@ class SessionsController extends \WP_REST_Controller {
 		}
 
 		$data = $request->get_json_params();
+		$data = is_array( $data ) ? $data : array();
 		$result = Session::update( $row->session_id, $data );
 
 		if ( is_wp_error( $result ) ) {
@@ -180,8 +207,9 @@ class SessionsController extends \WP_REST_Controller {
 		return array(
 			'per_page'   => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
 			'page'       => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
-			'agent_type' => array( 'type' => 'string' ),
-			'since'      => array( 'type' => 'string', 'description' => 'ISO date — sessions started after this.' ),
+				'agent_type' => array( 'type' => 'string' ),
+				'since'      => array( 'type' => 'string', 'description' => 'ISO date — sessions started after this.' ),
+				'document_id' => array( 'type' => 'integer', 'minimum' => 1 ),
 		);
 	}
 }

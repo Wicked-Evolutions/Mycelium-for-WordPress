@@ -44,11 +44,11 @@ class ResourcesHandler {
 	/**
 	 * Handles the resources/list request.
 	 *
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with resources list and metadata.
 	 */
-	public function list_resources( $request_id = 0 ): array {
+	public function list_resources( string|int|float|null $request_id = 0 ): array {
 		// Get the registered resources from the MCP instance and extract only the args.
 		$resources = array();
 		foreach ( $this->mcp->get_resources() as $resource ) {
@@ -71,12 +71,12 @@ class ResourcesHandler {
 	/**
 	 * Handles the resources/read request.
 	 *
-	 * @param array $params     Request parameters.
-	 * @param mixed $request_id Optional. The request ID for JSON-RPC (string, int, or null). Default 0.
+	 * @param array                 $params     Request parameters.
+	 * @param string|int|float|null $request_id Optional. The request ID for JSON-RPC. Default 0.
 	 *
 	 * @return array Response with resource contents or error.
 	 */
-	public function read_resource( array $params, $request_id = 0 ): array {
+	public function read_resource( array $params, string|int|float|null $request_id = 0 ): array {
 		// Extract parameters using helper method.
 		$request_params = $this->extract_params( $params );
 
@@ -212,9 +212,45 @@ class ResourcesHandler {
 				);
 			}
 
-			// Successful execution - return contents.
-			return array(
-				'contents'  => $contents,
+				// Translate ability-domain output into the MCP ResourceContents union.
+				// Abilities return ordinary WordPress values; protocol envelopes are
+				// owned here so resources/read is valid for strict MCP clients.
+				$content = array( 'uri' => $uri );
+				$mime_type = $resource->get_mime_type();
+				if ( null !== $mime_type && '' !== $mime_type ) {
+					$content['mimeType'] = $mime_type;
+				}
+
+				if ( is_array( $contents ) && isset( $contents['blob'] ) && is_string( $contents['blob'] ) ) {
+					$content['blob'] = $contents['blob'];
+				} elseif ( is_array( $contents ) && isset( $contents['text'] ) && is_string( $contents['text'] ) ) {
+					$content['text'] = $contents['text'];
+				} elseif ( is_array( $contents ) && isset( $contents['content'] ) && is_string( $contents['content'] ) ) {
+					$content['text'] = $contents['content'];
+				} elseif ( is_string( $contents ) ) {
+					$content['text'] = $contents;
+				} elseif ( is_scalar( $contents ) || null === $contents ) {
+					$content['text'] = (string) $contents;
+				} else {
+					$encoded = wp_json_encode( $contents );
+					if ( false === $encoded ) {
+						return array(
+							'error'     => McpErrorFactory::internal_error( $request_id )['error'],
+							'_metadata' => array(
+								'component_type' => 'resource',
+								'resource_uri'   => $uri,
+								'failure_reason' => 'serialization_failed',
+							),
+						);
+					}
+					$content['text'] = $encoded;
+					if ( ! isset( $content['mimeType'] ) ) {
+						$content['mimeType'] = 'application/json';
+					}
+				}
+
+				return array(
+					'contents'  => array( $content ),
 				'_metadata' => array(
 					'component_type' => 'resource',
 					'resource_uri'   => $uri,

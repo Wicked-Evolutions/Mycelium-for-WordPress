@@ -59,11 +59,13 @@ final class ConsentScreenRenderer {
 	 *   @type string   $scope            Original space-separated scope string (round-trip).
 	 *   @type string   $state            OAuth state (round-trip).
 	 *   @type string   $code_challenge   PKCE challenge (round-trip).
+	 *   @type string   $code_challenge_method PKCE challenge method (round-trip).
 	 *   @type string   $resource         Resource indicator URL (round-trip).
 	 *   @type int      $user_id          Currently logged-in user.
 	 *   @type string   $user_login       Login name to display.
 	 *   @type string   $user_display     Display name to show.
 	 *   @type string[] $available_roles  Roles the user actually holds (already filtered).
+	 *   @type ?string  $selected_role    Final server-bound role, or null while selecting a role.
 	 *   @type ConsentDecision $decision  Routing decision (RENDER_FULL or RENDER_INCREMENTAL).
 	 *   @type ?int     $previously_granted_at_unix Timestamp of last interactive consent (null = first).
 	 *   @type string   $action_url       Where the form posts to (full /oauth/authorize URL).
@@ -97,11 +99,16 @@ final class ConsentScreenRenderer {
 		$scope          = (string) ( $params['scope'] ?? '' );
 		$state          = (string) ( $params['state'] ?? '' );
 		$code_challenge = (string) ( $params['code_challenge'] ?? '' );
+		$code_method    = (string) ( $params['code_challenge_method'] ?? 'S256' );
 		$resource       = (string) ( $params['resource'] ?? '' );
+		$response_type  = (string) ( $params['response_type'] ?? 'code' );
 		$user_id        = (int) ( $params['user_id'] ?? 0 );
 		$user_login     = (string) ( $params['user_login'] ?? '' );
 		$user_display   = (string) ( $params['user_display'] ?? $user_login );
 		$available_roles = is_array( $params['available_roles'] ?? null ) ? $params['available_roles'] : array();
+		$selected_role = array_key_exists( 'selected_role', $params )
+			? ( is_string( $params['selected_role'] ) ? $params['selected_role'] : null )
+			: ( 1 === count( $available_roles ) ? (string) $available_roles[0] : null );
 		/** @var ConsentDecision $decision */
 		$decision = $params['decision'];
 		$previously_at = $params['previously_granted_at_unix'] ?? null;
@@ -110,7 +117,18 @@ final class ConsentScreenRenderer {
 		$site_url      = function_exists( 'home_url' ) ? (string) home_url() : '';
 
 		$rendered_scopes = $decision->requested;
-		$nonce = RenderedScopeNonce::issue( $rendered_scopes, $user_id, $client_id, $redirect_uri, $state );
+		$nonce = RenderedScopeNonce::issue(
+			$rendered_scopes,
+			$user_id,
+			$client_id,
+			$redirect_uri,
+			$state,
+			$code_challenge,
+			$code_method,
+			$resource,
+			$response_type,
+			$selected_role
+		);
 
 		$consent_css_url = self::stylesheet_url();
 		$is_incremental  = $decision->is_render_incremental();
@@ -155,8 +173,8 @@ final class ConsentScreenRenderer {
 		<input type="hidden" name="scope"            value="<?php echo esc_attr( $scope ); ?>">
 		<input type="hidden" name="state"            value="<?php echo esc_attr( $state ); ?>">
 		<input type="hidden" name="code_challenge"   value="<?php echo esc_attr( $code_challenge ); ?>">
-		<input type="hidden" name="code_challenge_method" value="S256">
-		<input type="hidden" name="response_type"    value="code">
+		<input type="hidden" name="code_challenge_method" value="<?php echo esc_attr( $code_method ); ?>">
+		<input type="hidden" name="response_type"    value="<?php echo esc_attr( $response_type ); ?>">
 		<input type="hidden" name="resource"         value="<?php echo esc_attr( $resource ); ?>">
 		<input type="hidden" name="<?php echo esc_attr( self::NONCE_FIELD ); ?>" value="<?php echo esc_attr( $nonce ); ?>">
 
@@ -166,7 +184,12 @@ final class ConsentScreenRenderer {
 				<strong><?php echo esc_html( $user_display ); ?></strong>
 				<span class="wp-mcp-consent-user-login">(<?php echo esc_html( $user_login ); ?>)</span>
 			</p>
-			<?php if ( count( $available_roles ) > 1 ) : ?>
+			<?php if ( null !== $selected_role ) : ?>
+				<input type="hidden" name="<?php echo esc_attr( self::ROLE_FIELD ); ?>" value="<?php echo esc_attr( $selected_role ); ?>">
+				<p class="wp-mcp-consent-hint">
+					<?php echo esc_html( sprintf( __( 'Role: %s', 'mcp-adapter' ), $selected_role ) ); ?>
+				</p>
+			<?php elseif ( count( $available_roles ) > 1 ) : ?>
 				<label class="wp-mcp-consent-label" for="wp-mcp-consent-role">
 					<?php esc_html_e( 'Role to grant:', 'mcp-adapter' ); ?>
 				</label>
@@ -175,17 +198,6 @@ final class ConsentScreenRenderer {
 						<option value="<?php echo esc_attr( $role ); ?>"><?php echo esc_html( $role ); ?></option>
 					<?php endforeach; ?>
 				</select>
-			<?php elseif ( count( $available_roles ) === 1 ) : ?>
-				<input type="hidden" name="<?php echo esc_attr( self::ROLE_FIELD ); ?>" value="<?php echo esc_attr( $available_roles[0] ); ?>">
-				<p class="wp-mcp-consent-hint">
-					<?php
-					echo esc_html( sprintf(
-						/* translators: %s = WordPress role slug */
-						__( 'Role: %s', 'mcp-adapter' ),
-						$available_roles[0]
-					) );
-					?>
-				</p>
 			<?php endif; ?>
 		</section>
 

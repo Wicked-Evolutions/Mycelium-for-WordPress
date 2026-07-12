@@ -55,7 +55,8 @@ function fluent_abilities_crm_register_extended_misc_medium() {
 			'temperature' => array( 'type' => array( 'number', 'string', 'null' ) ),
 		) ),
 		'callback'      => function ( $input ) use ( $proxy ) {
-			return $proxy( 'GET', '/fluent-crm/v2/ai/settings' );
+			$result = $proxy( 'GET', '/fluent-crm/v2/ai/settings' );
+			return is_wp_error( $result ) ? $result : fluent_abilities_redact_secret_fields( $result );
 		},
 	) );
 

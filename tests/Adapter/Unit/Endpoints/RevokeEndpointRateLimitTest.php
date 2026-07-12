@@ -56,7 +56,9 @@ final class RevokeEndpointRateLimitTest extends TestCase {
 			public function prepare( $q, ...$a )     { return $q; }
 			public function get_row( $q )             { return null; }
 			public function get_results( $q )         { return array(); }
-			public function get_var( $q )             { return null; }
+			public function get_var( $q ) {
+				return str_contains( (string) $q, 'GET_LOCK' ) || str_contains( (string) $q, 'RELEASE_LOCK' ) ? '1' : null;
+			}
 			public function update( $t, $d, $w, $f = null, $wf = null ) { return 1; }
 			public function insert( $t, $d, $f = null ) { return 1; }
 			public function query( $sql )             { return true; }
@@ -127,6 +129,21 @@ final class RevokeEndpointRateLimitTest extends TestCase {
 
 		$this->assertSame( 1, (int) get_site_transient( $key_min ) );
 		$this->assertSame( 1, (int) get_site_transient( $key_hr ) );
+	}
+
+	public function test_revoke_fails_closed_when_atomic_admission_storage_is_unavailable(): void {
+		$GLOBALS['wpdb'] = new class {
+			public function prepare( $q, ...$a ) { return $q; }
+			public function get_var( $q ) { return null; }
+		};
+
+		try {
+			RevokeEndpoint::handle_post( $this->make_request( array() ) );
+			$this->fail( 'Expected TokenResponseSentinel' );
+		} catch ( TokenResponseSentinel $e ) {
+			$this->assertSame( 429, $e->status );
+			$this->assertSame( 'rate_limit_exceeded', $e->body['error'] );
+		}
 	}
 
 	/** RateLimiter check_revoke and record_revoke are independent of DCR counters. */

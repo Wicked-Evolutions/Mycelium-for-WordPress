@@ -164,8 +164,8 @@ final class CockpitShell {
 	 * the Stage 7c cockpit-chat mount slot. The dashboard + chat UIs are J + Claude
 	 * Design later — this stage only establishes the shell slots. The chat slot
 	 * carries `data-surface="cockpit-chat"` so the later visual build mounts there;
-	 * it is driven server-side by the chat/* abilities (mycelium/chat/start-session,
-	 * mycelium/chat/send-turn, mycelium/chat/get-transcript, mycelium/chat/close-session), which run the
+	 * it is driven server-side by the chat/* abilities (mycelium/chat-start-session,
+	 * mycelium/chat-send-turn, mycelium/chat-get-transcript, mycelium/chat-close-session), which run the
 	 * TurnEngine under the admin's identity + the interactive approval posture.
 	 */
 	public static function render_abilities_dashboard(): void {

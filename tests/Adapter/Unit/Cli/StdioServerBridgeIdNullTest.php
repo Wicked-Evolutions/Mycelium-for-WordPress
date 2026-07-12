@@ -121,6 +121,13 @@ final class StdioServerBridgeIdNullTest extends TestCase {
 		$this->assertSame( 42, $decoded['id'] );
 	}
 
+	public function test_float_id_returns_response_with_same_id(): void {
+		$response = $this->call_handle( '{"jsonrpc":"2.0","method":"test","id":42.5}' );
+		$this->assertNotSame( '', $response );
+		$decoded = json_decode( $response, true );
+		$this->assertSame( 42.5, $decoded['id'] );
+	}
+
 	public function test_zero_id_returns_response(): void {
 		// Defensive: id:0 is falsy in PHP. Pin that we don't accidentally
 		// suppress the response under any loose check.

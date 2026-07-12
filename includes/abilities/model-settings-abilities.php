@@ -9,16 +9,16 @@
  * includes/abilities/provider-settings-abilities.php for the reuse rationale
  * (category/module NOT duplicated — ModuleRegistry keys by slug).
  *
- *   mycelium/settings/get-models        read  — the normalized model-picker list
+ *   mycelium/settings-get-models        read  — the normalized model-picker list
  *                                                (id, label, provider_id,
  *                                                tool_capable, capability_source,
  *                                                reason, is_free, context_length).
  *                                                Degrades to a typed error, never
  *                                                fatal, never fabricated entries.
- *   mycelium/settings/set-default-model write — set (or clear) the global default
+ *   mycelium/settings-set-default-model write — set (or clear) the global default
  *                                                model (ModelSettings, the A1
  *                                                resolution's fallback rung).
- *   mycelium/settings/set-agent-model   write — set (or clear) ONE agent's
+ *   mycelium/settings-set-agent-model   write — set (or clear) ONE agent's
  *                                                per-agent model override, via the
  *                                                SAME Document::update() metadata-
  *                                                merge mechanics mycelium/agents/
@@ -88,9 +88,9 @@ add_action(
 			),
 		);
 
-		// ── mycelium/settings/get-models ──────────────────────────────────────────────
+		// ── mycelium/settings-get-models ──────────────────────────────────────────────
 		$reg->read(
-			'mycelium/settings/get-models',
+			'mycelium/settings-get-models',
 			array(
 				'label'         => 'Get Models',
 				'description'   => "The model-picker's normalized list: every model the AI-client registry can serve, with capability data (tool_capable, capability_source, is_free, context_length) and a non-empty reason for any model unusable for agent runs. Degrades to a typed error when the registry is absent — never fatal, never a fabricated entry.",
@@ -149,9 +149,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/settings/set-default-model ───────────────────────────────────────
+		// ── mycelium/settings-set-default-model ───────────────────────────────────────
 		$reg->write(
-			'mycelium/settings/set-default-model',
+			'mycelium/settings-set-default-model',
 			array(
 				'label'         => 'Set Default Model',
 				'description'   => "Set (or clear, with an empty model_id) the global default model — the A1 resolution's fallback rung when an agent carries no per-agent model. Returns the resulting default plus whether a default is now configured.",
@@ -193,12 +193,12 @@ add_action(
 			)
 		);
 
-		// ── mycelium/settings/set-agent-model ─────────────────────────────────────────
+		// ── mycelium/settings-set-agent-model ─────────────────────────────────────────
 		$reg->write(
-			'mycelium/settings/set-agent-model',
+			'mycelium/settings-set-agent-model',
 			array(
 				'label'         => 'Set Agent Model',
-				'description'   => "Set (or clear, with an empty model_id) one agent's per-agent model override. Uses the SAME Document::update() metadata-merge mechanics mycelium/agents/update uses — locked (bundled) agents reject identically. Clearing falls the agent back to the global default model (per the A1 resolution order). Optionally ALSO stores a per-agent #28 fallback candidate override (fallback_models) — the site-level FallbackPolicy still governs enabled/allow_free_to_paid and all runtime guardrail filtering; this only stores the candidate list.",
+				'description'   => "Set (or clear, with an empty model_id) one agent's per-agent model override. Uses the SAME Document::update() metadata-merge mechanics mycelium/agents-update uses — locked (bundled) agents reject identically. Clearing falls the agent back to the global default model (per the A1 resolution order). Optionally ALSO stores a per-agent #28 fallback candidate override (fallback_models) — the site-level FallbackPolicy still governs enabled/allow_free_to_paid and all runtime guardrail filtering; this only stores the candidate list.",
 				'input_schema'  => array(
 					'type'       => 'object',
 					'required'   => array( 'agent_id', 'model_id' ),
@@ -246,7 +246,7 @@ add_action(
 						);
 					}
 
-					// The SAME lookup mycelium/agents/* abilities use.
+					// The same lookup the native agent-management abilities use.
 					$doc = mycelium_agent_find( array( 'id' => $agent_id ) );
 					if ( is_wp_error( $doc ) ) {
 						return $doc;
@@ -268,7 +268,7 @@ add_action(
 						$metadata_update['fallback'] = array( 'candidates' => $validated );
 					}
 
-					// The SAME metadata-merge mechanics mycelium/agents/update uses
+					// The SAME metadata-merge mechanics mycelium/agents-update uses
 					// (Document::update()) — locked agents reject IDENTICALLY (the
 					// 'locked' WP_Error), no parallel write path.
 					$updated = Document::update( $agent_id, array( 'metadata' => $metadata_update ) );

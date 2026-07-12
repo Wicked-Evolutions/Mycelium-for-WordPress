@@ -172,40 +172,7 @@ if ( ! function_exists( 'mycelium_boot_mcp_adapter_subsystem' ) ) {
 		// 'tool'. get-started is added by DefaultServerFactory's own allowlist.
 		add_filter(
 			'mcp_adapter_default_server_config',
-			function ( $config ) {
-				$tools = array(
-					'mcp-adapter/discover-abilities',
-					'mcp-adapter/get-ability-info',
-					'mcp-adapter/execute-ability',
-					'mcp-adapter/batch-execute',
-				);
-				foreach ( wp_get_abilities() as $name => $ability ) {
-					// Discovery gate (XP5): show_in_rest with mcp.public fallback.
-					$is_public = false;
-					if ( method_exists( $ability, 'get_show_in_rest' ) ) {
-						$show_in_rest = $ability->get_show_in_rest();
-						if ( null !== $show_in_rest ) {
-							$is_public = (bool) $show_in_rest;
-						}
-					}
-					if ( ! $is_public ) {
-						$meta      = $ability->get_meta();
-						$is_public = (bool) ( $meta['mcp']['public'] ?? false );
-					}
-					if ( ! $is_public ) {
-						continue;
-					}
-					// Default type is 'tool'; skip resources/prompts.
-					$meta = $ability->get_meta();
-					$type = $meta['mcp']['type'] ?? 'tool';
-					if ( 'tool' !== $type ) {
-						continue;
-					}
-					$tools[] = $name;
-				}
-				$config['tools'] = $tools;
-				return $config;
-			},
+			array( \WickedEvolutions\McpAdapter\Servers\DefaultServerFactory::class, 'configure_public_tools' ),
 			10
 		);
 

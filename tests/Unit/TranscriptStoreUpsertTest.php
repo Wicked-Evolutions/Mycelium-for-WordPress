@@ -3,7 +3,7 @@
  * Unit Tests — Loop\TranscriptStore multi-run upsert (Stage A2 finding).
  *
  * The transcript slug is deliberately STABLE per engine session (one transcript
- * document per session; mycelium/chat/get-transcript reads by it) — but persist() called
+ * document per session; mycelium/chat-get-transcript reads by it) — but persist() called
  * Document::create unconditionally, and create rejects duplicate slugs. So the
  * SECOND run of a session (and every later one) silently dropped its transcript
  * (persist returned a WP_Error the caller discarded -> transcript_id null).
@@ -158,6 +158,10 @@ class TranscriptStoreUpsertTest extends TestCase {
 
 			public function get_col( $query ) {
 				return array();
+			}
+
+			public function query( $query ) {
+				return 1;
 			}
 		};
 	}

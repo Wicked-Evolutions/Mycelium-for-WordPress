@@ -2,13 +2,12 @@
 /**
  * Per-IP rate limiter for OAuth DCR and revocation endpoints.
  *
- * H-4: Atomic counters — non-atomic read-increment-write replaced with:
+ * H-4: Atomic admission counters:
  *   1. wp_cache_add + wp_cache_incr when an external object cache is available
  *      (Memcached/Redis: operations are atomic at the cache server level).
- *   2. get_site_transient / set_site_transient fallback for installs without
- *      an external cache. `site_transient` stores in the network sitemeta table
- *      on multisite, making the rate window network-wide rather than per-blog.
- *      Single-site installs behave identically to `transient` for this purpose.
+ *   2. A database advisory lock spanning both site-transient windows when no
+ *      external cache is available. Failure to acquire/release the lock or
+ *      persist either counter denies admission.
  *
  * Limits (H.3.3):
  *   DCR:    10/min, 100/hr per IP
@@ -40,6 +39,44 @@ final class RateLimiter {
 	// -------------------------------------------------------------------------
 	// DCR
 	// -------------------------------------------------------------------------
+
+	/**
+	 * Atomically consume one DCR admission from both rate windows.
+	 *
+	 * The returned retry value matches check_dcr(): 60 for the minute window
+	 * (and fail-closed infrastructure errors), 3600 for the hour window.
+	 *
+	 * @return true|int True when admitted; seconds for Retry-After otherwise.
+	 */
+	public static function admit_dcr( string $ip ): true|int {
+		$key_min = 'abilities_oauth_dcr_rpm_' . md5( $ip );
+		$key_hr  = 'abilities_oauth_dcr_rph_' . md5( $ip );
+
+		if ( wp_using_ext_object_cache() ) {
+			$count_min = self::cache_increment( $key_min, 60 );
+			if ( null === $count_min || $count_min > self::LIMIT_PER_MINUTE ) {
+				return 60;
+			}
+
+			$count_hr = self::cache_increment( $key_hr, 3600 );
+			if ( null === $count_hr ) {
+				return 60;
+			}
+			if ( $count_hr > self::LIMIT_PER_HOUR ) {
+				return 3600;
+			}
+
+			return true;
+		}
+
+		return self::admit_with_site_transient_lock(
+			$key_min,
+			$key_hr,
+			self::LIMIT_PER_MINUTE,
+			self::LIMIT_PER_HOUR,
+			'dcr'
+		);
+	}
 
 	/**
 	 * Check whether the given IP is within rate limits for DCR.
@@ -80,6 +117,41 @@ final class RateLimiter {
 	// -------------------------------------------------------------------------
 	// Revocation (M-7)
 	// -------------------------------------------------------------------------
+
+	/**
+	 * Atomically consume one revocation admission from both rate windows.
+	 *
+	 * @return true|int True when admitted; seconds for Retry-After otherwise.
+	 */
+	public static function admit_revoke( string $ip ): true|int {
+		$key_min = 'abilities_oauth_rev_rpm_' . md5( $ip );
+		$key_hr  = 'abilities_oauth_rev_rph_' . md5( $ip );
+
+		if ( wp_using_ext_object_cache() ) {
+			$count_min = self::cache_increment( $key_min, 60 );
+			if ( null === $count_min || $count_min > self::REVOKE_LIMIT_PER_MINUTE ) {
+				return 60;
+			}
+
+			$count_hr = self::cache_increment( $key_hr, 3600 );
+			if ( null === $count_hr ) {
+				return 60;
+			}
+			if ( $count_hr > self::REVOKE_LIMIT_PER_HOUR ) {
+				return 3600;
+			}
+
+			return true;
+		}
+
+		return self::admit_with_site_transient_lock(
+			$key_min,
+			$key_hr,
+			self::REVOKE_LIMIT_PER_MINUTE,
+			self::REVOKE_LIMIT_PER_HOUR,
+			'revoke'
+		);
+	}
 
 	/**
 	 * Check whether the given IP is within rate limits for the revoke endpoint (M-7).
@@ -174,5 +246,80 @@ final class RateLimiter {
 		// Site-transient fallback: network-wide on multisite.
 		$current = (int) \get_site_transient( $key );
 		\set_site_transient( $key, $current + 1, $ttl );
+	}
+
+	/** Atomic cache initialise-or-increment. Null means the backend failed. */
+	private static function cache_increment( string $key, int $ttl ): ?int {
+		if ( \wp_cache_add( $key, 1, 'oauth_rate', $ttl ) ) {
+			return 1;
+		}
+		$value = \wp_cache_incr( $key, 1, 'oauth_rate' );
+		return is_int( $value ) ? $value : null;
+	}
+
+	/**
+	 * Serialize the minute/hour read-check-write cycle under one DB lock.
+	 *
+	 * @return true|int
+	 */
+	private static function admit_with_site_transient_lock(
+		string $key_min,
+		string $key_hr,
+		int $limit_min,
+		int $limit_hr,
+		string $lock_scope
+	): true|int {
+		global $wpdb;
+
+		if (
+			! is_object( $wpdb )
+			|| ! is_callable( array( $wpdb, 'prepare' ) )
+			|| ! is_callable( array( $wpdb, 'get_var' ) )
+		) {
+			return 60;
+		}
+
+		$lock_name = 'mycelium_' . $lock_scope . '_' . substr( hash( 'sha256', $key_min . '|' . $key_hr ), 0, 40 );
+		try {
+			$acquire = $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 1 );
+			if ( ! is_string( $acquire ) || '1' !== (string) $wpdb->get_var( $acquire ) ) {
+				return 60;
+			}
+		} catch ( \Throwable $e ) {
+			return 60;
+		}
+
+		$result = 60;
+		try {
+			$count_min = (int) \get_site_transient( $key_min );
+			if ( $count_min >= $limit_min ) {
+				$result = 60;
+			} else {
+				$count_hr = (int) \get_site_transient( $key_hr );
+				if ( $count_hr >= $limit_hr ) {
+					$result = 3600;
+				} elseif (
+					! \set_site_transient( $key_min, $count_min + 1, 60 )
+					|| ! \set_site_transient( $key_hr, $count_hr + 1, 3600 )
+				) {
+					$result = 60;
+				} else {
+					$result = true;
+				}
+			}
+		} catch ( \Throwable $e ) {
+			$result = 60;
+		} finally {
+			try {
+				$release = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
+				if ( ! is_string( $release ) || '1' !== (string) $wpdb->get_var( $release ) ) {
+					$result = 60;
+				}
+			} catch ( \Throwable $e ) {
+				$result = 60;
+			}
+		}
+
+		return $result;
 	}
 }

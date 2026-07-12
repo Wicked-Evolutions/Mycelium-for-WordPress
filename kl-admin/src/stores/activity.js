@@ -54,9 +54,9 @@ export const useActivityStore = defineStore('activity', {
         if (this.filters.replaced_surface) params.replaced_surface = this.filters.replaced_surface
         if (this.filters.response_hash) params.response_hash = this.filters.response_hash
 
-        const data = await api.get('activity', params)
-        this.items = Array.isArray(data) ? data : (data.items || [])
-        this.total = Array.isArray(data) ? data.length : (data.total || 0)
+        const result = await api.getCollection('activity', params)
+        this.items = result.items
+        this.total = result.total
       } finally {
         this.loading = false
       }

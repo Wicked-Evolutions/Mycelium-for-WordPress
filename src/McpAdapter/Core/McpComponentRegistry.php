@@ -121,9 +121,9 @@ class McpComponentRegistry {
 				continue;
 			}
 
-			// Validate ability name format (2-4 segments: namespace/name).
+			// Validate the WordPress core namespace/name format.
 			if ( ! McpValidator::validate_ability_name( $tool_item ) ) {
-				$this->error_handler->log( "Invalid ability name format '{$tool_item}'. Expected 2-4 lowercase segments separated by forward slashes.", array( "RegisterAbilityAsMcpTool::{$tool_item}" ) );
+				$this->error_handler->log( "Invalid ability name format '{$tool_item}'. Expected exactly namespace/name using lowercase letters, numbers, and hyphens.", array( "RegisterAbilityAsMcpTool::{$tool_item}" ) );
 				continue;
 			}
 
@@ -300,9 +300,9 @@ class McpComponentRegistry {
 				continue;
 			}
 
-			// Validate ability name format (2-4 segments: namespace/name).
+			// Validate the WordPress core namespace/name format.
 			if ( ! McpValidator::validate_ability_name( $ability_name ) ) {
-				$this->error_handler->log( "Invalid ability name format '{$ability_name}'. Expected 2-4 lowercase segments separated by forward slashes.", array( "RegisterAbilityAsMcpResource::{$ability_name}" ) );
+				$this->error_handler->log( "Invalid ability name format '{$ability_name}'. Expected exactly namespace/name using lowercase letters, numbers, and hyphens.", array( "RegisterAbilityAsMcpResource::{$ability_name}" ) );
 				continue;
 			}
 
@@ -452,9 +452,9 @@ class McpComponentRegistry {
 					);
 				}
 			} else {
-				// Validate ability name format (2-4 segments: namespace/name).
+				// Validate the WordPress core namespace/name format.
 				if ( ! McpValidator::validate_ability_name( $prompt_item ) ) {
-					$this->error_handler->log( "Invalid ability name format '{$prompt_item}'. Expected 2-4 lowercase segments separated by forward slashes.", array( "RegisterAbilityAsMcpPrompt::{$prompt_item}" ) );
+					$this->error_handler->log( "Invalid ability name format '{$prompt_item}'. Expected exactly namespace/name using lowercase letters, numbers, and hyphens.", array( "RegisterAbilityAsMcpPrompt::{$prompt_item}" ) );
 					continue;
 				}
 

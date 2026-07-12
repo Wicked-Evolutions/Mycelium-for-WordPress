@@ -46,6 +46,12 @@ final class AuthorizationServer {
 
 	private static bool $booted = false;
 
+	/** Verified OAuth storage readiness for this request. */
+	private static ?bool $schema_ready = null;
+
+	/** Storage outage captured during determine_current_user for REST auth. */
+	private static ?\WP_Error $bearer_storage_error = null;
+
 	/** Register all WordPress hooks. Called once from the main plugin file. */
 	public static function boot(): void {
 		if ( self::$booted ) {
@@ -70,6 +76,9 @@ final class AuthorizationServer {
 
 		// Bearer token authentication (priority 20 — after WP core's auth).
 		add_filter( 'determine_current_user', [ self::class, 'authenticate_bearer' ], 20 );
+		// Run after core REST auth callbacks, which may be what first triggers
+		// determine_current_user and captures a bearer storage outage.
+		add_filter( 'rest_authentication_errors', [ self::class, 'rest_authentication_error' ], 1000 );
 
 		// #88: downgrade effective caps to the operator-selected role for the
 		// OAuth-bound user when the request carries a token issued from
@@ -93,52 +102,97 @@ final class AuthorizationServer {
 		AuthHeaderProbe::register();
 	}
 
-	/** Run DB migration if schema version has changed. */
-	public static function maybe_run_migration(): void {
+	/** Run the DB migration when its version or verified schema is stale. */
+	public static function maybe_run_migration(): bool {
+		self::$schema_ready = false;
 		$version_key = 'abilities_oauth_db_version';
 		// 1.0.0: initial four-table schema.
 		// 1.1.0: refresh replay blob columns (C-2).
 		// 1.2.0: selected_role on codes / access tokens / refresh tokens (#88).
 		$current = '1.2.0';
 
-		if ( get_option( $version_key ) === $current ) {
-			return;
+		try {
+			$stored_version = get_option( $version_key );
+		} catch ( \Throwable $e ) {
+			return self::migration_failure( 'version_read' );
 		}
 
-		self::run_migration();
-		update_option( $version_key, $current );
+		// The option is only a hint: an interrupted or externally damaged schema
+		// must still be repaired even when a previous request stored this version.
+		if ( $stored_version === $current ) {
+			$schema_current = self::schema_is_current();
+			if ( true === $schema_current ) {
+				self::$schema_ready = true;
+				return true;
+			}
+			if ( null === $schema_current ) {
+				return self::migration_failure( 'verification' );
+			}
+		}
+
+		if ( ! self::run_migration() ) {
+			return self::migration_failure( 'migration' );
+		}
+
+		if ( true !== self::schema_is_current() ) {
+			return self::migration_failure( 'verification' );
+		}
+
+		// Avoid treating update_option(false) as a failure when the current option
+		// was already present and this request only repaired damaged schema.
+		if ( $stored_version !== $current ) {
+			try {
+				if ( ! update_option( $version_key, $current ) ) {
+					return self::migration_failure( 'version_write' );
+				}
+			} catch ( \Throwable $e ) {
+				return self::migration_failure( 'version_write' );
+			}
+		}
+
+		self::$schema_ready = true;
+		return true;
 	}
 
 	/** Create or update the four kl_oauth_* tables via dbDelta(). Idempotent. */
-	public static function run_migration(): void {
+	public static function run_migration(): bool {
 		global $wpdb;
-		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
-		$charset = $wpdb->get_charset_collate();
-		$p       = $wpdb->prefix;
+		try {
+			// The namespaced function check is a narrow test seam; production loads
+			// WordPress's global dbDelta implementation from upgrade.php.
+			if ( ! function_exists( __NAMESPACE__ . '\\dbDelta' ) && ! function_exists( 'dbDelta' ) ) {
+				require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+			}
+			if ( ! function_exists( __NAMESPACE__ . '\\dbDelta' ) && ! function_exists( 'dbDelta' ) ) {
+				return false;
+			}
 
-		dbDelta( "CREATE TABLE `{$p}kl_oauth_clients` (
+			$charset = $wpdb->get_charset_collate();
+			$p       = $wpdb->prefix;
+
+			$queries = [ "CREATE TABLE `{$p}kl_oauth_clients` (
 			id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			client_id        VARCHAR(128)    NOT NULL,
 			client_name      VARCHAR(255)    NOT NULL DEFAULT '',
 			redirect_uris    TEXT            NOT NULL,
 			software_id      VARCHAR(128)    NOT NULL DEFAULT '',
 			software_version VARCHAR(32)     NOT NULL DEFAULT '',
-			scopes           TEXT            NOT NULL DEFAULT '',
+			scopes           TEXT            NOT NULL,
 			registered_ip    VARCHAR(45)     NOT NULL DEFAULT '',
 			registered_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
 			revoked_at       DATETIME                 DEFAULT NULL,
 			PRIMARY KEY (id),
 			UNIQUE KEY client_id (client_id)
-		) {$charset} ENGINE=InnoDB;" );
+		) {$charset} ENGINE=InnoDB;",
 
-		dbDelta( "CREATE TABLE `{$p}kl_oauth_codes` (
+		"CREATE TABLE `{$p}kl_oauth_codes` (
 			id                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			code_hash             VARCHAR(64)     NOT NULL,
 			client_id             VARCHAR(128)    NOT NULL,
 			user_id               BIGINT UNSIGNED NOT NULL,
 			redirect_uri          VARCHAR(2048)   NOT NULL DEFAULT '',
-			scope                 TEXT            NOT NULL DEFAULT '',
+			scope                 TEXT            NOT NULL,
 			resource              VARCHAR(2048)   NOT NULL DEFAULT '',
 			code_challenge        VARCHAR(128)    NOT NULL,
 			code_challenge_method VARCHAR(8)      NOT NULL DEFAULT 'S256',
@@ -149,14 +203,14 @@ final class AuthorizationServer {
 			PRIMARY KEY (id),
 			UNIQUE KEY code_hash (code_hash),
 			KEY client_id (client_id)
-		) {$charset} ENGINE=InnoDB;" );
+		) {$charset} ENGINE=InnoDB;",
 
-		dbDelta( "CREATE TABLE `{$p}kl_oauth_tokens` (
+		"CREATE TABLE `{$p}kl_oauth_tokens` (
 			id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			token_hash    VARCHAR(64)     NOT NULL,
 			client_id     VARCHAR(128)    NOT NULL,
 			user_id       BIGINT UNSIGNED NOT NULL,
-			scope         TEXT            NOT NULL DEFAULT '',
+			scope         TEXT            NOT NULL,
 			resource      VARCHAR(2048)   NOT NULL DEFAULT '',
 			token_type    VARCHAR(16)     NOT NULL DEFAULT 'Bearer',
 			selected_role VARCHAR(64)     NOT NULL DEFAULT '',
@@ -167,15 +221,15 @@ final class AuthorizationServer {
 			PRIMARY KEY (id),
 			UNIQUE KEY token_hash (token_hash),
 			KEY client_id (client_id)
-		) {$charset} ENGINE=InnoDB;" );
+		) {$charset} ENGINE=InnoDB;",
 
-		dbDelta( "CREATE TABLE `{$p}kl_oauth_refresh_tokens` (
+		"CREATE TABLE `{$p}kl_oauth_refresh_tokens` (
 			id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
 			token_hash       VARCHAR(64)     NOT NULL,
 			access_token_id  BIGINT UNSIGNED NOT NULL,
 			client_id        VARCHAR(128)    NOT NULL,
 			user_id          BIGINT UNSIGNED NOT NULL,
-			scope            TEXT            NOT NULL DEFAULT '',
+			scope            TEXT            NOT NULL,
 			resource         VARCHAR(2048)   NOT NULL DEFAULT '',
 			family_id        VARCHAR(64)     NOT NULL,
 			selected_role    VARCHAR(64)     NOT NULL DEFAULT '',
@@ -190,7 +244,332 @@ final class AuthorizationServer {
 			UNIQUE KEY token_hash (token_hash),
 			KEY client_id (client_id),
 			KEY family_id_revoked (family_id, revoked)
-		) {$charset} ENGINE=InnoDB;" );
+		) {$charset} ENGINE=InnoDB;" ];
+
+			foreach ( $queries as $query ) {
+				$result = dbDelta( $query );
+				if ( false === $result || self::wpdb_has_error() ) {
+					return false;
+				}
+			}
+
+			return self::repair_table_engines();
+		} catch ( \Throwable $e ) {
+			return false;
+		}
+	}
+
+	/** Ensure existing OAuth tables use the transactional engine required by token rotation. */
+	private static function repair_table_engines(): bool {
+		global $wpdb;
+
+		foreach ( array_keys( self::required_schema() ) as $table ) {
+			try {
+				$status_query = $wpdb->prepare( 'SHOW TABLE STATUS WHERE Name = %s', $table );
+				if ( ! is_string( $status_query ) ) {
+					return false;
+				}
+
+				$status = $wpdb->get_row( $status_query );
+				if ( self::wpdb_has_error() ) {
+					return false;
+				}
+				if ( ! is_object( $status ) && ! is_array( $status ) ) {
+					continue;
+				}
+
+				$engine = self::row_value( $status, 'Engine' );
+				if ( is_string( $engine ) && 0 === strcasecmp( $engine, 'InnoDB' ) ) {
+					continue;
+				}
+
+				$table_identifier = str_replace( '`', '``', $table );
+				$result           = $wpdb->query( "ALTER TABLE `{$table_identifier}` ENGINE=InnoDB" );
+				if ( false === $result || self::wpdb_has_error() ) {
+					return false;
+				}
+			} catch ( \Throwable $e ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Verify every table, current schema column, and transactional engine.
+	 *
+	 * @return bool|null True when complete, false when incomplete, null on a query failure.
+	 */
+	private static function schema_is_current(): ?bool {
+		global $wpdb;
+
+		foreach ( self::required_schema() as $table => $requirements ) {
+			try {
+				$status_query = $wpdb->prepare( 'SHOW TABLE STATUS WHERE Name = %s', $table );
+				if ( ! is_string( $status_query ) ) {
+					return null;
+				}
+
+				$status = $wpdb->get_row( $status_query );
+				if ( self::wpdb_has_error() ) {
+					return null;
+				}
+				if ( ! is_object( $status ) && ! is_array( $status ) ) {
+					return false;
+				}
+
+				$engine = self::row_value( $status, 'Engine' );
+				if ( ! is_string( $engine ) || 0 !== strcasecmp( $engine, 'InnoDB' ) ) {
+					return false;
+				}
+
+				$table_identifier = str_replace( '`', '``', $table );
+				$column_rows       = $wpdb->get_results( "SHOW FULL COLUMNS FROM `{$table_identifier}`" );
+				if ( self::wpdb_has_error() ) {
+					return null;
+				}
+				if ( ! is_array( $column_rows ) ) {
+					return false;
+				}
+
+				$actual_columns = [];
+				foreach ( $column_rows as $column_row ) {
+					$field = self::row_value( $column_row, 'Field' );
+					if ( is_string( $field ) ) {
+						$actual_columns[ $field ] = $column_row;
+					}
+				}
+
+				foreach ( $requirements['columns'] as $field => $column_requirement ) {
+					if ( ! isset( $actual_columns[ $field ] )
+						|| ! self::column_matches( $actual_columns[ $field ], $column_requirement ) ) {
+						return false;
+					}
+				}
+
+				$index_rows = $wpdb->get_results( "SHOW INDEX FROM `{$table_identifier}`" );
+				if ( self::wpdb_has_error() ) {
+					return null;
+				}
+				if ( ! is_array( $index_rows )
+					|| ! self::indexes_match( $index_rows, $requirements['indexes'] ) ) {
+					return false;
+				}
+			} catch ( \Throwable $e ) {
+				return null;
+			}
+		}
+
+		return true;
+	}
+
+	/** Current OAuth schema postconditions keyed by prefixed table name. */
+	private static function required_schema(): array {
+		global $wpdb;
+
+		$p = $wpdb->prefix;
+		$id = [
+			'type'  => '/^bigint(?:\(\d+\))? unsigned$/',
+			'null'  => 'NO',
+			'extra' => 'auto_increment',
+		];
+		$bigint = [ 'type' => '/^bigint(?:\(\d+\))? unsigned$/', 'null' => 'NO' ];
+		$datetime = [ 'type' => '/^datetime$/', 'null' => 'NO' ];
+		$nullable_datetime = [ 'type' => '/^datetime$/', 'null' => 'YES', 'default' => null ];
+		$text = [ 'type' => '/^text$/', 'null' => 'NO' ];
+		$default_text = $text;
+		$flag = [ 'type' => '/^tinyint(?:\(1\))?$/', 'null' => 'NO', 'default' => '0' ];
+		$primary = [ 'unique' => true, 'columns' => [ 'id' ] ];
+
+		return [
+			"{$p}kl_oauth_clients" => [
+				'columns' => [
+					'id'               => $id,
+					'client_id'        => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
+					'client_name'      => [ 'type' => '/^varchar\(255\)$/', 'null' => 'NO', 'default' => '' ],
+					'redirect_uris'    => $text,
+					'software_id'      => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO', 'default' => '' ],
+					'software_version' => [ 'type' => '/^varchar\(32\)$/', 'null' => 'NO', 'default' => '' ],
+					'scopes'           => $default_text,
+					'registered_ip'    => [ 'type' => '/^varchar\(45\)$/', 'null' => 'NO', 'default' => '' ],
+					'registered_at'    => [ 'type' => '/^datetime$/', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP' ],
+					'revoked_at'       => $nullable_datetime,
+				],
+				'indexes' => [
+					'PRIMARY'   => $primary,
+					'client_id' => [ 'unique' => true, 'columns' => [ 'client_id' ] ],
+				],
+			],
+			"{$p}kl_oauth_codes" => [
+				'columns' => [
+					'id'                    => $id,
+					'code_hash'             => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO' ],
+					'client_id'             => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
+					'user_id'               => $bigint,
+					'redirect_uri'          => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
+					'scope'                 => $default_text,
+					'resource'              => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
+					'code_challenge'        => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
+					'code_challenge_method' => [ 'type' => '/^varchar\(8\)$/', 'null' => 'NO', 'default' => 'S256' ],
+					'selected_role'         => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'expires_at'            => $datetime,
+					'used'                  => $flag,
+					'created_at'            => [ 'type' => '/^datetime$/', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP' ],
+				],
+				'indexes' => [
+					'PRIMARY'   => $primary,
+					'code_hash' => [ 'unique' => true, 'columns' => [ 'code_hash' ] ],
+					'client_id' => [ 'unique' => false, 'columns' => [ 'client_id' ] ],
+				],
+			],
+			"{$p}kl_oauth_tokens" => [
+				'columns' => [
+					'id'            => $id,
+					'token_hash'    => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO' ],
+					'client_id'     => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
+					'user_id'       => $bigint,
+					'scope'         => $default_text,
+					'resource'      => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
+					'token_type'    => [ 'type' => '/^varchar\(16\)$/', 'null' => 'NO', 'default' => 'Bearer' ],
+					'selected_role' => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'expires_at'    => $datetime,
+					'revoked'       => $flag,
+					'last_used_at'  => $nullable_datetime,
+					'created_at'    => [ 'type' => '/^datetime$/', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP' ],
+				],
+				'indexes' => [
+					'PRIMARY'    => $primary,
+					'token_hash' => [ 'unique' => true, 'columns' => [ 'token_hash' ] ],
+					'client_id'  => [ 'unique' => false, 'columns' => [ 'client_id' ] ],
+				],
+			],
+			"{$p}kl_oauth_refresh_tokens" => [
+				'columns' => [
+					'id'              => $id,
+					'token_hash'      => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO' ],
+					'access_token_id' => $bigint,
+					'client_id'       => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
+					'user_id'         => $bigint,
+					'scope'           => $default_text,
+					'resource'        => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
+					'family_id'       => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO' ],
+					'selected_role'   => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'expires_at'      => $datetime,
+					'revoked'         => $flag,
+					'rotated_at'      => $nullable_datetime,
+					'rotated_to_hash' => [ 'type' => '/^varchar\(64\)$/', 'null' => 'YES', 'default' => null ],
+					'replay_blob'     => [ 'type' => '/^longblob$/', 'null' => 'YES', 'default' => null ],
+					'replay_blob_iv'  => [ 'type' => '/^varchar\(32\)$/', 'null' => 'YES', 'default' => null ],
+					'created_at'      => [ 'type' => '/^datetime$/', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP' ],
+				],
+				'indexes' => [
+					'PRIMARY'           => $primary,
+					'token_hash'        => [ 'unique' => true, 'columns' => [ 'token_hash' ] ],
+					'client_id'         => [ 'unique' => false, 'columns' => [ 'client_id' ] ],
+					'family_id_revoked' => [ 'unique' => false, 'columns' => [ 'family_id', 'revoked' ] ],
+				],
+			],
+		];
+	}
+
+	/** Verify a SHOW FULL COLUMNS row against its type/null/default/extra contract. */
+	private static function column_matches( mixed $row, array $requirement ): bool {
+		$type = strtolower( trim( (string) self::row_value( $row, 'Type' ) ) );
+		if ( 1 !== preg_match( $requirement['type'], $type )
+			|| strtoupper( (string) self::row_value( $row, 'Null' ) ) !== $requirement['null'] ) {
+			return false;
+		}
+
+		if ( isset( $requirement['extra'] )
+			&& false === stripos( (string) self::row_value( $row, 'Extra' ), $requirement['extra'] ) ) {
+			return false;
+		}
+
+		if ( array_key_exists( 'default', $requirement ) ) {
+			$actual   = self::normalize_schema_default( self::row_value( $row, 'Default' ) );
+			$expected = self::normalize_schema_default( $requirement['default'] );
+			if ( $actual !== $expected ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/** Verify required named indexes, uniqueness, column order, and full-column coverage. */
+	private static function indexes_match( array $rows, array $requirements ): bool {
+		$actual = [];
+		foreach ( $rows as $row ) {
+			$name   = self::row_value( $row, 'Key_name' );
+			$column = self::row_value( $row, 'Column_name' );
+			$seq    = (int) self::row_value( $row, 'Seq_in_index' );
+			if ( ! is_string( $name ) || ! is_string( $column ) || $seq < 1 ) {
+				return false;
+			}
+			$actual[ $name ]['unique'] = 0 === (int) self::row_value( $row, 'Non_unique' );
+			$actual[ $name ]['columns'][ $seq ] = $column;
+			if ( null !== self::row_value( $row, 'Sub_part' ) ) {
+				$actual[ $name ]['partial'] = true;
+			}
+		}
+
+		foreach ( $requirements as $name => $requirement ) {
+			if ( ! isset( $actual[ $name ] ) || ! empty( $actual[ $name ]['partial'] ) ) {
+				return false;
+			}
+			ksort( $actual[ $name ]['columns'] );
+			if ( $actual[ $name ]['unique'] !== $requirement['unique']
+				|| array_values( $actual[ $name ]['columns'] ) !== $requirement['columns'] ) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	/** Normalize cross-MySQL/MariaDB representations of schema defaults. */
+	private static function normalize_schema_default( mixed $value ): mixed {
+		if ( ! is_string( $value ) ) {
+			return $value;
+		}
+		$value = trim( $value );
+		// MariaDB reports TEXT defaults as SQL literals (for example, "''"),
+		// while VARCHAR defaults are returned as their unquoted value.
+		if ( strlen( $value ) >= 2 && "'" === $value[0] && "'" === $value[ strlen( $value ) - 1 ] ) {
+			$value = str_replace( "''", "'", substr( $value, 1, -1 ) );
+		}
+		$value = strtoupper( $value );
+		return 'CURRENT_TIMESTAMP()' === $value ? 'CURRENT_TIMESTAMP' : $value;
+	}
+
+	/** Read a case-sensitive database metadata field from object or array rows. */
+	private static function row_value( mixed $row, string $field ): mixed {
+		if ( is_object( $row ) ) {
+			return $row->{$field} ?? null;
+		}
+
+		return is_array( $row ) ? ( $row[ $field ] ?? null ) : null;
+	}
+
+	/** Whether the most recent wpdb operation reported an error. */
+	private static function wpdb_has_error(): bool {
+		global $wpdb;
+
+		return isset( $wpdb->last_error ) && '' !== trim( (string) $wpdb->last_error );
+	}
+
+	/** Emit a metadata-only migration failure event when the helper is available. */
+	private static function migration_failure( string $stage ): bool {
+		try {
+			if ( function_exists( 'oauth_log_boundary' ) ) {
+				\oauth_log_boundary( 'boundary.oauth_migration_failed', [ 'stage' => $stage ] );
+			}
+		} catch ( \Throwable $e ) {
+			// A diagnostic listener must not mask the retryable migration result.
+		}
+
+		return false;
 	}
 
 	/**
@@ -208,6 +587,9 @@ final class AuthorizationServer {
 	 *   handlers run with the subsite already bootstrapped.
 	 */
 	public static function intercept_pre_wp_routes(): void {
+		if ( false === self::$schema_ready && self::is_well_known_or_oauth_path() ) {
+			self::render_schema_unavailable();
+		}
 		$host = $_SERVER['HTTP_HOST'] ?? '';
 		if ( ! OAuthHostAllowlist::is_allowed( $host ) ) {
 			// Unknown host — log and 404. Do not serve OAuth metadata.
@@ -245,8 +627,38 @@ final class AuthorizationServer {
 			// in /oauth/authorize and pass the leading prefix (or null for
 			// root) into the authorize handler so self-post / login-redirect
 			// / resource-indicator URLs match what discovery promised.
-			AuthorizeEndpoint::dispatch( self::extract_authorize_path_prefix( $path ) );
+			try {
+				AuthorizeEndpoint::dispatch( self::extract_authorize_path_prefix( $path ) );
+			} catch ( OAuthStorageException $e ) {
+				self::render_authorize_storage_failure( $e );
+			}
 		}
+	}
+
+	/** Render a non-redirecting server failure when authorize validation storage is unavailable. */
+	private static function render_authorize_storage_failure( OAuthStorageException $error ): never {
+		\oauth_log_boundary( 'boundary.oauth_authorize_storage_failed', [
+			'operation' => $error->operation,
+			'ip'        => \oauth_client_ip(),
+		] );
+		status_header( 503 );
+		header( 'Content-Type: text/html; charset=utf-8' );
+		header( 'Cache-Control: no-store, no-cache, max-age=0' );
+		header( 'Retry-After: 30' );
+		echo '<!doctype html><html><head><meta charset="utf-8"><title>Authorization unavailable</title></head>';
+		echo '<body><h1>Authorization temporarily unavailable</h1><p>Please try again shortly.</p></body></html>';
+		exit;
+	}
+
+	/** Fail closed when the verified OAuth schema is unavailable. */
+	private static function render_schema_unavailable(): never {
+		\oauth_log_boundary( 'boundary.oauth_schema_unavailable', [] );
+		status_header( 503 );
+		header( 'Content-Type: text/plain; charset=utf-8' );
+		header( 'Cache-Control: no-store, no-cache, max-age=0' );
+		header( 'Retry-After: 30' );
+		echo 'OAuth storage is temporarily unavailable.';
+		exit;
 	}
 
 	/**
@@ -319,7 +731,9 @@ final class AuthorizationServer {
 		if ( ! is_string( $path ) ) {
 			return false;
 		}
-		return str_starts_with( $path, '/.well-known/' ) || str_starts_with( $path, '/oauth/' );
+		return str_starts_with( $path, '/.well-known/' )
+			|| str_starts_with( $path, '/oauth/' )
+			|| str_ends_with( $path, '/oauth/authorize' );
 	}
 
 	/** Register REST routes for DCR, token, revoke. */
@@ -382,6 +796,13 @@ final class AuthorizationServer {
 	 * @return true|\WP_Error
 	 */
 	public static function rest_host_allowlist_gate() {
+		if ( false === self::$schema_ready ) {
+			return new \WP_Error(
+				'oauth_storage_unavailable',
+				'OAuth storage is temporarily unavailable.',
+				[ 'status' => 503 ]
+			);
+		}
 		$host = $_SERVER['HTTP_HOST'] ?? '';
 		if ( OAuthHostAllowlist::is_allowed( $host ) ) {
 			return true;
@@ -441,6 +862,14 @@ final class AuthorizationServer {
 		if ( ! \oauth_is_mcp_resource_request() ) {
 			return $user_id;
 		}
+		if ( false === self::$schema_ready ) {
+			self::$bearer_storage_error = new \WP_Error(
+				'oauth_authentication_unavailable',
+				'Authentication is temporarily unavailable.',
+				[ 'status' => 503 ]
+			);
+			return $user_id;
+		}
 
 		if ( ! $auth_header || ! str_starts_with( $auth_header, 'Bearer ' ) ) {
 			// C-3: RFC 6750 §3 — every 401 from the protected resource must carry a
@@ -460,7 +889,20 @@ final class AuthorizationServer {
 			return $user_id;
 		}
 
-		$row = TokenStore::lookup_access_token( $bearer_token );
+		try {
+			$row = TokenStore::lookup_access_token( $bearer_token );
+		} catch ( OAuthStorageException $e ) {
+			self::$bearer_storage_error = new \WP_Error(
+				'oauth_authentication_unavailable',
+				'Authentication is temporarily unavailable.',
+				[ 'status' => 503 ]
+			);
+			\oauth_log_boundary( 'boundary.oauth_bearer_storage_failed', [
+				'operation' => $e->operation,
+				'ip'        => \oauth_client_ip(),
+			] );
+			return $user_id;
+		}
 
 		if ( ! $row ) {
 			// Token not found — set WWW-Authenticate for discovery (H.2.7).
@@ -518,6 +960,17 @@ final class AuthorizationServer {
 		] );
 
 		return (int) $row->user_id;
+	}
+
+	/** Translate a bearer lookup outage into WordPress's REST authentication error path. */
+	public static function rest_authentication_error( mixed $result ): mixed {
+		if ( null === self::$bearer_storage_error ) {
+			return $result;
+		}
+
+		$error = self::$bearer_storage_error;
+		self::$bearer_storage_error = null;
+		return $error;
 	}
 
 	/**

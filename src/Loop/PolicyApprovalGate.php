@@ -89,6 +89,10 @@ final class PolicyApprovalGate implements ApprovalGate {
 
 		// 1. Remembered DENY wins, always — checked before everything.
 		$remembered = $this->grants->decision_for( $agent_slug, $call->ability );
+		if ( is_wp_error( $remembered ) ) {
+			$this->last = array( 'reason' => 'control_store_unreadable', 'detail' => $remembered->get_error_code() );
+			return self::DENY;
+		}
 		if ( GrantStore::DENY === $remembered ) {
 			$this->last = array( 'reason' => 'remembered_deny', 'detail' => $call->ability );
 			return self::DENY;
@@ -96,6 +100,10 @@ final class PolicyApprovalGate implements ApprovalGate {
 
 		// 2. Precondition: an unsatisfied "X requires Y earlier" rule => DENY.
 		$requirement = $this->preconditions->requirement_for( $agent_slug, $call->ability, $executed );
+		if ( is_wp_error( $requirement ) ) {
+			$this->last = array( 'reason' => 'control_store_unreadable', 'detail' => $requirement->get_error_code() );
+			return self::DENY;
+		}
 		if ( null !== $requirement ) {
 			$this->last = array(
 				'reason' => 'precondition_unmet',

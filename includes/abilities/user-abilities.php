@@ -231,15 +231,34 @@ add_action( 'wp_abilities_api_init', function() {
 			'email'    => array( 'type' => 'string' ),
 			'role'     => array( 'type' => 'string' ),
 		) ),
-		'annotations' => array( 'readonly' => false, 'destructive' => false, 'idempotent' => false ),
+		'annotations' => array( 'readonly' => false, 'destructive' => true, 'idempotent' => false ),
 		'callback' => function( $input ) {
-			$role = $input['role'] ?? 'subscriber';
+			$role_requested = array_key_exists( 'role', $input );
+			if ( $role_requested && ! current_user_can( 'promote_users' ) ) {
+				return new WP_Error(
+					'rest_cannot_edit_roles',
+					'You do not have permission to assign a role to the new user.',
+					array( 'status' => 403 )
+				);
+			}
+			if ( $role_requested && ! is_string( $input['role'] ) ) {
+				return new WP_Error( 'ability_invalid_input', 'Role must be a role slug string.' );
+			}
+
+			$role = $role_requested ? sanitize_key( $input['role'] ) : 'subscriber';
+			if ( '' === $role ) {
+				return new WP_Error( 'ability_invalid_input', 'Role must be a non-empty role slug.' );
+			}
 			if ( ! function_exists( 'get_editable_roles' ) ) {
 				require_once ABSPATH . 'wp-admin/includes/user.php';
 			}
 			$editable_roles = get_editable_roles();
 			if ( ! isset( $editable_roles[ $role ] ) ) {
-				return new WP_Error( 'rest_forbidden', "You cannot assign the role \"{$role}\"." );
+				return new WP_Error(
+					'rest_forbidden',
+					"You cannot assign the role \"{$role}\".",
+					array( 'status' => 403 )
+				);
 			}
 			$userdata = array(
 				'user_login' => sanitize_user( $input['username'] ),

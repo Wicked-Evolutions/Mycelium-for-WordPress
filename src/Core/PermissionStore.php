@@ -51,6 +51,7 @@
 namespace WickedEvolutions\Mycelium\Core;
 
 use WickedEvolutions\Mycelium\Loop\ScopeMatcher;
+use WickedEvolutions\Mycelium\Loop\AbilityName;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -89,6 +90,12 @@ class PermissionStore {
 
 	/** @var array|null Memoised defaults (derived from the registry once). */
 	private $defaults = null;
+
+	/** @var bool Whether the memoised option came from trusted storage. */
+	private $storage_trusted = false;
+
+	/** @var bool Whether option I/O failed during this request. */
+	private $storage_faulted = false;
 
 	/**
 	 * @param ModuleRegistry $registry The shared registry (manifests = one source).
@@ -156,17 +163,27 @@ class PermissionStore {
 		if ( null !== $this->resolved ) {
 			return $this->resolved;
 		}
+		if ( $this->storage_faulted ) {
+			$this->resolved = $this->deny_all_permissions();
+			return $this->resolved;
+		}
 
 		$defaults = $this->default_permissions();
 		$stored   = $this->get_option();
 		if ( false === $stored ) {
-			// Fresh install: persist the full defaults so the store is explicit.
-			$this->update_option( $defaults );
-			$stored = $defaults;
+			// add_option() is atomic: success proves this request created the store;
+			// failure may be a race or a storage failure, so always verify by reread.
+			$this->add_option( $defaults );
+			$stored = $this->get_option();
 		}
-		if ( ! is_array( $stored ) ) {
-			$stored = $defaults;
+
+		$stored = $this->normalize_stored_permissions( $stored );
+		if ( null === $stored ) {
+			$this->storage_trusted = false;
+			$this->resolved        = $this->deny_all_permissions();
+			return $this->resolved;
 		}
+		$this->storage_trusted = true;
 
 		// Merge each known module's stored perms over its defaults (a stored module
 		// missing an op key falls back to the default for that op). `_overrides` is
@@ -192,10 +209,13 @@ class PermissionStore {
 	 */
 	public function module_permissions( $module ) {
 		$resolved = $this->resolved();
-		$defaults = $this->default_permissions();
-		$module_default = $defaults[ $module ] ?? array( 'read' => true );
-		$module_saved   = ( isset( $resolved[ $module ] ) && is_array( $resolved[ $module ] ) ) ? $resolved[ $module ] : array();
-		return array_merge( $module_default, $module_saved );
+		if ( ! $this->storage_trusted ) {
+			return array( 'read' => false, 'write' => false, 'delete' => false );
+		}
+
+		return ( isset( $resolved[ $module ] ) && is_array( $resolved[ $module ] ) )
+			? $resolved[ $module ]
+			: array( 'read' => false, 'write' => false, 'delete' => false );
 	}
 
 	/**
@@ -232,10 +252,17 @@ class PermissionStore {
 	 */
 	public function is_ability_enabled( $ability_name, $module, $op ) {
 		$resolved  = $this->resolved();
+		if ( ! $this->storage_trusted ) {
+			return false;
+		}
 		$overrides = ( isset( $resolved['_overrides'] ) && is_array( $resolved['_overrides'] ) ) ? $resolved['_overrides'] : array();
 
-		if ( array_key_exists( $ability_name, $overrides ) ) {
-			return ! empty( $overrides[ $ability_name ] );
+		$canonical = AbilityName::canonical( $ability_name );
+		$keys      = array_unique( array( (string) $ability_name, $canonical, AbilityName::legacy( $canonical ) ) );
+		foreach ( $keys as $key ) {
+			if ( array_key_exists( $key, $overrides ) ) {
+				return ! empty( $overrides[ $key ] );
+			}
 		}
 
 		return $this->can( $module, $op );
@@ -277,8 +304,8 @@ class PermissionStore {
 		}
 
 		// Per-ability overrides — scoped to the submitted modules. Prefer the
-		// live registered ability category as the oracle (native Mycelium slugs are
-		// three-segment: mycelium/skills/create has category `skills`, not category
+		// live registered ability category as the oracle (native Mycelium slugs use
+		// the mycelium namespace: mycelium/skills-create has category `skills`, not
 		// `mycelium`). Fall back to the legacy first segment only when no live
 		// ability map is available.
 		$category_to_module = $this->category_to_module_map();
@@ -306,6 +333,7 @@ class PermissionStore {
 				if ( '' === $ability_name ) {
 					continue;
 				}
+				$ability_name = AbilityName::canonical( $ability_name );
 				$module = $this->module_for_ability( $ability_name, $category_to_module, $ability_to_module );
 				if ( ! $module || ! isset( $submitted[ $module ] ) ) {
 					continue;
@@ -365,7 +393,7 @@ class PermissionStore {
 		$out = array();
 		foreach ( ScopeMatcher::build_live_category_map() as $ability_slug => $category ) {
 			if ( isset( $category_to_module[ $category ] ) ) {
-				$out[ (string) $ability_slug ] = $category_to_module[ $category ];
+				$out[ AbilityName::canonical( $ability_slug ) ] = $category_to_module[ $category ];
 			}
 		}
 		return $out;
@@ -380,13 +408,18 @@ class PermissionStore {
 	 * @return string|null
 	 */
 	private function module_for_ability( $ability_name, array $category_to_module, array $ability_to_module ) {
+		$ability_name = AbilityName::canonical( $ability_name );
 		if ( isset( $ability_to_module[ $ability_name ] ) ) {
 			return $ability_to_module[ $ability_name ];
 		}
 
 		$parts = explode( '/', (string) $ability_name );
-		if ( 'mycelium' === ( $parts[0] ?? '' ) && isset( $parts[1] ) && isset( $category_to_module[ $parts[1] ] ) ) {
-			return $category_to_module[ $parts[1] ];
+		if ( 'mycelium' === ( $parts[0] ?? '' ) && isset( $parts[1] ) ) {
+			foreach ( $category_to_module as $category => $module ) {
+				if ( $parts[1] === $category || 0 === strpos( $parts[1], $category . '-' ) ) {
+					return $module;
+				}
+			}
 		}
 		return $category_to_module[ $parts[0] ] ?? null;
 	}
@@ -399,6 +432,79 @@ class PermissionStore {
 	public function flush_cache() {
 		$this->resolved = null;
 		$this->defaults = null;
+		$this->storage_trusted = false;
+	}
+
+	/**
+	 * Validate and normalize a persisted option without widening permissions.
+	 *
+	 * Partial module maps are retained for backward compatibility. Boolean-like
+	 * values written by older WordPress forms are normalized. Stale module keys
+	 * remain valid for upgrades but are ignored during resolution; malformed module
+	 * maps, operation values, and overrides make the store untrusted.
+	 *
+	 * @param mixed $stored Raw option value.
+	 * @return array|null
+	 */
+	private function normalize_stored_permissions( $stored ) {
+		if ( ! is_array( $stored ) ) {
+			return null;
+		}
+
+		$normalized = array();
+		foreach ( $stored as $slug => $permissions ) {
+			if ( '_overrides' === $slug ) {
+				if ( ! is_array( $permissions ) ) {
+					return null;
+				}
+				$normalized['_overrides'] = array();
+				foreach ( $permissions as $ability_name => $enabled ) {
+					$value = $this->normalize_boolean( $enabled );
+					if ( ! is_string( $ability_name ) || '' === $ability_name || null === $value ) {
+						return null;
+					}
+					$normalized['_overrides'][ $ability_name ] = $value;
+				}
+				continue;
+			}
+
+			if ( ! is_string( $slug ) || '' === $slug || ! is_array( $permissions ) ) {
+				return null;
+			}
+			$normalized[ $slug ] = array();
+			foreach ( $permissions as $operation => $enabled ) {
+				$value = $this->normalize_boolean( $enabled );
+				if ( ! in_array( $operation, array( 'read', 'write', 'delete' ), true ) || null === $value ) {
+					return null;
+				}
+				$normalized[ $slug ][ $operation ] = $value;
+			}
+		}
+
+		return $normalized;
+	}
+
+	/** @param mixed $value @return bool|null */
+	private function normalize_boolean( $value ) {
+		if ( true === $value || false === $value ) {
+			return $value;
+		}
+		if ( 1 === $value || '1' === $value ) {
+			return true;
+		}
+		if ( 0 === $value || '0' === $value ) {
+			return false;
+		}
+		return null;
+	}
+
+	/** @return array */
+	private function deny_all_permissions() {
+		$denied = array();
+		foreach ( $this->default_permissions() as $slug => $permissions ) {
+			$denied[ $slug ] = array_fill_keys( array_keys( $permissions ), false );
+		}
+		return $denied;
 	}
 
 	// ── Option I/O (multisite-aware) ─────────────────────────────────────────
@@ -407,22 +513,53 @@ class PermissionStore {
 	 * @return array|false The raw stored option, or false when never saved.
 	 */
 	private function get_option() {
-		if ( is_multisite() ) {
-			return get_site_option( self::OPTION, false );
+		try {
+			if ( is_multisite() ) {
+				return get_site_option( self::OPTION, false );
+			}
+			return get_option( self::OPTION, false );
+		} catch ( \Throwable $exception ) {
+			$this->storage_faulted = true;
+			return false;
 		}
-		return get_option( self::OPTION, false );
+	}
+
+	/**
+	 * Atomically initialize the option on a genuine first install.
+	 *
+	 * @param array $value Default permissions.
+	 * @return bool
+	 */
+	private function add_option( array $value ) {
+		try {
+			if ( is_multisite() ) {
+				return (bool) add_site_option( self::OPTION, $value );
+			}
+			return (bool) add_option( self::OPTION, $value, '', true );
+		} catch ( \Throwable $exception ) {
+			$this->storage_faulted = true;
+			return false;
+		}
 	}
 
 	/**
 	 * @param array $value
-	 * @return void
+	 * @return bool Whether storage contains the submitted value after the write.
 	 */
 	public function update_option( array $value ) {
-		if ( is_multisite() ) {
-			update_site_option( self::OPTION, $value );
-		} else {
-			update_option( self::OPTION, $value, true );
+		try {
+			if ( is_multisite() ) {
+				update_site_option( self::OPTION, $value );
+			} else {
+				update_option( self::OPTION, $value, true );
+			}
+		} catch ( \Throwable $exception ) {
+			$this->storage_faulted = true;
 		}
-		$this->resolved = null; // re-resolve next read.
+		$this->resolved        = null; // re-resolve next read.
+		$this->storage_trusted = false;
+		$verified = ! $this->storage_faulted && $this->get_option() === $value;
+		$this->storage_faulted = ! $verified;
+		return $verified;
 	}
 }

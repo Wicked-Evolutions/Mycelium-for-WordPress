@@ -1,13 +1,13 @@
 <?php
 /**
- * Unit Tests — issue #35: category wildcards resolve the three-segment natives
+ * Unit Tests — issue #35: category wildcards resolve namespaced native abilities
  * across the C1 rename, at ALL THREE matcher call sites.
  *
- * The C1 rename made the native ability slugs three-segment (`agents/list` ->
- * `mycelium/agents/list`) while their REGISTERED category stayed `agents`. The
+ * The C1 rename moved native abilities under the Mycelium namespace (`agents/list` ->
+ * `mycelium/agents-list`) while their REGISTERED category stayed `agents`. The
  * three independent copies of the wildcard matcher (Agent::resolve_scope,
  * GrantStore, PreconditionStore) tested `category/*` by SLUG PREFIX, so post-
- * rename `agents/*` no longer reached `mycelium/agents/*`. This suite is the
+ * rename `agents/*` no longer reached `mycelium/agents-*`. This suite is the
  * RED-GREEN proof of the fix (the shared ScopeMatcher + its category clause):
  *
  *   - every `*_resolves_native_*` / `*_across_rename` assertion FAILS on the
@@ -56,15 +56,19 @@ class WildcardAcrossRenameTest extends TestCase {
 	 */
 	private function categories(): array {
 		return array(
-			'mycelium/agents/list'     => 'agents',
-			'mycelium/agents/get'      => 'agents',
-			'mycelium/agents/update'   => 'agents',
-			'mycelium/agents/archive'  => 'agents',
-			'mycelium/skills/list'     => 'skills',
-			'fluent-crm/list-contacts' => 'fluent-crm',
-			'fluent-crm/add-contact'   => 'fluent-crm',
-			'content/list-posts'       => 'content',
-			'content/create-post'      => 'content',
+			'mycelium/agents-list'                => 'agents',
+			'mycelium/agents-get'                 => 'agents',
+			'mycelium/agents-update'              => 'agents',
+			'mycelium/agents-archive'             => 'agents',
+			'mycelium/skills-list'                => 'skills',
+			'mycelium/settings-get-models'        => 'settings',
+			'mycelium/settings-set-default-model' => 'settings',
+			'settings/update'                     => 'settings',
+			'settings/delete'                     => 'settings',
+			'fluent-crm/list-contacts'            => 'fluent-crm',
+			'fluent-crm/add-contact'              => 'fluent-crm',
+			'content/list-posts'                  => 'content',
+			'content/create-post'                 => 'content',
 		);
 	}
 
@@ -78,21 +82,21 @@ class WildcardAcrossRenameTest extends TestCase {
 	public function test_resolve_scope_agents_wildcard_resolves_the_renamed_native() {
 		// RED pre-fix: matching is prefix-only, so `agents/*` resolves nothing.
 		$r = Agent::resolve_scope( array( 'agents/*' ), array(), $this->known(), $this->categories() );
-		$this->assertContains( 'mycelium/agents/list', $r['resolved'], 'agents/* must resolve the renamed native by registered category.' );
-		$this->assertContains( 'mycelium/agents/update', $r['resolved'] );
-		$this->assertContains( 'mycelium/agents/archive', $r['resolved'] );
+		$this->assertContains( 'mycelium/agents-list', $r['resolved'], 'agents/* must resolve the renamed native by registered category.' );
+		$this->assertContains( 'mycelium/agents-update', $r['resolved'] );
+		$this->assertContains( 'mycelium/agents-archive', $r['resolved'] );
 		$this->assertSame( array(), $r['unknown'], 'a category wildcard never flags unknown.' );
 		// Superset guard: NEVER widen beyond (category ∪ prefix) into another category.
-		$this->assertNotContains( 'mycelium/skills/list', $r['resolved'], 'agents/* must not widen into the skills category.' );
+		$this->assertNotContains( 'mycelium/skills-list', $r['resolved'], 'agents/* must not widen into the skills category.' );
 	}
 
-	public function test_resolve_scope_mycelium_prefix_wildcard_also_resolves_native() {
-		// The prefix form works on both branches (clause ii); the guard is that it
-		// resolves the natives and only them.
+	public function test_resolve_scope_pre_release_group_wildcard_resolves_native() {
+		// Stored pre-release group wildcards normalize to the registered category
+		// wildcard, preserving agent documents authored before the valid-name fix.
 		$r = Agent::resolve_scope( array( 'mycelium/agents/*' ), array(), $this->known(), $this->categories() );
-		$this->assertContains( 'mycelium/agents/list', $r['resolved'] );
-		$this->assertContains( 'mycelium/agents/update', $r['resolved'] );
-		$this->assertNotContains( 'mycelium/skills/list', $r['resolved'] );
+		$this->assertContains( 'mycelium/agents-list', $r['resolved'] );
+		$this->assertContains( 'mycelium/agents-update', $r['resolved'] );
+		$this->assertNotContains( 'mycelium/skills-list', $r['resolved'] );
 	}
 
 	public function test_resolve_scope_deny_wins_across_the_rename() {
@@ -101,13 +105,13 @@ class WildcardAcrossRenameTest extends TestCase {
 		// nothing (prefix-only), so there is nothing to deny.
 		$r = Agent::resolve_scope(
 			array( 'agents/*' ),
-			array( 'mycelium/agents/archive' ),
+			array( 'mycelium/agents-archive' ),
 			$this->known(),
 			$this->categories()
 		);
-		$this->assertContains( 'mycelium/agents/list', $r['resolved'] );
-		$this->assertNotContains( 'mycelium/agents/archive', $r['resolved'], 'deny wins over the category-wildcard allow.' );
-		$this->assertSame( array( 'mycelium/agents/archive' ), $r['denied'] );
+		$this->assertContains( 'mycelium/agents-list', $r['resolved'] );
+		$this->assertNotContains( 'mycelium/agents-archive', $r['resolved'], 'deny wins over the category-wildcard allow.' );
+		$this->assertSame( array( 'mycelium/agents-archive' ), $r['denied'] );
 	}
 
 	// ── #4 vendor / shipped UNCHANGED (regression guard, passes on both branches) ─
@@ -145,7 +149,7 @@ class WildcardAcrossRenameTest extends TestCase {
 		// RED pre-fix: `agents/*` matched by prefix only => no match => null.
 		$this->assertSame(
 			GrantStore::DENY,
-			$grants->decision_for( 'agent-x', 'mycelium/agents/update' ),
+			$grants->decision_for( 'agent-x', 'mycelium/agents-update' ),
 			'a remembered agents/* deny must block the renamed native.'
 		);
 	}
@@ -157,9 +161,30 @@ class WildcardAcrossRenameTest extends TestCase {
 		$grants->grant( 'agent-x', 'agents/*', GrantStore::ALLOW );
 		$this->assertSame(
 			GrantStore::ALLOW,
-			$grants->decision_for( 'agent-x', 'mycelium/agents/list' ),
+			$grants->decision_for( 'agent-x', 'mycelium/agents-list' ),
 			'a remembered agents/* allow must permit the renamed native.'
 		);
+	}
+
+	public function test_grantstore_legacy_native_wildcard_remains_native_only() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$grants          = new GrantStore( $this->categories() );
+
+		$grants->grant( 'legacy-agent', 'mycelium/settings/*', GrantStore::ALLOW );
+		$this->assertSame(
+			GrantStore::ALLOW,
+			$grants->decision_for( 'legacy-agent', 'mycelium/settings-set-default-model' )
+		);
+		$this->assertNull( $grants->decision_for( 'legacy-agent', 'settings/update' ) );
+		$this->assertNull( $grants->decision_for( 'legacy-agent', 'settings/delete' ) );
+
+		// A deliberately authored category wildcard remains broad.
+		$grants->grant( 'category-agent', 'settings/*', GrantStore::ALLOW );
+		$this->assertSame(
+			GrantStore::ALLOW,
+			$grants->decision_for( 'category-agent', 'mycelium/settings-get-models' )
+		);
+		$this->assertSame( GrantStore::ALLOW, $grants->decision_for( 'category-agent', 'settings/update' ) );
 	}
 
 	public function test_grantstore_deny_wins_over_allow_across_the_rename() {
@@ -167,10 +192,10 @@ class WildcardAcrossRenameTest extends TestCase {
 		$grants          = new GrantStore( $this->categories() );
 
 		$grants->grant( 'agent-x', 'agents/*', GrantStore::DENY );
-		$grants->grant( 'agent-x', 'mycelium/agents/update', GrantStore::ALLOW ); // contradictory literal allow.
+		$grants->grant( 'agent-x', 'mycelium/agents-update', GrantStore::ALLOW ); // contradictory literal allow.
 		$this->assertSame(
 			GrantStore::DENY,
-			$grants->decision_for( 'agent-x', 'mycelium/agents/update' ),
+			$grants->decision_for( 'agent-x', 'mycelium/agents-update' ),
 			'deny wins over a contradictory allow, both resolved across the rename.'
 		);
 	}
@@ -179,7 +204,7 @@ class WildcardAcrossRenameTest extends TestCase {
 		// The PRODUCTION seam: no injected map — the default live resolver reads the
 		// category off the registered ability. Proves the wiring the engine uses.
 		global $_wp_registered_abilities;
-		$_wp_registered_abilities['mycelium/agents/update'] = array(
+		$_wp_registered_abilities['mycelium/agents-update'] = array(
 			'label'    => 'Update Agent',
 			'category' => 'agents',
 		);
@@ -189,7 +214,7 @@ class WildcardAcrossRenameTest extends TestCase {
 		$grants->grant( 'agent-x', 'agents/*', GrantStore::DENY );
 		$this->assertSame(
 			GrantStore::DENY,
-			$grants->decision_for( 'agent-x', 'mycelium/agents/update' ),
+			$grants->decision_for( 'agent-x', 'mycelium/agents-update' ),
 			'the default live resolver resolves agents/* against the live registry.'
 		);
 	}
@@ -206,27 +231,76 @@ class WildcardAcrossRenameTest extends TestCase {
 		Document::create( array(
 			'doc_type' => PreconditionStore::DOC_TYPE,
 			'slug'     => 'precond-agents-all-needs-agents-get',
-			'title'    => 'agents/* requires mycelium/agents/get',
+			'title'    => 'agents/* requires mycelium/agents-get',
 			'status'   => 'active',
 			'source'   => 'operator',
 			'metadata' => array(
 				'target'       => 'agents/*',
-				'prerequisite' => 'mycelium/agents/get',
+				'prerequisite' => 'mycelium/agents-get',
 				'scope'        => '',
 			),
 		) );
 
 		// RED pre-fix: `agents/*` matched by prefix only => the rule never applies to
 		// the native => requirement_for returns null.
-		$req = $pre->requirement_for( 'agent-x', 'mycelium/agents/archive', array() );
+		$req = $pre->requirement_for( 'agent-x', 'mycelium/agents-archive', array() );
 		$this->assertIsArray( $req, 'agents/* target must gate the renamed native.' );
 		$this->assertSame( 'agents/*', $req['target'] );
-		$this->assertSame( 'mycelium/agents/get', $req['prerequisite'] );
+		$this->assertSame( 'mycelium/agents-get', $req['prerequisite'] );
 
 		// Satisfied once the prerequisite has run this session.
 		$this->assertNull(
-			$pre->requirement_for( 'agent-x', 'mycelium/agents/archive', array( 'mycelium/agents/get' ) ),
+			$pre->requirement_for( 'agent-x', 'mycelium/agents-archive', array( 'mycelium/agents-get' ) ),
 			'the rule is satisfied once the prerequisite native ran.'
+		);
+	}
+
+	public function test_preconditionstore_legacy_native_target_does_not_gate_same_category_non_natives() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$pre             = new PreconditionStore( $this->categories() );
+
+		Document::create( array(
+			'doc_type' => PreconditionStore::DOC_TYPE,
+			'slug'     => 'precond-legacy-native-settings',
+			'title'    => 'Legacy native settings wildcard',
+			'status'   => 'active',
+			'source'   => 'operator',
+			'metadata' => array(
+				'target'       => 'mycelium/settings/*',
+				'prerequisite' => 'mycelium/settings-get-models',
+				'scope'        => '',
+			),
+		) );
+
+		$req = $pre->requirement_for( 'agent-x', 'mycelium/settings-set-default-model', array() );
+		$this->assertIsArray( $req );
+		$this->assertSame( 'mycelium/settings/*', $req['target'] );
+		$this->assertNull( $pre->requirement_for( 'agent-x', 'settings/update', array() ) );
+		$this->assertNull( $pre->requirement_for( 'agent-x', 'settings/delete', array() ) );
+	}
+
+	public function test_preconditionstore_legacy_native_prerequisite_is_not_met_by_same_category_non_native() {
+		$GLOBALS['wpdb'] = $this->kl_wpdb();
+		$pre             = new PreconditionStore( $this->categories() );
+
+		Document::create( array(
+			'doc_type' => PreconditionStore::DOC_TYPE,
+			'slug'     => 'precond-generic-delete-needs-native-settings',
+			'title'    => 'Generic delete requires a native settings action',
+			'status'   => 'active',
+			'source'   => 'operator',
+			'metadata' => array(
+				'target'       => 'settings/delete',
+				'prerequisite' => 'mycelium/settings/*',
+				'scope'        => '',
+			),
+		) );
+
+		$req = $pre->requirement_for( 'agent-x', 'settings/delete', array( 'settings/update' ) );
+		$this->assertIsArray( $req, 'A same-category generic ability must not satisfy the native prerequisite.' );
+		$this->assertSame( 'mycelium/settings/*', $req['prerequisite'] );
+		$this->assertNull(
+			$pre->requirement_for( 'agent-x', 'settings/delete', array( 'mycelium/settings-get-models' ) )
 		);
 	}
 
@@ -336,6 +410,10 @@ class WildcardAcrossRenameTest extends TestCase {
 
 			public function get_col( $query ) {
 				return array();
+			}
+
+			public function query( $query ) {
+				return 1;
 			}
 		};
 	}

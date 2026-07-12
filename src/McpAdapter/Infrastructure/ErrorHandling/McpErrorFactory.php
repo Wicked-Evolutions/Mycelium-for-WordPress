@@ -442,15 +442,33 @@ class McpErrorFactory {
 		}
 
 		// Must be either a request/notification (has method) or a response (has result/error).
-		$is_request_or_notification = isset( $message['method'] );
-		$is_response                = isset( $message['result'] ) || isset( $message['error'] );
+		$is_request_or_notification = array_key_exists( 'method', $message );
+		$is_response                = array_key_exists( 'result', $message ) || array_key_exists( 'error', $message );
 
-		if ( ! $is_request_or_notification && ! $is_response ) {
+		if ( $is_request_or_notification === $is_response ) {
 			return self::invalid_request( 0, __( 'Message must have either method or result/error field', 'mcp-adapter' ) );
 		}
 
+		if ( $is_request_or_notification ) {
+			if ( ! is_string( $message['method'] ) || '' === $message['method'] ) {
+				return self::invalid_request( 0, __( 'method must be a non-empty string', 'mcp-adapter' ) );
+			}
+			if ( array_key_exists( 'params', $message ) && ! is_array( $message['params'] ) ) {
+				return self::invalid_request( 0, __( 'params must be an object or array', 'mcp-adapter' ) );
+			}
+		}
+
+		if ( array_key_exists( 'id', $message )
+			&& null !== $message['id']
+			&& ! is_string( $message['id'] )
+			&& ! is_int( $message['id'] )
+			&& ! is_float( $message['id'] )
+		) {
+			return self::invalid_request( 0, __( 'id must be a string, number, or null', 'mcp-adapter' ) );
+		}
+
 		// Responses must have an id field.
-		if ( $is_response && ! isset( $message['id'] ) ) {
+		if ( $is_response && ! array_key_exists( 'id', $message ) ) {
 			return self::invalid_request( 0, __( 'Response messages must have an id field', 'mcp-adapter' ) );
 		}
 

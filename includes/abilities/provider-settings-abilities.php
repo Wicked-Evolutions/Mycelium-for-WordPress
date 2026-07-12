@@ -7,11 +7,11 @@
  * from — core Connectors (`connectors_ai_{provider_id}_api_key`), with a
  * documented legacy read-compat fallback. See src/Settings/ProviderCredentials.php.
  *
- *   mycelium/settings/get-provider-config  read   — per-provider config state
+ *   mycelium/settings-get-provider-config  read   — per-provider config state
  *                                                   (configured?, masked tail,
  *                                                   key source, credentials_url).
  *                                                   NEVER a full key.
- *   mycelium/settings/set-provider-key     write  — set (or clear, with an empty
+ *   mycelium/settings-set-provider-key     write  — set (or clear, with an empty
  *                                                   value) a provider's key; echoes
  *                                                   back the same per-provider
  *                                                   config shape, NEVER the key.
@@ -77,9 +77,9 @@ add_action(
 			),
 		);
 
-		// ── mycelium/settings/get-provider-config ─────────────────────────────────────
+		// ── mycelium/settings-get-provider-config ─────────────────────────────────────
 		$reg->read(
-			'mycelium/settings/get-provider-config',
+			'mycelium/settings-get-provider-config',
 			array(
 				'label'         => 'Get Provider Config',
 				'description'   => 'Report per-provider credential configuration state: whether a key is configured, a masked preview, the key source, and the credentials URL. Never returns a full key. Optionally restrict to a single provider id.',
@@ -127,9 +127,9 @@ add_action(
 			)
 		);
 
-		// ── mycelium/settings/set-provider-key ────────────────────────────────────────
+		// ── mycelium/settings-set-provider-key ────────────────────────────────────────
 		$reg->write(
-			'mycelium/settings/set-provider-key',
+			'mycelium/settings-set-provider-key',
 			array(
 				'label'         => 'Set Provider Key',
 				'description'   => 'Store a provider API key in the live core-Connectors option (connectors_ai_{provider_id}_api_key) — the store the provider adapters authenticate from. An empty api_key CLEARS the stored key. Returns the resulting per-provider config (configured + masked preview); NEVER echoes the submitted key.',

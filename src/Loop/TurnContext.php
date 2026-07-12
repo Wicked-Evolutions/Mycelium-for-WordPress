@@ -69,6 +69,9 @@ final class TurnContext {
 	 */
 	public $memory_context;
 
+	/** @var callable|null Optional run-ownership guard checked before model/tool effects. */
+	public $execution_guard;
+
 	/**
 	 * @param ProviderSeam        $provider       Required — the model call.
 	 * @param array               $opts           Optional collaborators/limits:
@@ -117,6 +120,7 @@ final class TurnContext {
 		$this->memory_context = isset( $opts['memory_context'] ) && is_array( $opts['memory_context'] )
 			? $opts['memory_context']
 			: array();
+		$this->execution_guard = is_callable( $opts['execution_guard'] ?? null ) ? $opts['execution_guard'] : null;
 	}
 
 	/**

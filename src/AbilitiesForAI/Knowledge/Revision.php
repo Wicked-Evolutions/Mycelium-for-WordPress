@@ -16,6 +16,7 @@ namespace WickedEvolutions\AbilitiesForAI\Knowledge;
 defined( 'ABSPATH' ) || exit;
 
 class Revision {
+	const SNAPSHOT_KEY = '_mycelium_revision_snapshot';
 
 	/**
 	 * Maximum revisions to keep per document.
@@ -43,16 +44,38 @@ class Revision {
 	public static function create_from_document( $doc, $change_summary = '' ) {
 		global $wpdb;
 
-		return $wpdb->insert( self::table(), array(
+		$existing = self::get_version( (int) $doc->id, (int) $doc->version );
+		if ( $existing ) {
+			return (int) $existing->id;
+		}
+
+		$metadata = array(
+			self::SNAPSHOT_KEY => array(
+				'excerpt'  => $doc->excerpt ?? '',
+				'status'   => $doc->status ?? 'active',
+				'metadata' => $doc->metadata ?? array(),
+			),
+		);
+
+		$result = $wpdb->insert( self::table(), array(
 			'document_id'    => $doc->id,
 			'version'        => $doc->version,
 			'title'          => $doc->title,
 			'content'        => $doc->content,
-			'metadata'       => wp_json_encode( $doc->metadata ?? new \stdClass() ),
+			'metadata'       => wp_json_encode( $metadata ),
 			'changed_by'     => get_current_user_id(),
 			'change_summary' => $change_summary,
 			'created_at'     => current_time( 'mysql', true ),
 		) );
+
+		if ( false !== $result ) {
+			return (int) $wpdb->insert_id;
+		}
+
+		// Another writer may have inserted the same immutable snapshot after
+		// our first read. The unique index makes that race safe and idempotent.
+		$existing = self::get_version( (int) $doc->id, (int) $doc->version );
+		return $existing ? (int) $existing->id : false;
 	}
 
 	/**
@@ -84,6 +107,12 @@ class Revision {
 			$per_page,
 			$offset
 		) );
+		foreach ( $rows ?: array() as $row ) {
+			$row->id          = (int) $row->id;
+			$row->document_id = (int) $row->document_id;
+			$row->version     = (int) $row->version;
+			$row->changed_by  = (int) $row->changed_by;
+		}
 
 		return array(
 			'items'    => $rows ?: array(),
@@ -109,7 +138,16 @@ class Revision {
 			$version
 		) );
 		if ( $row && isset( $row->metadata ) && is_string( $row->metadata ) ) {
-			$row->metadata = json_decode( $row->metadata, true );
+			$metadata = json_decode( $row->metadata, true );
+			if ( isset( $metadata[ self::SNAPSHOT_KEY ] ) && is_array( $metadata[ self::SNAPSHOT_KEY ] ) ) {
+				$snapshot      = $metadata[ self::SNAPSHOT_KEY ];
+				$row->excerpt  = $snapshot['excerpt'] ?? '';
+				$row->status   = $snapshot['status'] ?? 'active';
+				$row->metadata = $snapshot['metadata'] ?? array();
+			} else {
+				// Revisions written before the snapshot envelope contain document metadata directly.
+				$row->metadata = is_array( $metadata ) ? $metadata : array();
+			}
 		}
 		return $row;
 	}
@@ -119,20 +157,35 @@ class Revision {
 	 *
 	 * @param int $document_id Document ID.
 	 * @param int $version     Version to restore.
+	 * @param int $expected_version Version held by the caller before restoring.
 	 * @return object|WP_Error Updated document or error.
 	 */
-	public static function restore( $document_id, $version ) {
+	public static function restore( $document_id, $version, $expected_version = null ) {
 		$revision = self::get_version( $document_id, $version );
 		if ( ! $revision ) {
 			return new \WP_Error( 'revision_not_found', "No revision at version {$version} for this document." );
 		}
 
-		return Document::update( $document_id, array(
+		$current = Document::find( $document_id );
+		$data    = array(
 			'title'          => $revision->title,
 			'content'        => $revision->content,
 			'metadata'       => $revision->metadata,
 			'change_summary' => "Restored to version {$version}",
-		) );
+		);
+
+		if ( isset( $revision->excerpt ) ) {
+			$data['excerpt'] = $revision->excerpt;
+		}
+		if ( isset( $revision->status ) ) {
+			$data['status'] = $revision->status;
+		}
+
+		if ( ! $current ) {
+			return new \WP_Error( 'not_found', 'Document not found.' );
+		}
+
+		return Document::update( $document_id, $data, true, $expected_version );
 	}
 
 	/**

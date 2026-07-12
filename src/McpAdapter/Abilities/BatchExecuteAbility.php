@@ -109,28 +109,43 @@ final class BatchExecuteAbility {
 	public static function execute( $input = array() ): array {
 		$requests = $input['requests'] ?? array();
 		$results  = array();
-
-		// Resolve the first registered server — avoids hardcoded ID assumption.
-		$adapter = McpAdapter::instance();
-		$servers = $adapter->get_servers();
-
-		if ( empty( $servers ) ) {
-			return array(
-				'results' => array(
-					array(
-						'content' => array( array( 'type' => 'text', 'text' => 'No MCP server registered' ) ),
-						'isError' => true,
-					),
-				),
-			);
-		}
-
-		$server  = reset( $servers );
-		$handler = new \WickedEvolutions\McpAdapter\Handlers\Tools\ToolsHandler( $server );
+		$handler  = null;
 
 		foreach ( $requests as $request ) {
 			$tool_name = $request['name'] ?? '';
 			$args      = $request['arguments'] ?? array();
+
+			$dispatch_check = MetaDispatchGuard::check_target( $tool_name );
+			if ( is_wp_error( $dispatch_check ) ) {
+				$results[] = array(
+					'content'           => array( array( 'type' => 'text', 'text' => $dispatch_check->get_error_message() ) ),
+					'isError'           => true,
+					'structuredContent' => array(
+						'error' => array(
+							'code'    => $dispatch_check->get_error_code(),
+							'message' => $dispatch_check->get_error_message(),
+							'data'    => $dispatch_check->get_error_data(),
+						),
+					),
+				);
+				continue;
+			}
+
+			if ( null === $handler ) {
+				// Resolve the first registered server only when a leaf request needs it.
+				$adapter = McpAdapter::instance();
+				$servers = $adapter->get_servers();
+				if ( empty( $servers ) ) {
+					$results[] = array(
+						'content' => array( array( 'type' => 'text', 'text' => 'No MCP server registered' ) ),
+						'isError' => true,
+					);
+					continue;
+				}
+
+				$server  = reset( $servers );
+				$handler = new \WickedEvolutions\McpAdapter\Handlers\Tools\ToolsHandler( $server );
+			}
 
 			$message = array(
 				'method' => 'tools/call',
