@@ -236,6 +236,19 @@ if ( file_exists( $mycelium_skills_agents_loader ) ) {
 // truth — its `is_ability_enabled()` is the real implementation of the kernel
 // Registrar's injected permission gate.
 //
+if ( ! function_exists( 'mycelium_license_is_active' ) ) {
+	/**
+	 * Report the commercial-license state without coupling runtime code to a
+	 * retired product's license manager. It remains false until the release
+	 * integration supplies the status through this filter.
+	 *
+	 * @return bool
+	 */
+	function mycelium_license_is_active() {
+		return (bool) apply_filters( 'mycelium_license_is_active', false );
+	}
+}
+
 // The central module registry IS a host service — manifests register into it
 // (later stages add the merged module set), and it drives the two-phase
 // WordPress Abilities API registration below. A single shared instance is the

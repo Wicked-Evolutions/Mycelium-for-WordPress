@@ -120,9 +120,8 @@ final class PermissionReportingReconciliationTest extends TestCase {
 	}
 
 	/**
-	 * Runs in a SEPARATE PROCESS: the diagnostic touches ABILITIES_FOR_AI_VERSION
-	 * (also a SiblingGuard detection constant) and the License_Manager class, which
-	 * must not leak into other tests' clean-process state.
+	 * Runs in a SEPARATE PROCESS so the unconfigured license seam stays absent
+	 * until the callback is given its Mycelium-owned status provider.
 	 *
 	 * @runInSeparateProcess
 	 * @preserveGlobalState disabled
@@ -143,11 +142,8 @@ final class PermissionReportingReconciliationTest extends TestCase {
 		$store->flush_cache();
 
 		require_once dirname( __DIR__, 2 ) . '/includes/abilities/diagnostic-abilities.php';
-		if ( ! defined( 'ABILITIES_FOR_AI_VERSION' ) ) {
-			define( 'ABILITIES_FOR_AI_VERSION', 'test' );
-		}
-		if ( ! class_exists( 'Abilities_For_AI_License_Manager' ) ) {
-			eval( 'class Abilities_For_AI_License_Manager { public static function is_pro_active() { return false; } }' );
+		if ( ! function_exists( 'mycelium_license_is_active' ) ) {
+			eval( 'function mycelium_license_is_active() { return false; }' );
 		}
 
 		$section = abilities_for_ai_diagnostic_abilities();
@@ -155,6 +151,34 @@ final class PermissionReportingReconciliationTest extends TestCase {
 
 		$this->assertContains( 'content', $enabled, 'content (read on) must be in the enforced enabled list.' );
 		$this->assertNotContains( 'meta', $enabled, 'meta (read off in the store) must NOT be reported enabled.' );
+		$this->assertFalse( $section['pro_active'] );
+	}
+
+	/**
+	 * suite/get-status must report the consolidated plugin version without
+	 * defining the retired-plugin detection constant used by SiblingGuard.
+	 *
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_status_reports_mycelium_version_without_legacy_constant(): void {
+		require_once dirname( __DIR__, 2 ) . '/tests/stubs/wordpress-stubs.php';
+		require_once dirname( __DIR__, 2 ) . '/includes/abilities/support/helpers.php';
+		$this->install_store();
+
+		if ( ! function_exists( 'mycelium_license_is_active' ) ) {
+			eval( 'function mycelium_license_is_active() { return false; }' );
+		}
+		if ( ! function_exists( 'get_bloginfo' ) ) {
+			eval( 'function get_bloginfo( $show = "" ) { return "test"; }' );
+		}
+
+		require_once dirname( __DIR__, 2 ) . '/includes/abilities/status-abilities.php';
+		$status = abilities_for_ai_get_status();
+
+		$this->assertFalse( defined( 'ABILITIES_FOR_AI_VERSION' ) );
+		$this->assertSame( MYCELIUM_VERSION, $status['core']['version'] );
+		$this->assertFalse( $status['core']['pro_active'] );
 	}
 
 	// ── positive control: byte-faithful fallback when the store fn is ABSENT ──
