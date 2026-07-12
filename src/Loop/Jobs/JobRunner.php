@@ -103,14 +103,18 @@ final class JobRunner {
 	 * Ensure a recurring WP-Cron event exists for each interval an enabled job uses.
 	 * Idempotent: a interval already scheduled is left alone.
 	 *
-	 * @return void
+	 * @return void|\WP_Error
 	 */
 	public function sync_schedule() {
 		if ( ! function_exists( 'wp_next_scheduled' ) || ! function_exists( 'wp_schedule_event' ) ) {
 			return;
 		}
+		$jobs = AgentJob::all();
+		if ( is_wp_error( $jobs ) ) {
+			return $jobs;
+		}
 		$intervals = array();
-		foreach ( AgentJob::all() as $job ) {
+		foreach ( $jobs as $job ) {
 			if ( ! empty( $job['enabled'] ) ) {
 				$intervals[ (string) ( $job['schedule']['interval'] ?? 'daily' ) ] = true;
 			}
@@ -126,12 +130,16 @@ final class JobRunner {
 	 * The cron callback: run every enabled job at the fired interval.
 	 *
 	 * @param string $interval The interval this event fires on (hourly/daily/...).
-	 * @return array[] One delivery/outcome record per job run (for logging/tests).
+	 * @return array[]|\WP_Error One delivery/outcome record per job run, or an unreadable-store error.
 	 */
 	public function run_due_jobs( $interval = '' ) {
 		$interval = (string) $interval;
 		$records  = array();
-		foreach ( AgentJob::all() as $job ) {
+		$jobs     = AgentJob::all();
+		if ( is_wp_error( $jobs ) ) {
+			return $jobs;
+		}
+		foreach ( $jobs as $job ) {
 			if ( empty( $job['enabled'] ) ) {
 				continue;
 			}

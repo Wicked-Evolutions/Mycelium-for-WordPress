@@ -194,6 +194,69 @@ class Document {
 	}
 
 	/**
+	 * Read complete document rows for internal runtime policy and job consumers.
+	 *
+	 * This intentionally does not share list_documents()' paginated public shape:
+	 * runtime callers need decoded metadata, must distinguish an empty set from a
+	 * failed query, and should not hydrate each result with a separate find().
+	 * Keep the accepted filters deliberately narrow so this remains an internal
+	 * read seam rather than a second public listing API.
+	 *
+	 * @param array $args {
+	 *     @type string $doc_type    Required document type filter.
+	 *     @type string $status      Status filter. Default 'active'.
+	 *     @type string $slug_prefix Optional deterministic slug prefix filter.
+	 *     @type array  $slug_prefixes Optional deterministic slug prefixes matched with OR.
+	 * }
+	 * @return object[]|\WP_Error Decoded rows, or a typed persistence error.
+	 */
+	public static function read_runtime_documents( $args = array() ) {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return self::runtime_read_error( 'unavailable' );
+		}
+		if ( empty( $args['doc_type'] ) ) {
+			return self::runtime_read_error( 'invalid_filter' );
+		}
+
+		$table  = self::table();
+		$where  = array( '1=1' );
+		$values = array( $table );
+
+		$where[]  = 'doc_type = %s';
+		$values[] = (string) $args['doc_type'];
+
+		$status = $args['status'] ?? 'active';
+		if ( 'all' !== $status ) {
+			$where[]  = 'status = %s';
+			$values[] = (string) $status;
+		}
+
+		$prefixes = isset( $args['slug_prefixes'] ) && is_array( $args['slug_prefixes'] )
+			? $args['slug_prefixes']
+			: array( $args['slug_prefix'] ?? '' );
+		$prefixes = array_values( array_unique( array_filter( array_map( 'strval', $prefixes ), 'strlen' ) ) );
+		if ( ! empty( $prefixes ) ) {
+			$likes = array();
+			foreach ( $prefixes as $prefix ) {
+				$likes[]  = 'slug LIKE %s';
+				$values[] = ( method_exists( $wpdb, 'esc_like' ) ? $wpdb->esc_like( $prefix ) : addcslashes( $prefix, '_%\\' ) ) . '%';
+			}
+			$where[] = '(' . implode( ' OR ', $likes ) . ')';
+		}
+
+		$sql = 'SELECT * FROM %i WHERE ' . implode( ' AND ', $where ) . ' ORDER BY id ASC';
+		$wpdb->last_error = '';
+		$rows              = $wpdb->get_results( $wpdb->prepare( $sql, $values ) );
+		if ( '' !== (string) $wpdb->last_error || ! is_array( $rows ) ) {
+			return self::runtime_read_error( 'select' );
+		}
+
+		return array_map( array( self::class, 'decode' ), $rows );
+	}
+
+	/**
 	 * Create a new document.
 	 *
 	 * @param array $data               Document data.
@@ -489,6 +552,20 @@ class Document {
 				'persistence_state' => $persistence_state,
 				'database_error'    => (string) $wpdb->last_error,
 			)
+		);
+	}
+
+	/**
+	 * Build a stable, non-sensitive error for internal runtime document reads.
+	 *
+	 * @param string $operation Failed read operation.
+	 * @return \WP_Error
+	 */
+	private static function runtime_read_error( $operation ) {
+		return new \WP_Error(
+			'mycelium_document_store_unreadable',
+			'Runtime document controls could not be read.',
+			array( 'operation' => (string) $operation )
 		);
 	}
 

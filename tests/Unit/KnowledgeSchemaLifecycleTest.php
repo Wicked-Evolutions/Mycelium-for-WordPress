@@ -40,11 +40,13 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 	protected function setUp(): void {
 		$GLOBALS['_wp_options_store']          = array();
 		$GLOBALS['_mycelium_schema_dbdelta'] = null;
+		unset( $GLOBALS['_wp_test_track_update_option_calls'], $GLOBALS['_wp_test_update_option_calls'], $GLOBALS['_wp_test_track_option_queries'], $GLOBALS['_wp_test_autoloaded_options'], $GLOBALS['_wp_test_alloptions_loaded'], $GLOBALS['_wp_test_option_query_count'] );
 		unset( $GLOBALS['wpdb'] );
 	}
 
 	protected function tearDown(): void {
 		$GLOBALS['_mycelium_schema_dbdelta'] = null;
+		unset( $GLOBALS['_wp_test_track_update_option_calls'], $GLOBALS['_wp_test_update_option_calls'], $GLOBALS['_wp_test_track_option_queries'], $GLOBALS['_wp_test_autoloaded_options'], $GLOBALS['_wp_test_alloptions_loaded'], $GLOBALS['_wp_test_option_query_count'] );
 		unset( $GLOBALS['wpdb'] );
 	}
 
@@ -88,6 +90,89 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 		$this->assertSame( 2, $db->dbdelta_count );
 		$this->assertSame( 1, $db->alter_count, 'An existing verified FULLTEXT index must not be added twice.' );
 		$this->assertSame( Schema::VERSION, get_option( Schema::VERSION_KEY ) );
+	}
+
+	public function test_health_checkpoint_is_autoloaded_with_the_schema_version(): void {
+		$this->install_database();
+		$GLOBALS['_wp_test_track_update_option_calls'] = true;
+
+		$this->assertTrue( Schema::up() );
+
+		$health_write = array_values( array_filter(
+			$GLOBALS['_wp_test_update_option_calls'],
+			static fn( $call ) => 'kl_schema_health' === $call[0]
+		) );
+		$this->assertCount( 1, $health_write );
+		$this->assertTrue( $health_write[0][2] );
+	}
+
+	public function test_autoloaded_health_checkpoint_has_zero_incremental_option_queries_and_bounded_due_check(): void {
+		$db = $this->install_database();
+		$this->assertTrue( Schema::up() );
+
+		$GLOBALS['_wp_test_track_option_queries'] = true;
+		$GLOBALS['_wp_test_autoloaded_options'] = array(
+			Schema::VERSION_KEY     => true,
+			'kl_schema_health'      => true,
+		);
+		$GLOBALS['_wp_test_alloptions_loaded'] = true;
+		$GLOBALS['_wp_test_option_query_count'] = 0;
+		$db->events = array();
+
+		$this->assertTrue( Schema::maybe_migrate() );
+		$this->assertSame( 0, $GLOBALS['_wp_test_option_query_count'], 'A healthy ordinary request reuses WordPress alloptions.' );
+		$this->assertCount( 0, $db->events, 'A not-due request performs no live schema probes: ' . wp_json_encode( $db->events ) );
+
+		update_option( 'kl_schema_health', array( 'version' => Schema::VERSION, 'checked_at' => time() - 90000 ), true );
+		$GLOBALS['_wp_test_option_query_count'] = 0;
+		$db->events = array();
+		$this->assertTrue( Schema::maybe_migrate() );
+		$this->assertSame( 0, $GLOBALS['_wp_test_option_query_count'], 'The due path also reads its checkpoint from alloptions.' );
+		$integrity_checks = array_filter( $db->events, static function ( $event ) {
+			return in_array( $event['type'], array( 'table_check', 'engine_check', 'index_check', 'revision_index_check' ), true );
+		} );
+		$this->assertCount( 21, $integrity_checks, 'The due path is bounded to 20 integrity probes plus one verified seed-safety table check.' );
+	}
+
+	public function test_recent_legacy_health_checkpoint_is_upgraded_to_autoload_immediately(): void {
+		update_option( Schema::VERSION_KEY, Schema::VERSION, true );
+		update_option( 'kl_schema_health', array( 'version' => Schema::VERSION, 'checked_at' => time() ), false );
+		$db = $this->install_database();
+		$GLOBALS['_wp_test_autoloaded_options'] = array(
+			Schema::VERSION_KEY => true,
+			'kl_schema_health'  => false,
+		);
+		$GLOBALS['_wp_test_track_option_queries'] = true;
+		$GLOBALS['_wp_test_alloptions_loaded'] = true;
+		$GLOBALS['_wp_test_option_query_count'] = 0;
+		$db->events = array();
+
+		$this->assertTrue( Schema::maybe_migrate() );
+		$this->assertSame( 1, $GLOBALS['_wp_test_option_query_count'], 'The legacy checkpoint incurs one final direct option read.' );
+		$this->assertTrue( $GLOBALS['_wp_test_autoloaded_options']['kl_schema_health'] );
+		$this->assertSame( 1, get_option( 'kl_schema_health' )['autoloaded'] );
+
+		$GLOBALS['_wp_test_option_query_count'] = 0;
+		$this->assertTrue( Schema::maybe_migrate() );
+		$this->assertSame( 0, $GLOBALS['_wp_test_option_query_count'], 'Subsequent requests reuse alloptions immediately.' );
+	}
+
+	public function test_failed_tag_seed_does_not_mark_health_and_retries_next_request(): void {
+		update_option( Schema::VERSION_KEY, Schema::VERSION, true );
+		$old_health = array( 'version' => Schema::VERSION, 'checked_at' => time() - 90000, 'autoloaded' => 1 );
+		update_option( 'kl_schema_health', $old_health, true );
+		$db = $this->install_database();
+		$db->tag_count = 0;
+		$db->fail_tag_insert = true;
+
+		$this->assertFalse( Schema::maybe_migrate() );
+		$this->assertSame( $old_health, get_option( 'kl_schema_health' ) );
+		$this->assertSame( array( 'START TRANSACTION', 'ROLLBACK' ), $db->transaction_events );
+
+		$db->fail_tag_insert = false;
+		$this->assertTrue( Schema::maybe_migrate() );
+		$this->assertSame( 14, $db->tag_count );
+		$this->assertGreaterThan( $old_health['checked_at'], get_option( 'kl_schema_health' )['checked_at'] );
 	}
 
 	public function test_current_version_repairs_missing_tables_once_and_caches_the_health_check(): void {
@@ -260,6 +345,8 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 			public $dbdelta_result = array( 'created' );
 			public $version_during_alter = null;
 			public int $tag_count = 1;
+			public bool $fail_tag_insert = false;
+			public array $transaction_events = array();
 			private bool $alter_succeeds;
 			private bool $publish_index;
 			private string $prepared_table = '';
@@ -309,7 +396,20 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 				return $this->index_rows;
 			}
 
+			public function insert( $table, $data ) {
+				if ( $this->fail_tag_insert ) {
+					$this->last_error = 'tag insert failed';
+					return false;
+				}
+				++$this->tag_count;
+				return 1;
+			}
+
 			public function query( $query ) {
+				if ( in_array( $query, array( 'START TRANSACTION', 'COMMIT', 'ROLLBACK' ), true ) ) {
+					$this->transaction_events[] = $query;
+					return 1;
+				}
 				if ( preg_match( '/ALTER TABLE `([^`]+)` ENGINE=InnoDB/i', (string) $query, $matches ) ) {
 					++$this->engine_alter_count;
 					$table                        = $matches[1];

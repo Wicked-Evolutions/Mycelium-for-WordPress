@@ -379,6 +379,8 @@ class Seeder {
 	 * 14 tags across 4 groups: lane, function, product, tier.
 	 * Only inserts if no tags exist yet (fresh install or migration).
 	 * Tags are editable (locked=0) with source='plugin'.
+	 *
+	 * @return bool Whether the existing or newly inserted seed set is durable.
 	 */
 	public static function seed_tags() {
 		global $wpdb;
@@ -386,9 +388,13 @@ class Seeder {
 		$table = $wpdb->prefix . 'kl_tags';
 
 		// Skip if tags already exist.
+		$wpdb->last_error = '';
 		$count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$table}" );
+		if ( '' !== (string) $wpdb->last_error ) {
+			return false;
+		}
 		if ( $count > 0 ) {
-			return;
+			return true;
 		}
 
 		$now = current_time( 'mysql', true );
@@ -414,8 +420,12 @@ class Seeder {
 			array( 'title' => 'Pro',  'slug' => 'pro',  'description' => 'Pro tier content or feature.',  'color' => '#eab308' ),
 		);
 
+		if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+			return false;
+		}
+
 		foreach ( $tags as $tag ) {
-			$wpdb->insert( $table, array(
+			$inserted = $wpdb->insert( $table, array(
 				'title'       => $tag['title'],
 				'slug'        => $tag['slug'],
 				'description' => $tag['description'],
@@ -423,7 +433,18 @@ class Seeder {
 				'created_at'  => $now,
 				'updated_at'  => $now,
 			) );
+			if ( false === $inserted ) {
+				$wpdb->query( 'ROLLBACK' );
+				return false;
+			}
 		}
+
+		if ( false === $wpdb->query( 'COMMIT' ) ) {
+			$wpdb->query( 'ROLLBACK' );
+			return false;
+		}
+
+		return true;
 	}
 
 	/**

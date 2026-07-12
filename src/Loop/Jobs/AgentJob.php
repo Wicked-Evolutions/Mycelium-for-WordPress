@@ -51,6 +51,12 @@ final class AgentJob {
 	/** Valid delivery targets (knowledge always available; the rest are seams). */
 	const TARGETS = array( 'knowledge', 'email', 'crm-note', 'webhook' );
 
+	/** @var array|\WP_Error|null Request-local active-job cache. */
+	private static $all_cache = null;
+
+	/** @var string|null Cache only within one active database/table scope. */
+	private static $all_cache_scope = null;
+
 	/**
 	 * Whether agent-job documents can be read/written on this host.
 	 *
@@ -132,7 +138,11 @@ final class AgentJob {
 			'metadata' => $meta,
 		);
 		$doc = Document::create( $data );
-		return is_object( $doc ) ? $doc : ( $doc instanceof \WP_Error ? $doc : new \WP_Error( 'mycelium_job_create_failed', 'The agent job could not be created.' ) );
+		if ( is_object( $doc ) && ! is_wp_error( $doc ) ) {
+			self::invalidate_all_cache();
+			return $doc;
+		}
+		return $doc instanceof \WP_Error ? $doc : new \WP_Error( 'mycelium_job_create_failed', 'The agent job could not be created.' );
 	}
 
 	/**
@@ -163,7 +173,11 @@ final class AgentJob {
 			'change_summary' => 'Updated agent job definition.',
 		);
 		$res = Document::update( (int) $id, $update, false, (int) $expected_version );
-		return is_object( $res ) ? $res : ( $res instanceof \WP_Error ? $res : new \WP_Error( 'mycelium_job_update_failed', 'The agent job could not be updated.' ) );
+		if ( is_object( $res ) && ! is_wp_error( $res ) ) {
+			self::invalidate_all_cache();
+			return $res;
+		}
+		return $res instanceof \WP_Error ? $res : new \WP_Error( 'mycelium_job_update_failed', 'The agent job could not be updated.' );
 	}
 
 	/**
@@ -178,7 +192,11 @@ final class AgentJob {
 			return new \WP_Error( 'mycelium_jobs_unavailable', 'Agent jobs are unavailable on this site.' );
 		}
 		$res = Document::archive( (int) $id, (int) $expected_version );
-		return true === $res ? true : ( $res instanceof \WP_Error ? $res : false );
+		if ( true === $res ) {
+			self::invalidate_all_cache();
+			return true;
+		}
+		return $res instanceof \WP_Error ? $res : false;
 	}
 
 	/**
@@ -198,39 +216,55 @@ final class AgentJob {
 	/**
 	 * List active agent-job documents (decoded metadata included).
 	 *
-	 * @return array[] [{ id, slug, agent_slug, objective, schedule, delivery, enabled }]
+	 * @return array[]|\WP_Error [{ id, slug, agent_slug, objective, schedule, delivery, enabled }], or an unreadable-store error.
 	 */
 	public static function all() {
 		if ( ! self::available() ) {
 			return array();
 		}
-		$items       = array();
-		$page_number = 1;
-		do {
-			$page  = Document::list_documents( array(
-				'doc_type' => self::DOC_TYPE,
-				'status'   => 'active',
-				'per_page' => 100,
-				'page'     => $page_number,
-			) );
-			$batch = is_array( $page['items'] ?? null ) ? $page['items'] : array();
-			$items = array_merge( $items, $batch );
-			$total = isset( $page['total'] ) ? max( 0, (int) $page['total'] ) : null;
-			$page_number++;
-		} while ( ! empty( $batch ) && 100 === count( $batch ) && ( null === $total || count( $items ) < $total ) );
+		$wpdb  = $GLOBALS['wpdb'];
+		$scope = spl_object_id( $wpdb ) . ':' . Document::table();
+		if ( self::$all_cache_scope === $scope && null !== self::$all_cache ) {
+			return self::$all_cache;
+		}
+
+		$items = Document::read_runtime_documents( array(
+			'doc_type' => self::DOC_TYPE,
+			'status'   => 'active',
+		) );
+		if ( is_wp_error( $items ) ) {
+			self::$all_cache_scope = $scope;
+			return self::$all_cache = new \WP_Error(
+				'mycelium_job_store_unreadable',
+				'Agent jobs could not be read.',
+				array( 'operation' => 'list_jobs' )
+			);
+		}
 
 		$out = array();
-		foreach ( $items as $row ) {
-			$doc = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
-			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
-				continue;
+		foreach ( $items as $doc ) {
+			if ( ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
+				self::$all_cache_scope = $scope;
+				return self::$all_cache = new \WP_Error( 'mycelium_job_store_unreadable', 'Agent jobs could not be read.', array( 'operation' => 'decode_job' ) );
 			}
 			$meta       = $doc->metadata;
+			if ( '' === (string) ( $meta['agent_slug'] ?? '' ) || '' === (string) ( $meta['objective'] ?? '' ) ) {
+				self::$all_cache_scope = $scope;
+				return self::$all_cache = new \WP_Error( 'mycelium_job_store_unreadable', 'Agent jobs could not be read.', array( 'operation' => 'validate_job' ) );
+			}
 			$meta['id'] = (int) $doc->id;
 			$meta['slug'] = (string) ( $doc->slug ?? '' );
 			$out[]      = $meta;
 		}
+		self::$all_cache      = $out;
+		self::$all_cache_scope = $scope;
 		return $out;
+	}
+
+	/** @return void */
+	private static function invalidate_all_cache() {
+		self::$all_cache      = null;
+		self::$all_cache_scope = null;
 	}
 
 	/**
