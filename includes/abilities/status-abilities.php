@@ -83,9 +83,9 @@ add_action( 'wp_abilities_api_init', function() {
 function abilities_for_ai_get_status() {
 	$status = array(
 		'core' => array(
-			'version'     => ABILITIES_FOR_AI_VERSION,
+			'version'     => MYCELIUM_VERSION,
 			'permissions' => abilities_for_ai_get_permissions_summary(),
-			'pro_active'  => Abilities_For_AI_License_Manager::is_pro_active(),
+			'pro_active'  => mycelium_license_is_active(),
 		),
 		'environment' => array(
 			'wp_version'  => get_bloginfo( 'version' ),
