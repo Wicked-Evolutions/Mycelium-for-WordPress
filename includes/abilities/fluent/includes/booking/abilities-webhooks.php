@@ -312,7 +312,13 @@ function fluent_booking_register_webhooks_abilities() {
 				),
 			);
 
-			$response = wp_remote_post( $url, $args );
+			$prepared = wp_abilities_prepare_safe_fetch( $url );
+			if ( is_wp_error( $prepared ) ) {
+				return $prepared;
+			}
+			$args['redirection'] = 0;
+			$args['limit_response_size'] = 501;
+			$response = wp_abilities_execute_prepared_safe_fetch( $prepared, $args, 'wp_remote_post' );
 			if ( is_wp_error( $response ) ) {
 				return fluent_abilities_error( $response->get_error_code() ?: 'http_failure', $response->get_error_message() );
 			}

@@ -23,6 +23,7 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Infrastructure\Redaction;
 
+use WickedEvolutions\McpAdapter\Abilities\MetaDispatchGuard;
 use WickedEvolutions\McpAdapter\Infrastructure\ErrorHandling\McpErrorFactory;
 use WickedEvolutions\McpAdapter\Infrastructure\Observability\BoundaryEventEmitter;
 use WickedEvolutions\McpAdapter\Infrastructure\Observability\Contracts\McpObservabilityHandlerInterface;
@@ -31,31 +32,6 @@ use WickedEvolutions\McpAdapter\Infrastructure\Observability\Contracts\McpObserv
  * Gate that applies redaction at the adapter response boundary.
  */
 final class ResponseRedactionGate {
-
-	/**
-	 * Meta-tools that dispatch exactly one ability named by `ability_name`.
-	 *
-	 * Both canonical and MCP wire names are listed explicitly so dispatcher
-	 * exemptions can never become the effective response policy.
-	 *
-	 * @var array<string,bool>
-	 */
-	private const SINGLE_ABILITY_DISPATCHERS = array(
-		'mcp-adapter/execute-ability' => true,
-		'mcp-adapter-execute-ability' => true,
-		'mycelium/abilities-call'      => true,
-		'mycelium-abilities-call'      => true,
-	);
-
-	/**
-	 * Multi-target dispatchers always use the fail-closed, no-exemption scope.
-	 *
-	 * @var array<string,bool>
-	 */
-	private const BATCH_DISPATCHERS = array(
-		'mcp-adapter/batch-execute' => true,
-		'mcp-adapter-batch-execute' => true,
-	);
 
 	/**
 	 * Apply redaction to a router result, in place of the router's return value.
@@ -280,12 +256,12 @@ final class ResponseRedactionGate {
 		}
 
 		// Single-target meta-tools inherit policy only from their inner ability.
-		if ( isset( self::SINGLE_ABILITY_DISPATCHERS[ $outer ] ) ) {
+		if ( MetaDispatchGuard::KIND_SINGLE === MetaDispatchGuard::kind( $outer ) ) {
 			return self::extract_single_dispatch_target( $params );
 		}
 
 		// Batch responses contain multiple policy scopes, so exemptions fail closed.
-		if ( isset( self::BATCH_DISPATCHERS[ $outer ] ) ) {
+		if ( MetaDispatchGuard::KIND_BATCH === MetaDispatchGuard::kind( $outer ) ) {
 			return null;
 		}
 
@@ -295,7 +271,7 @@ final class ResponseRedactionGate {
 
 		// A dispatcher must never become an exemption scope, even if a registry
 		// alias caused it to reach the generic direct-tool path.
-		return self::is_meta_dispatcher( $ability_name ) ? null : $ability_name;
+		return MetaDispatchGuard::is_dispatcher( $ability_name ) ? null : $ability_name;
 	}
 
 	/**
@@ -314,22 +290,11 @@ final class ResponseRedactionGate {
 		}
 
 		$target = self::tool_name_to_ability_name( $args['ability_name'] );
-		if ( '' === $target || self::is_meta_dispatcher( $target ) ) {
+		if ( '' === $target || MetaDispatchGuard::is_dispatcher( $target ) ) {
 			return null;
 		}
 
 		return $target;
-	}
-
-	/**
-	 * Whether a canonical or wire name identifies a meta-dispatch tool.
-	 *
-	 * @param string $ability_name Ability or MCP tool name.
-	 * @return bool
-	 */
-	private static function is_meta_dispatcher( string $ability_name ): bool {
-		return isset( self::SINGLE_ABILITY_DISPATCHERS[ $ability_name ] )
-			|| isset( self::BATCH_DISPATCHERS[ $ability_name ] );
 	}
 
 	/**

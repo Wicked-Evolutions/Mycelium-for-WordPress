@@ -214,98 +214,18 @@ function fluent_abilities_redact_secret_fields( $value ) {
  * @return bool
  */
 function fluent_abilities_is_secret_field( $field ) {
-	$normalized = preg_replace( '/([A-Z]+)([A-Z][a-z])/', '$1_$2', (string) $field );
-	$normalized = preg_replace( '/([a-z0-9])([A-Z])/', '$1_$2', (string) $normalized );
-	$normalized = strtolower( (string) preg_replace( '/[^a-zA-Z0-9]+/', '_', (string) $normalized ) );
-	$normalized = trim( $normalized, '_' );
-	$compact    = str_replace( '_', '', $normalized );
-	$tokens     = array_values( array_filter( explode( '_', trim( $normalized, '_' ) ), 'strlen' ) );
-
-	if ( array() === $tokens ) {
-		return false;
+	$policy = '\\WickedEvolutions\\McpAdapter\\Infrastructure\\Redaction\\CompoundSecretPolicy';
+	if ( ! class_exists( $policy ) ) {
+		$policy_file = dirname( __DIR__, 4 ) . '/src/McpAdapter/Infrastructure/Redaction/CompoundSecretPolicy.php';
+		if ( is_readable( $policy_file ) ) {
+			require_once $policy_file;
+		}
 	}
-
-	$has = static function ( $token ) use ( $tokens ) {
-		return in_array( $token, $tokens, true );
-	};
-
-	// Explicit secret markers win even when another token resembles metadata.
-	if ( array_intersect( $tokens, array( 'secret', 'bearer' ) ) ) {
+	if ( ! class_exists( $policy ) ) {
 		return true;
 	}
 
-	// Status and configuration metadata describe credentials without containing them.
-	$metadata_phrases = array(
-		'auth_provider',
-		'auth_enabled',
-		'authentication_required',
-		'credentials_configured',
-		'token_present',
-		'password_enabled',
-	);
-	foreach ( $metadata_phrases as $phrase ) {
-		if ( $normalized === $phrase || str_ends_with( $normalized, '_' . $phrase ) ) {
-			return false;
-		}
-	}
-
-	// Public verification material and descriptive authentication metadata are not credentials.
-	if ( $has( 'public' ) && $has( 'key' ) ) {
-		return false;
-	}
-	if ( array_intersect( $tokens, array( 'auth', 'authentication', 'authorization' ) )
-		&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'scheme', 'method' ) ) ) {
-		return false;
-	}
-	if ( array_intersect( $tokens, array( 'credential', 'credentials' ) )
-		&& array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'status', 'type', 'id', 'identifier', 'name', 'label', 'description' ) ) ) {
-		return false;
-	}
-	if ( $has( 'token' ) && array_intersect( $tokens, array( 'endpoint', 'url', 'uri', 'type', 'status', 'expires', 'expiry', 'lifetime', 'scope' ) ) ) {
-		return false;
-	}
-	if ( array_intersect( $tokens, array( 'password', 'passwd' ) )
-		&& array_intersect( $tokens, array( 'policy', 'requirements', 'minimum', 'length' ) ) ) {
-		return false;
-	}
-
-	// Separator-free integration keys still carry recognizable credential phrases.
-	$compact_secret_patterns = array(
-		'authorizationheader',
-		'clientsecretkey',
-		'credentialvalue',
-		'accesstoken',
-		'refreshtoken',
-		'clientsecret',
-		'consumerkey',
-		'bearertoken',
-		'accesskey',
-		'basicauth',
-		'apikey',
-	);
-	foreach ( $compact_secret_patterns as $pattern ) {
-		if ( str_contains( $compact, $pattern ) ) {
-			return true;
-		}
-	}
-
-	if ( array_intersect( $tokens, array( 'password', 'passwd', 'auth', 'authentication', 'authorization', 'credential', 'credentials' ) ) ) {
-		return true;
-	}
-
-	if ( $has( 'token' ) ) {
-		// A token identifier or display label is metadata; token values are credentials.
-		return ! array_intersect( $tokens, array( 'id', 'identifier', 'label', 'name', 'description' ) );
-	}
-
-	if ( $has( 'key' ) ) {
-		$credential_families = array( 'api', 'access', 'consumer', 'client', 'private', 'signing', 'webhook', 'license', 'credential' );
-		if ( array_intersect( $tokens, $credential_families ) ) {
-			return true;
-		}
-	}
-
-	return false;
+	return $policy::is_secret_field( $field );
 }
 
 /**
@@ -409,39 +329,18 @@ function fluent_abilities_validate_url( $url ) {
 		return new WP_Error( 'ability_invalid_input', 'Only http and https URLs are allowed' );
 	}
 
-	// Resolve hostname to IP.
+	// Resolve every address so mixed public/private and IPv6 answers fail closed.
 	$host = wp_parse_url( $url, PHP_URL_HOST );
 	if ( empty( $host ) ) {
 		return new WP_Error( 'ability_invalid_input', 'URL has no host' );
 	}
 
-	$ip = gethostbyname( $host );
-	if ( $ip === $host ) {
+	$addresses = \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::resolve_all( $host );
+	if ( empty( $addresses ) ) {
 		return new WP_Error( 'ability_invalid_input', 'Could not resolve hostname' );
 	}
-
-	// Block private and reserved IP ranges.
-	$blocked = array(
-		'10.',                          // 10.0.0.0/8
-		'172.16.', '172.17.', '172.18.', '172.19.',
-		'172.20.', '172.21.', '172.22.', '172.23.',
-		'172.24.', '172.25.', '172.26.', '172.27.',
-		'172.28.', '172.29.', '172.30.', '172.31.', // 172.16.0.0/12
-		'192.168.',                     // 192.168.0.0/16
-		'127.',                         // 127.0.0.0/8 (loopback)
-		'169.254.',                     // link-local
-		'0.',                           // 0.0.0.0/8
-	);
-
-	foreach ( $blocked as $prefix ) {
-		if ( strpos( $ip, $prefix ) === 0 ) {
-			return new WP_Error( 'ability_invalid_input', 'URLs pointing to private or reserved IP ranges are not allowed' );
-		}
-	}
-
-	// Also check for IPv6 loopback (unlikely from gethostbyname but defensive).
-	if ( $ip === '::1' ) {
-		return new WP_Error( 'ability_invalid_input', 'URLs pointing to localhost are not allowed' );
+	if ( ! \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::all_global( $addresses ) ) {
+		return new WP_Error( 'ability_invalid_input', 'URLs pointing to private or reserved IP ranges are not allowed' );
 	}
 
 	return $url;

@@ -16,6 +16,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Handlers\Prompts;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthRequestContext;
+use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Core\McpServer;
 use WickedEvolutions\McpAdapter\Domain\Prompts\McpPrompt;
 use WickedEvolutions\McpAdapter\Handlers\Prompts\PromptsHandler;
@@ -24,12 +25,16 @@ final class PromptsHandlerScopeEnforcementTest extends TestCase {
 
 	protected function setUp(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
 		$GLOBALS['wp_test_abilities'] = array();
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array();
 	}
 
 	protected function tearDown(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
 		$GLOBALS['wp_test_abilities'] = array();
+		unset( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] );
 	}
 
 	private function register_writeable_ability( string $name = 'content/draft-prompt' ): object {
@@ -106,6 +111,29 @@ final class PromptsHandlerScopeEnforcementTest extends TestCase {
 
 		$this->assertSame( 1, $ability->execute_calls );
 		$this->assertArrayNotHasKey( 'error', $result );
+	}
+
+	public function test_disabled_ability_based_prompt_never_executes(): void {
+		$ability = $this->register_writeable_ability( 'content/draft-prompt' );
+		$prompt  = new McpPrompt( 'content/draft-prompt', 'draft' );
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['content/draft-prompt'] = array( 'enabled' => false );
+		PermissionManager::clear_cache();
+
+		$result = $this->handler_with_prompt( $prompt )->get_prompt( array( 'name' => 'draft' ) );
+
+		$this->assertSame( 0, $ability->execute_calls );
+		$this->assertSame( 'ability_disabled', $result['_metadata']['failure_reason'] );
+		$this->assertSame( 'permission_required', $result['error']['data']['error'] );
+	}
+
+	public function test_meta_dispatch_prompt_is_rejected_before_execution(): void {
+		$ability = $this->register_writeable_ability( 'mycelium/abilities-call' );
+		$prompt  = new McpPrompt( 'mycelium/abilities-call', 'dispatch' );
+
+		$result = $this->handler_with_prompt( $prompt )->get_prompt( array( 'name' => 'dispatch' ) );
+
+		$this->assertSame( 0, $ability->execute_calls );
+		$this->assertSame( 'nested_meta_dispatch', $result['_metadata']['failure_reason'] );
 	}
 
 	// ---------------------------------------------------------------------

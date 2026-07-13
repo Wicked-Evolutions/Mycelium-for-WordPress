@@ -112,6 +112,21 @@ class CounterStoreTest extends TestCase {
 		$this->assertStringContainsString( 'RELEASE_LOCK', $database->queries[1] );
 	}
 
+	public function test_release_uncertainty_preserves_the_persisted_counter_value(): void {
+		$GLOBALS['wpdb'] = new class {
+			public function prepare( $query, ...$args ): string { return (string) $query; }
+			public function get_var( $query ) {
+				return str_contains( (string) $query, 'RELEASE_LOCK' ) ? '0' : '1';
+			}
+		};
+		$store = new CounterStore( CounterStore::BACKEND_TRANSIENT );
+
+		// Unlike OAuth's dual-window admission decision, this method returns the
+		// count already persisted while the lock was held. It cannot roll it back.
+		$this->assertSame( 1, $store->increment( 'release-uncertain', 120 ) );
+		$this->assertSame( 1, $store->get( 'release-uncertain' ) );
+	}
+
 	public function test_object_cache_backend_fails_closed_when_init_and_increment_fail(): void {
 		$GLOBALS['wp_test_cache_add_result']  = false;
 		$GLOBALS['wp_test_cache_incr_result'] = false;

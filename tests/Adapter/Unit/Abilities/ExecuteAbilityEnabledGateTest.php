@@ -71,8 +71,22 @@ final class ExecuteAbilityEnabledGateTest extends TestCase {
 
 		$this->assertInstanceOf( \WP_Error::class, $permission );
 		$this->assertSame( 'ability_disabled', $permission->get_error_code() );
+		$shared = ExecuteAbilityAbility::disabled_ability_error( $ability );
+		$this->assertSame( $shared->get_error_message(), $permission->get_error_message() );
+		$this->assertSame( $shared->get_error_data(), $permission->get_error_data() );
+		$this->assertSame(
+			array(
+				'error'      => 'permission_required',
+				'permission' => 'write',
+				'ability'    => 'users/create',
+				'enabled'    => false,
+			),
+			$permission->get_error_data()
+		);
 		$this->assertFalse( $result['success'] );
 		$this->assertStringContainsString( 'Ability "users/create" is disabled.', $result['error'] );
+		$this->assertSame( 'ability_disabled', $result['error_code'] );
+		$this->assertSame( $permission->get_error_data(), $result['error_data'] );
 		$this->assertSame( 0, $ability->permission_calls );
 		$this->assertSame( 0, $ability->execute_calls );
 	}

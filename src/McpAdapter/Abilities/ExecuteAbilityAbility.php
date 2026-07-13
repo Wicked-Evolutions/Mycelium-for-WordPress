@@ -159,22 +159,7 @@ final class ExecuteAbilityAbility {
 		// Mirror ToolsHandler's admin gate for the underlying ability. The outer
 		// tools/call gate only checks mcp-adapter/execute-ability itself.
 		if ( ! PermissionManager::is_enabled( $ability->get_name() ) ) {
-			$permission = PermissionManager::get_permission( $ability );
-
-			return new \WP_Error(
-				'ability_disabled',
-				sprintf(
-					'Ability "%s" is disabled. It requires "%s" permission. Enable it in Settings → MCP Abilities.',
-					$ability->get_name(),
-					$permission
-				),
-				array(
-					'error'      => 'permission_required',
-					'permission' => $permission,
-					'ability'    => $ability->get_name(),
-					'enabled'    => false,
-				)
-			);
+			return self::disabled_ability_error( $ability );
 		}
 
 		if ( $check_target_permission ) {
@@ -205,6 +190,34 @@ final class ExecuteAbilityAbility {
 		}
 
 		return true;
+	}
+
+	/**
+	 * Build the shared disabled-ability policy error.
+	 *
+	 * Transport callers may reshape this WP_Error into their established MCP
+	 * envelope, but the human message and machine data remain authoritative here.
+	 *
+	 * @param object $ability Registered WordPress ability.
+	 */
+	public static function disabled_ability_error( $ability ): \WP_Error {
+		$permission = PermissionManager::get_permission( $ability );
+		$name       = $ability->get_name();
+
+		return new \WP_Error(
+			'ability_disabled',
+			sprintf(
+				'Ability "%s" is disabled. It requires "%s" permission. Enable it in Settings → MCP Abilities.',
+				$name,
+				$permission
+			),
+			array(
+				'error'      => 'permission_required',
+				'permission' => $permission,
+				'ability'    => $name,
+				'enabled'    => false,
+			)
+		);
 	}
 
 	/**
@@ -256,10 +269,16 @@ final class ExecuteAbilityAbility {
 		// as an additional security layer for direct method calls
 		$permission_check = self::check_permission( $input );
 		if ( is_wp_error( $permission_check ) ) {
-			return array(
+			$response = array(
 				'success' => false,
 				'error'   => $permission_check->get_error_message(),
+				'error_code' => $permission_check->get_error_code(),
 			);
+			$data = $permission_check->get_error_data();
+			if ( null !== $data ) {
+				$response['error_data'] = $data;
+			}
+			return $response;
 		}
 
 		if ( ! $permission_check ) {
