@@ -1151,6 +1151,7 @@ function fluent_abilities_register_community_v2() {
 		'label'       => 'Get Course Enrollment',
 		'description' => 'Return the pivot row (role, status, created_at) for a user\'s enrollment in a course.',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'level'       => 'admin',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -1170,10 +1171,17 @@ function fluent_abilities_register_community_v2() {
 		'callback' => function( $input ) {
 			$course_id = (int) ( $input['course_id'] ?? 0 );
 			$user_id   = (int) ( $input['user_id'] ?? 0 );
+			$current_user_id = get_current_user_id();
+			if ( $user_id < 1 || ( $user_id !== $current_user_id && ! fluent_abilities_user_can( 'community', 'admin' ) ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'You may only view your own course enrollment' );
+			}
 
 			$course = \FluentCommunity\Modules\Course\Model\Course::find( $course_id );
 			if ( ! $course ) {
 				return fluent_abilities_error( 'not_found', 'Course not found' );
+			}
+			if ( ! fluent_abilities_space_accessible( $course ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'You do not have access to this course' );
 			}
 
 			$pivot = \FluentCommunity\App\Models\SpaceUserPivot::where( 'space_id', $course_id )

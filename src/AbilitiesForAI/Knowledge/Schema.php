@@ -23,7 +23,7 @@ class Schema {
 	/**
 	 * Current schema version. Bump this when tables change.
 	 */
-	const VERSION = '0.7.2';
+	const VERSION = '0.8.0';
 
 	/**
 	 * Option key for stored schema version.
@@ -191,7 +191,8 @@ class Schema {
 			return self::all_tables_exist()
 				&& self::all_tables_use_innodb()
 				&& self::fulltext_index_exists()
-				&& self::revision_unique_index_exists();
+				&& self::revision_unique_index_exists()
+				&& self::activity_principal_audit_schema_exists();
 		} catch ( \Throwable $e ) {
 			return false;
 		}
@@ -229,7 +230,8 @@ class Schema {
 
 			return self::enforce_innodb_engines()
 				&& self::add_fulltext_index()
-				&& self::add_revision_unique_index();
+				&& self::add_revision_unique_index()
+				&& self::activity_principal_audit_schema_exists();
 		} catch ( \Throwable $e ) {
 			return false;
 		}
@@ -282,6 +284,9 @@ class Schema {
 
 		// v0.7.2: Require InnoDB for transactional Knowledge Layer writes.
 		// apply_schema() converts and verifies every existing table.
+
+		// v0.8.0: Add the member and AI-sender principals to kl_activity.
+		// Handled by dbDelta via get_sql — no additional migration logic needed.
 	}
 
 	/**
@@ -489,6 +494,65 @@ class Schema {
 	}
 
 	/**
+	 * Verify the mandatory dual-principal audit columns and their lookup indexes.
+	 *
+	 * dbDelta() can return normally even when an individual ALTER was not applied.
+	 * Never persist or health-mark schema 0.8.0 until the live activity table proves
+	 * that both identities can be stored and queried.
+	 *
+	 * @return bool
+	 */
+	private static function activity_principal_audit_schema_exists() {
+		global $wpdb;
+
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return false;
+		}
+
+		$table = $wpdb->prefix . 'kl_activity';
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix and fixed suffix.
+		$column_rows = $wpdb->get_results( "SHOW COLUMNS FROM `{$table}` WHERE Field IN ('member_user_id', 'ai_sender_user_id')" );
+		if ( ! is_array( $column_rows ) ) {
+			return false;
+		}
+
+		$columns = array();
+		foreach ( $column_rows as $row ) {
+			$field = is_object( $row ) ? ( $row->Field ?? null ) : ( $row['Field'] ?? null );
+			if ( null !== $field ) {
+				$columns[] = strtolower( (string) $field );
+			}
+		}
+		sort( $columns );
+		if ( array( 'ai_sender_user_id', 'member_user_id' ) !== array_values( array_unique( $columns ) ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- table name from $wpdb->prefix and fixed index names.
+		$index_rows = $wpdb->get_results( "SHOW INDEX FROM `{$table}` WHERE Key_name IN ('idx_member_user', 'idx_ai_sender_user')" );
+		if ( ! is_array( $index_rows ) ) {
+			return false;
+		}
+
+		$indexes = array();
+		foreach ( $index_rows as $row ) {
+			$key      = is_object( $row ) ? ( $row->Key_name ?? null ) : ( $row['Key_name'] ?? null );
+			$column   = is_object( $row ) ? ( $row->Column_name ?? null ) : ( $row['Column_name'] ?? null );
+			$sequence = is_object( $row ) ? ( $row->Seq_in_index ?? null ) : ( $row['Seq_in_index'] ?? null );
+			if ( null === $key || null === $column || 1 !== (int) $sequence ) {
+				return false;
+			}
+			$indexes[ strtolower( (string) $key ) ] = strtolower( (string) $column );
+		}
+		ksort( $indexes );
+
+		return array(
+			'idx_ai_sender_user' => 'ai_sender_user_id',
+			'idx_member_user'    => 'member_user_id',
+		) === $indexes;
+	}
+
+	/**
 	 * Verify every table emitted by get_sql().
 	 *
 	 * @return bool
@@ -654,6 +718,8 @@ class Schema {
 			error_code varchar(100) DEFAULT NULL,
 			duration_ms int unsigned NOT NULL DEFAULT 0,
 			user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			member_user_id bigint(20) unsigned NOT NULL DEFAULT 0,
+			ai_sender_user_id bigint(20) unsigned NOT NULL DEFAULT 0,
 			session_id varchar(64) NOT NULL DEFAULT '',
 			response_size_bytes int unsigned NOT NULL DEFAULT 0,
 			response_hash varchar(64) NOT NULL DEFAULT '',
@@ -669,6 +735,8 @@ class Schema {
 			KEY idx_category (category),
 			KEY idx_status (status),
 			KEY idx_user (user_id),
+			KEY idx_member_user (member_user_id),
+			KEY idx_ai_sender_user (ai_sender_user_id),
 			KEY idx_session (session_id),
 			KEY idx_created (created_at),
 			KEY idx_caller_origin (caller_origin),

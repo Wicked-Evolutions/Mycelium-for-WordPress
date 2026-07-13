@@ -728,6 +728,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'List Courses',
 		'description' => 'List all courses (spaces with type=course).',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 		),
@@ -769,6 +770,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'Get Course',
 		'description' => 'Get course details by ID.',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'id' ),
@@ -816,6 +818,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'Get Course by Slug',
 		'description' => 'Get course details by slug.',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'slug' ),
@@ -911,6 +914,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'List Course Lessons',
 		'description' => 'List lessons within a course, grouped by section.',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'course_id' ),
@@ -972,6 +976,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'Get Lesson Content',
 		'description' => 'Get full lesson content by ID. Note: the parameter is `id` (the lesson ID), not `lesson_id`.',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'id' ),
@@ -1009,11 +1014,12 @@ add_action( 'wp_abilities_api_init', function() {
 
 			// Privacy check: verify the lesson's course is accessible.
 			$course_id = $lesson->space_id ?? $lesson->course_id ?? null;
-			if ( $course_id ) {
-				$course = \FluentCommunity\Modules\Course\Model\Course::find( $course_id );
-				if ( ! $course || ! fluent_abilities_space_accessible( $course ) ) {
-					return fluent_abilities_error( 'rest_forbidden', 'You do not have access to this lesson' );
-				}
+			if ( ! $course_id ) {
+				return fluent_abilities_error( 'not_found', 'Lesson course not found' );
+			}
+			$course = \FluentCommunity\Modules\Course\Model\Course::find( $course_id );
+			if ( ! $course || ! fluent_abilities_space_accessible( $course ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'You do not have access to this lesson' );
 			}
 
 			return array(
@@ -1153,6 +1159,7 @@ add_action( 'wp_abilities_api_init', function() {
 		'label'       => 'Get Course Progress',
 		'description' => 'Get a user\'s progress in a course (completed lessons).',
 		'category'    => 'fluent-community',
+		'capability'  => 'read',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'course_id' ),
@@ -1162,9 +1169,12 @@ add_action( 'wp_abilities_api_init', function() {
 			),
 		),
 		'output_schema' => fluent_abilities_schema_item_output( array(
-			'completed_lessons'   => array( 'type' => 'integer' ),
-			'total_lessons'       => array( 'type' => 'integer' ),
-			'progress_percentage' => array( 'type' => 'number' ),
+			'course_id'     => array( 'type' => 'integer' ),
+			'user_id'       => array( 'type' => 'integer' ),
+			'total_lessons' => array( 'type' => 'integer' ),
+			'completed'     => array( 'type' => 'integer' ),
+			'percentage'    => array( 'type' => 'number' ),
+			'is_complete'   => array( 'type' => 'boolean' ),
 		) ),
 		'callback' => function( $input ) {
 			// Lessons are CourseLesson rows (fcom_posts, type=course_lesson) keyed to the
@@ -1178,6 +1188,9 @@ add_action( 'wp_abilities_api_init', function() {
 			$course = \FluentCommunity\Modules\Course\Model\Course::where( 'type', 'course' )->find( (int) $input['course_id'] );
 			if ( ! $course ) {
 				return fluent_abilities_error( 'not_found', 'Course not found' );
+			}
+			if ( ! fluent_abilities_space_accessible( $course ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'You do not have access to this course' );
 			}
 
 			$current_user_id = get_current_user_id();

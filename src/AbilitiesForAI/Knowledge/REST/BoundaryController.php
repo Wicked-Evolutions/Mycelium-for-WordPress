@@ -204,8 +204,8 @@ class BoundaryController extends \WP_REST_Controller {
 			$boundary_where[] = 'created_at <= %s';
 		}
 
-		$activity_select = "SELECT 'activity' as kind, id, ability_name as label, category as event, status, status as severity, duration_ms, user_id, session_id, '' as ip_truncated, created_at FROM {$activity} WHERE " . implode( ' AND ', $activity_where );
-		$boundary_select = "SELECT 'boundary' as kind, id, event as label, event, severity as status, severity, duration_ms, user_id, session_id, ip_truncated, created_at FROM {$boundary} WHERE " . implode( ' AND ', $boundary_where );
+		$activity_select = "SELECT 'activity' as kind, id, ability_name as label, category as event, status, status as severity, duration_ms, user_id, member_user_id, ai_sender_user_id, session_id, '' as ip_truncated, created_at FROM {$activity} WHERE " . implode( ' AND ', $activity_where );
+		$boundary_select = "SELECT 'boundary' as kind, id, event as label, event, severity as status, severity, duration_ms, user_id, 0 as member_user_id, 0 as ai_sender_user_id, session_id, ip_truncated, created_at FROM {$boundary} WHERE " . implode( ' AND ', $boundary_where );
 
 		// Build UNION based on view.
 		if ( 'activity' === $view ) {
@@ -255,6 +255,8 @@ class BoundaryController extends \WP_REST_Controller {
 		foreach ( $items as $item ) {
 			$item->id          = (int) $item->id;
 			$item->user_id     = (int) $item->user_id;
+			$item->member_user_id    = (int) ( $item->member_user_id ?? 0 );
+			$item->ai_sender_user_id = (int) ( $item->ai_sender_user_id ?? 0 );
 			$item->duration_ms = (int) $item->duration_ms;
 		}
 

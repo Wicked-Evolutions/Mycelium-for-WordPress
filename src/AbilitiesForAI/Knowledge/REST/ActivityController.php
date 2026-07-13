@@ -70,6 +70,16 @@ class ActivityController extends \WP_REST_Controller {
 			$values[] = (int) $request->get_param( 'user_id' );
 		}
 
+		if ( $request->get_param( 'member_user_id' ) ) {
+			$where[]  = 'member_user_id = %d';
+			$values[] = (int) $request->get_param( 'member_user_id' );
+		}
+
+		if ( $request->get_param( 'ai_sender_user_id' ) ) {
+			$where[]  = 'ai_sender_user_id = %d';
+			$values[] = (int) $request->get_param( 'ai_sender_user_id' );
+		}
+
 		if ( $request->get_param( 'status' ) ) {
 			$where[]  = 'status = %s';
 			$values[] = $request->get_param( 'status' );
@@ -138,6 +148,8 @@ class ActivityController extends \WP_REST_Controller {
 			$item->id                  = (int) $item->id;
 			$item->duration_ms         = (int) $item->duration_ms;
 			$item->user_id             = (int) $item->user_id;
+			$item->member_user_id      = (int) ( $item->member_user_id ?? 0 );
+			$item->ai_sender_user_id   = (int) ( $item->ai_sender_user_id ?? 0 );
 			$item->response_size_bytes = (int) ( $item->response_size_bytes ?? 0 );
 			$item->input_size_bytes    = (int) ( $item->input_size_bytes ?? 0 );
 			$item->memory_delta_bytes  = (int) ( $item->memory_delta_bytes ?? 0 );
@@ -192,6 +204,8 @@ class ActivityController extends \WP_REST_Controller {
 			$item->id                  = (int) $item->id;
 			$item->duration_ms         = (int) $item->duration_ms;
 			$item->user_id             = (int) $item->user_id;
+			$item->member_user_id      = (int) ( $item->member_user_id ?? 0 );
+			$item->ai_sender_user_id   = (int) ( $item->ai_sender_user_id ?? 0 );
 			$item->response_size_bytes = (int) ( $item->response_size_bytes ?? 0 );
 			$item->input_size_bytes    = (int) ( $item->input_size_bytes ?? 0 );
 			$item->memory_delta_bytes  = (int) ( $item->memory_delta_bytes ?? 0 );
@@ -347,6 +361,8 @@ class ActivityController extends \WP_REST_Controller {
 			'ability_name'     => array( 'type' => 'string', 'description' => 'Filter by ability name (LIKE search).' ),
 			'category'         => array( 'type' => 'string', 'description' => 'Filter by ability category.' ),
 			'user_id'          => array( 'type' => 'integer', 'description' => 'Filter by user ID.' ),
+			'member_user_id'   => array( 'type' => 'integer', 'description' => 'Filter by immutable member principal.' ),
+			'ai_sender_user_id'=> array( 'type' => 'integer', 'description' => 'Filter by outbound AI sender principal.' ),
 			'status'           => array( 'type' => 'string', 'enum' => array( 'success', 'error' ) ),
 			'session_id'       => array( 'type' => 'string', 'description' => 'Filter by MCP session ID.' ),
 			'date_from'        => array( 'type' => 'string', 'description' => 'ISO date — records created after this.' ),

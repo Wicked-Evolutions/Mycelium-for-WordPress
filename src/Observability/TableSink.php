@@ -84,6 +84,8 @@ final class TableSink implements Sink {
 				'error_code'          => isset( $event['error_code'] ) ? (string) $event['error_code'] : null,
 				'duration_ms'         => (int) ( $event['duration_ms'] ?? 0 ),
 				'user_id'             => (int) ( $event['user_id'] ?? 0 ),
+				'member_user_id'      => (int) ( $event['member_user_id'] ?? 0 ),
+				'ai_sender_user_id'   => (int) ( $event['ai_sender_user_id'] ?? 0 ),
 				'session_id'          => (string) ( $event['session_id'] ?? '' ),
 				// v0.6.0 extended columns — schema-present; populated with safe
 				// defaults until the resource-baseline capture follow-on lands.
@@ -97,7 +99,7 @@ final class TableSink implements Sink {
 				'replaced_surface'    => $replaced_surface,
 				'created_at'          => current_time( 'mysql', true ),
 			),
-			array( '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%s', '%d', '%s', '%d', '%d', '%d', '%s', '%d', '%s', '%s' )
+			array( '%s', '%s', '%s', '%s', '%s', '%d', '%d', '%d', '%d', '%s', '%d', '%s', '%d', '%d', '%d', '%s', '%d', '%s', '%s' )
 		);
 	}
 

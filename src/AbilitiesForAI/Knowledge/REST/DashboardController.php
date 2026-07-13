@@ -153,6 +153,8 @@ class DashboardController extends \WP_REST_Controller {
 				$item->id                  = (int) $item->id;
 				$item->duration_ms         = (int) $item->duration_ms;
 				$item->user_id             = (int) $item->user_id;
+				$item->member_user_id      = (int) ( $item->member_user_id ?? 0 );
+				$item->ai_sender_user_id   = (int) ( $item->ai_sender_user_id ?? 0 );
 				$item->response_size_bytes = (int) ( $item->response_size_bytes ?? 0 );
 				$item->input_size_bytes    = (int) ( $item->input_size_bytes ?? 0 );
 				$item->memory_delta_bytes  = (int) ( $item->memory_delta_bytes ?? 0 );

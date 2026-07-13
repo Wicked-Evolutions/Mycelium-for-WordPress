@@ -48,7 +48,7 @@ final class TurnContext {
 	/** @var string The run's session id. */
 	public $session_id;
 
-	/** @var string The current run surface: admin | frontend | mcp, or empty when inferred. */
+	/** @var string The current run surface: admin | frontend | member | mcp, or empty when inferred. */
 	public $run_surface;
 
 	/** @var TranscriptSink Persists the run transcript (no-op when unavailable). */
@@ -72,13 +72,17 @@ final class TurnContext {
 	/** @var callable|null Optional run-ownership guard checked before model/tool effects. */
 	public $execution_guard;
 
+	/** @var RunPrincipals|null Immutable member and AI-sender identities. */
+	public $principals;
+
 	/**
 	 * @param ProviderSeam        $provider       Required — the model call.
 	 * @param array               $opts           Optional collaborators/limits:
 	 *   sink, approval_gate, budget, known_slugs, session_id, run_surface,
 	 *   transcripts, consent_gate, consent_operations, interactive_consent,
 	 *   compactor, max_prompt_messages, memory_context, max_turns, max_cost,
-	 *   max_tool_calls, max_wall_seconds, session_key.
+	 *   max_tool_calls, max_wall_seconds, session_key, principals, or the
+	 *   member_user_id / ai_sender_user_id / self_data_only identity fields.
 	 */
 	public function __construct( ProviderSeam $provider, array $opts = array() ) {
 		$this->provider       = $provider;
@@ -121,6 +125,25 @@ final class TurnContext {
 			? $opts['memory_context']
 			: array();
 		$this->execution_guard = is_callable( $opts['execution_guard'] ?? null ) ? $opts['execution_guard'] : null;
+		$this->principals = ( $opts['principals'] ?? null ) instanceof RunPrincipals
+			? $opts['principals']
+			: $this->principals_from_options( $opts );
+	}
+
+	/** Build the immutable principal pair only when a member-facing caller opts in. */
+	private function principals_from_options( array $opts ) {
+		$requested = array_key_exists( 'member_user_id', $opts )
+			|| array_key_exists( 'ai_sender_user_id', $opts )
+			|| ! empty( $opts['self_data_only'] );
+		if ( ! $requested ) {
+			return null;
+		}
+
+		return new RunPrincipals(
+			$opts['member_user_id'] ?? 0,
+			$opts['ai_sender_user_id'] ?? 0,
+			array_key_exists( 'self_data_only', $opts ) ? (bool) $opts['self_data_only'] : true
+		);
 	}
 
 	/**
@@ -144,7 +167,7 @@ final class TurnContext {
 	 */
 	private function normalize_run_surface( $surface ) {
 		$surface = strtolower( trim( (string) $surface ) );
-		return in_array( $surface, array( 'admin', 'frontend', 'mcp' ), true ) ? $surface : '';
+		return in_array( $surface, array( 'admin', 'frontend', 'member', 'mcp' ), true ) ? $surface : '';
 	}
 
 	/**

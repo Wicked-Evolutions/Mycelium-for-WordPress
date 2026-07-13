@@ -77,6 +77,22 @@ class TranscriptStoreUpsertTest extends TestCase {
 		$this->assertNotSame( (int) $a->id, (int) $b->id, 'distinct sessions keep distinct transcript documents.' );
 	}
 
+	public function test_member_and_ai_sender_principals_round_trip_in_metadata(): void {
+		$payload = $this->run_payload( 'completed', array( array( 'turn' => 1 ) ) );
+		$payload['principals'] = array(
+			'member_user_id'    => 10,
+			'ai_sender_user_id' => 99,
+			'self_data_only'    => true,
+		);
+
+		$document = ( new TranscriptStore() )->persist( $payload );
+		$meta = is_string( $document->metadata ) ? json_decode( $document->metadata, true ) : (array) $document->metadata;
+
+		$this->assertSame( 10, $meta['principals']['member_user_id'] );
+		$this->assertSame( 99, $meta['principals']['ai_sender_user_id'] );
+		$this->assertTrue( $meta['principals']['self_data_only'] );
+	}
+
 	/**
 	 * The kl-store wpdb fake (mirrors ApprovalBudget7bTest::kl_wpdb — insert,
 	 * update-by-id, get_row for find(id) + find_by_slug).
