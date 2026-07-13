@@ -133,6 +133,15 @@ if ( ! function_exists( 'mycelium_load_fluent_suite' ) ) {
 				continue;
 			}
 
+			// Issue #60 keeps its identity/security helpers local to Messaging and
+			// loads them before either registration file consumes them.
+			if ( 'messaging' === $module ) {
+				$messaging_support_file = $modules_dir . 'messaging/support.php';
+				if ( file_exists( $messaging_support_file ) ) {
+					require_once $messaging_support_file;
+				}
+			}
+
 			$module_file = $modules_dir . "{$module}/abilities.php";
 			if ( file_exists( $module_file ) ) {
 				require_once $module_file;
@@ -255,5 +264,23 @@ if ( ! function_exists( 'mycelium_load_fluent_suite' ) ) {
 				$loaded_modules[] = 'cross-module';
 			}
 		}
+	}
+}
+
+if ( ! function_exists( 'mycelium_schedule_fluent_suite_rescan' ) ) {
+	/**
+	 * Re-scan after plugins_loaded so late-defined Fluent constants are honored.
+	 *
+	 * @param \WickedEvolutions\Mycelium\Core\SiblingGuard $guard The active-sibling guard.
+	 * @return void
+	 */
+	function mycelium_schedule_fluent_suite_rescan( $guard ) {
+		add_action(
+			'plugins_loaded',
+			static function () use ( $guard ) {
+				mycelium_load_fluent_suite( $guard );
+			},
+			20
+		);
 	}
 }

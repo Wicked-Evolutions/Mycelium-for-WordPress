@@ -386,6 +386,11 @@ if ( function_exists( 'mycelium_load_core_ability_library' ) ) {
 // (includes/modules-fluent.php).
 if ( function_exists( 'mycelium_load_fluent_suite' ) ) {
 	mycelium_load_fluent_suite( $mycelium_sibling_guard );
+
+	// Re-scan after every plugin has loaded. A Fluent product may define its
+	// detection constant after Mycelium's plugin file runs; require_once keeps
+	// this repeat idempotent while closing the category-without-abilities split.
+	mycelium_schedule_fluent_suite_rescan( $mycelium_sibling_guard );
 }
 
 // ── 4e. Third-party vendor suites load (Stage 2.3) ───────────────────────────

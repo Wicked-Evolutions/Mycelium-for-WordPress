@@ -302,6 +302,12 @@ if ( ! function_exists( 'wp_set_current_user' ) ) {
 	}
 }
 
+if ( ! function_exists( 'get_userdata' ) ) {
+	function get_userdata( $user_id ) {
+		return $GLOBALS['wp_test_users'][ (int) $user_id ] ?? false;
+	}
+}
+
 // current_time() — minimal MySQL-datetime stand-in for the Document model's
 // created_at/updated_at stamps (the Knowledge Layer CRUD path).
 if ( ! function_exists( 'current_time' ) ) {
@@ -319,6 +325,16 @@ if ( ! function_exists( 'wp_unslash' ) ) {
 if ( ! function_exists( 'sanitize_text_field' ) ) {
 	function sanitize_text_field( $str ) {
 		return trim( preg_replace( '/[\r\n\t ]+/', ' ', (string) $str ) );
+	}
+}
+if ( ! function_exists( 'wp_kses_post' ) ) {
+	function wp_kses_post( $text ) {
+		return (string) $text;
+	}
+}
+if ( ! function_exists( 'is_admin' ) ) {
+	function is_admin() {
+		return false;
 	}
 }
 if ( ! function_exists( 'sanitize_user' ) ) {

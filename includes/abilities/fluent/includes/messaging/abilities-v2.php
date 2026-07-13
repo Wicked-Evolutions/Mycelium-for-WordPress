@@ -32,74 +32,180 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/create-thread', array(
 		'label'       => 'Create Chat Thread',
-		'description' => 'Create a new chat thread, optionally bound to a community space, optionally seeded with participant user IDs. Creator is auto-added as a participant.',
+		'description' => 'Create an active private chat thread. The authenticated creator and every initial participant must be existing WordPress users with active Fluent member profiles; all identities are validated before the first write.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
-			'type'       => 'object',
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'required'             => array( 'request_key' ),
 			'properties' => array(
-				'title'           => array( 'type' => array( 'string', 'null' ), 'description' => 'Optional thread title' ),
-				'space_id'        => array( 'type' => array( 'integer', 'null' ), 'description' => 'Optional space ID to bind the thread to' ),
+				'title'           => array( 'type' => array( 'string', 'null' ), 'maxLength' => 200, 'description' => 'Optional thread title' ),
 				'participant_ids' => array(
 					'type'        => 'array',
 					'description' => 'Optional list of user IDs to add as initial participants (creator auto-added)',
-					'items'       => array( 'type' => 'integer' ),
+					'items'       => array( 'type' => 'integer', 'minimum' => 1 ),
+					'maxItems'    => 25,
+					'uniqueItems' => true,
 				),
-				'status'   => array( 'type' => 'string', 'description' => 'Thread status (default active)' ),
-				'provider' => array( 'type' => array( 'string', 'null' ), 'description' => 'Optional provider tag' ),
+				'status'   => array( 'type' => 'string', 'enum' => array( 'active' ), 'default' => 'active', 'description' => 'MVP thread status' ),
+				'request_key' => array( 'type' => 'string', 'minLength' => 16, 'maxLength' => 128, 'pattern' => '^[A-Za-z0-9._:-]+$', 'description' => 'Durable caller-generated idempotency key' ),
 			),
 		),
 		'output_schema' => fluent_abilities_schema_success_output( array(
 			'thread_id' => array( 'type' => 'integer' ),
 		) ),
-		'annotations' => array( 'idempotent' => false ),
+		'capability'  => 'read',
+		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
-			$user_id = get_current_user_id();
-			if ( ! $user_id ) {
-				return fluent_abilities_error( 'rest_forbidden', 'No authenticated user' );
-			}
-
 			if ( ! class_exists( '\\FluentMessaging\\App\\Models\\Thread' ) || ! class_exists( '\\FluentMessaging\\App\\Models\\ThreadUser' ) ) {
 				return fluent_abilities_error( 'not_available', 'FluentMessaging Thread/ThreadUser model not available' );
 			}
 
-			// Use Eloquent create() (returns model with populated id) instead of
-			// wpFluent()->insert() (which returns boolean-as-int 1 regardless of
-			// inserted ID — phantom-id bug surfaced during Phase B live verification).
-			$thread = \FluentMessaging\App\Models\Thread::create( array(
-				'title'    => isset( $input['title'] ) ? sanitize_text_field( (string) $input['title'] ) : null,
-				'space_id' => isset( $input['space_id'] ) ? (int) $input['space_id'] : null,
-				'status'   => isset( $input['status'] ) ? sanitize_text_field( $input['status'] ) : 'active',
-				'provider' => isset( $input['provider'] ) ? sanitize_text_field( $input['provider'] ) : null,
-			) );
-
-			if ( ! $thread || empty( $thread->id ) ) {
-				return fluent_abilities_error( 'create_failed', 'Failed to create thread' );
+			$user_id = fluent_abilities_messaging_current_user_id( true );
+			if ( is_wp_error( $user_id ) ) {
+				return $user_id;
 			}
 
-			$thread_id = (int) $thread->id;
+			$status = isset( $input['status'] ) ? (string) $input['status'] : 'active';
+			if ( 'active' !== $status ) {
+				return fluent_abilities_messaging_invalid_input( 'status must be active.' );
+			}
 
-			$participants = array( $user_id );
-			if ( ! empty( $input['participant_ids'] ) && is_array( $input['participant_ids'] ) ) {
-				foreach ( $input['participant_ids'] as $pid ) {
-					$pid = (int) $pid;
-					if ( $pid > 0 && ! in_array( $pid, $participants, true ) ) {
-						$participants[] = $pid;
-					}
+			$title = null;
+			if ( array_key_exists( 'title', $input ) && null !== $input['title'] ) {
+				if ( ! is_string( $input['title'] ) ) {
+					return fluent_abilities_messaging_invalid_input( 'title must be a string or null.' );
+				}
+				if ( fluent_abilities_messaging_string_length( $input['title'] ) > 200 ) {
+					return fluent_abilities_messaging_invalid_input( 'title must be at most 200 characters.' );
+				}
+				$title = sanitize_text_field( $input['title'] );
+				if ( fluent_abilities_messaging_string_length( $title ) > 200 ) {
+					return fluent_abilities_messaging_invalid_input( 'title must be at most 200 characters.' );
 				}
 			}
 
-			foreach ( $participants as $pid ) {
-				\FluentMessaging\App\Models\ThreadUser::create( array(
-					'thread_id' => $thread_id,
-					'user_id'   => $pid,
-					'status'    => 'active',
-				) );
+			// Issue #60 is private Messaging only. Space-bound conversations need
+			// Community object-level authorization and are deliberately deferred.
+			$unknown = array_diff( array_keys( (array) $input ), array( 'title', 'participant_ids', 'status', 'request_key' ) );
+			if ( $unknown ) {
+				return fluent_abilities_messaging_invalid_input( 'Only private-thread creation fields are supported.' );
 			}
 
-			return array(
+			$participants = array( $user_id );
+			$requested    = $input['participant_ids'] ?? array();
+			if ( ! is_array( $requested ) ) {
+				return fluent_abilities_messaging_invalid_input( 'participant_ids must be an array.' );
+			}
+			if ( count( $requested ) > 25 ) {
+				return fluent_abilities_messaging_invalid_input( 'participant_ids may contain at most 25 users.' );
+			}
+
+			$seen = array();
+			foreach ( $requested as $pid ) {
+				$pid = fluent_abilities_messaging_positive_id( $pid, 'participant_ids' );
+				if ( is_wp_error( $pid ) ) {
+					return $pid;
+				}
+				if ( isset( $seen[ $pid ] ) ) {
+					return fluent_abilities_messaging_invalid_input( 'participant_ids must contain unique user IDs.' );
+				}
+				$seen[ $pid ] = true;
+				if ( ! in_array( $pid, $participants, true ) ) {
+					$participants[] = $pid;
+				}
+			}
+			if ( count( $participants ) > 25 ) {
+				return fluent_abilities_messaging_invalid_input( 'A thread may contain at most 25 participants.' );
+			}
+
+			// Validate the complete final identity set before the first insert.
+			foreach ( $participants as $pid ) {
+				$member = fluent_abilities_messaging_active_member( $pid );
+				if ( is_wp_error( $member ) ) {
+					return $member;
+				}
+			}
+
+			$semantic_participants = $participants;
+			sort( $semantic_participants );
+			$claim = fluent_abilities_messaging_claim_request(
+				'create-thread',
+				$user_id,
+				0,
+				$input['request_key'] ?? null,
+				hash( 'sha256', wp_json_encode( array( 'title' => $title, 'participants' => $semantic_participants ) ) )
+			);
+			if ( is_wp_error( $claim ) ) {
+				return $claim;
+			}
+			if ( ! $claim['claimed'] ) {
+				return $claim['result'];
+			}
+
+			$transaction = fluent_abilities_messaging_begin_transaction();
+			if ( is_wp_error( $transaction ) ) {
+				fluent_abilities_messaging_release_request( $claim );
+				return $transaction;
+			}
+
+			$thread    = null;
+			$thread_id = 0;
+			try {
+				$thread = \FluentMessaging\App\Models\Thread::create( array(
+					'title'    => $title,
+					'space_id' => null,
+					'status'   => 'active',
+					'provider' => null,
+				) );
+
+				if ( ! $thread || empty( $thread->id ) ) {
+					throw new RuntimeException( 'Thread create failed.' );
+				}
+
+				$thread_id = (int) $thread->id;
+				foreach ( $participants as $pid ) {
+					$pivot = \FluentMessaging\App\Models\ThreadUser::create( array(
+						'thread_id' => $thread_id,
+						'user_id'   => $pid,
+						'status'    => 'active',
+					) );
+					if ( ! $pivot ) {
+						throw new RuntimeException( 'Participant create failed.' );
+					}
+				}
+			} catch ( Throwable $e ) {
+				$failure = fluent_abilities_messaging_rollback_creation(
+					new WP_Error( 'create_failed', 'Thread could not be created.', array( 'status' => 500 ) ),
+					$thread_id
+				);
+				if ( 'unknown' !== (string) ( $failure->get_error_data()['persistence_state'] ?? '' ) ) {
+					fluent_abilities_messaging_release_request( $claim );
+				}
+				return $failure;
+			}
+
+			$committed = fluent_abilities_messaging_commit_creation( $thread_id );
+			if ( is_wp_error( $committed ) ) {
+				if ( 'unknown' !== (string) ( $committed->get_error_data()['persistence_state'] ?? '' ) ) {
+					fluent_abilities_messaging_release_request( $claim );
+				}
+				return $committed;
+			}
+
+			$result = array(
 				'success'   => true,
 				'thread_id' => $thread_id,
 			);
+			if ( ! fluent_abilities_messaging_complete_request( $claim, $result ) ) {
+				return new WP_Error(
+					'request_state_unknown',
+					'Thread was created but its request record could not be completed. Do not retry with a different key.',
+					array( 'status' => 500, 'persistence_state' => 'persisted', 'thread_id' => $thread_id, 'retry_safe' => false )
+				);
+			}
+
+			return $result;
 		},
 	) );
 
@@ -125,7 +231,7 @@ function fluent_abilities_register_messaging_v2() {
 		) ),
 		'callback' => function( $input ) {
 			$thread_id = (int) ( $input['id'] ?? 0 );
-			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->first();
+			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Thread not found' );
 			}
@@ -182,7 +288,7 @@ function fluent_abilities_register_messaging_v2() {
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
 			$thread_id = (int) ( $input['id'] ?? 0 );
-			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->first();
+			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Thread not found' );
 			}
@@ -212,40 +318,58 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/add-participant', array(
 		'label'       => 'Add Thread Participant',
-		'description' => 'Add a user as a participant in a chat thread. Non-admin callers must already be a participant of the thread.',
+		'description' => 'Administrator-only: add an existing active Fluent member to an active private thread. Restricting this operation prevents ordinary participants from exposing prior thread history to a new member.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
-			'type'       => 'object',
-			'required'   => array( 'thread_id', 'user_id' ),
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'required'             => array( 'thread_id', 'user_id' ),
 			'properties' => array(
-				'thread_id' => array( 'type' => 'integer', 'description' => 'Thread ID' ),
-				'user_id'   => array( 'type' => 'integer', 'description' => 'User ID to add' ),
-				'status'    => array( 'type' => 'string', 'description' => 'Participant status (default active)' ),
+				'thread_id' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Thread ID' ),
+				'user_id'   => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'User ID to add' ),
+				'status'    => array( 'type' => 'string', 'enum' => array( 'active' ), 'default' => 'active', 'description' => 'MVP participant status' ),
 			),
 		),
 		'output_schema' => fluent_abilities_schema_success_output( array(
-			'thread_id' => array( 'type' => 'integer' ),
-			'user_id'   => array( 'type' => 'integer' ),
+			'thread_id'       => array( 'type' => 'integer' ),
+			'user_id'         => array( 'type' => 'integer' ),
+			'already_present' => array( 'type' => 'boolean' ),
 		) ),
+			'capability'  => 'manage_options',
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
-			$thread_id = (int) ( $input['thread_id'] ?? 0 );
-			$user_id   = (int) ( $input['user_id'] ?? 0 );
-			$caller_id = get_current_user_id();
-
-			$thread = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->first();
-			if ( ! $thread ) {
-				return fluent_abilities_error( 'not_found', 'Thread not found' );
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may add thread participants.' );
+			}
+			$caller_id = fluent_abilities_messaging_current_user_id( true );
+			if ( is_wp_error( $caller_id ) ) {
+				return $caller_id;
 			}
 
-			if ( ! current_user_can( 'manage_options' ) ) {
-				$is_participant = wpFluent()->table( 'fcom_chat_thread_users' )
-					->where( 'thread_id', $thread_id )
-					->where( 'user_id', $caller_id )
-					->count();
-				if ( ! $is_participant ) {
-					return fluent_abilities_error( 'rest_forbidden', 'You are not a participant in this thread' );
-				}
+			$thread_id = fluent_abilities_messaging_positive_id( $input['thread_id'] ?? null, 'thread_id' );
+			if ( is_wp_error( $thread_id ) ) {
+				return $thread_id;
+			}
+			$user_id = fluent_abilities_messaging_positive_id( $input['user_id'] ?? null, 'user_id' );
+			if ( is_wp_error( $user_id ) ) {
+				return $user_id;
+			}
+			if ( isset( $input['status'] ) && 'active' !== (string) $input['status'] ) {
+				return fluent_abilities_messaging_invalid_input( 'status must be active.' );
+			}
+
+			$thread = wpFluent()->table( 'fcom_chat_threads' )
+				->where( 'id', $thread_id )
+				->where( 'status', 'active' )
+				->whereNull( 'space_id' )
+				->first();
+			if ( ! $thread ) {
+				return fluent_abilities_error( 'not_found', 'Thread not found.' );
+			}
+
+			$member = fluent_abilities_messaging_active_member( $user_id );
+			if ( is_wp_error( $member ) ) {
+				return $member;
 			}
 
 			$existing = wpFluent()->table( 'fcom_chat_thread_users' )
@@ -254,6 +378,9 @@ function fluent_abilities_register_messaging_v2() {
 				->first();
 
 			if ( $existing ) {
+				if ( 'active' !== (string) ( $existing->status ?? '' ) ) {
+					return fluent_abilities_error( 'not_found', 'Participant not found.' );
+				}
 				return array(
 					'success'   => true,
 					'thread_id' => $thread_id,
@@ -266,16 +393,40 @@ function fluent_abilities_register_messaging_v2() {
 				return fluent_abilities_error( 'not_available', 'FluentMessaging ThreadUser model not available' );
 			}
 
-			\FluentMessaging\App\Models\ThreadUser::create( array(
-				'thread_id' => $thread_id,
-				'user_id'   => $user_id,
-				'status'    => isset( $input['status'] ) ? sanitize_text_field( $input['status'] ) : 'active',
-			) );
+			try {
+				$pivot = \FluentMessaging\App\Models\ThreadUser::create( array(
+					'thread_id' => $thread_id,
+					'user_id'   => $user_id,
+					'status'    => 'active',
+				) );
+			} catch ( Throwable $e ) {
+				$pivot = null;
+			}
+			if ( ! $pivot ) {
+				// A concurrent request may have inserted the same active pivot after
+				// our preflight read. Re-read before reporting failure so the
+				// idempotent contract holds under that race.
+				$concurrent = wpFluent()->table( 'fcom_chat_thread_users' )
+					->where( 'thread_id', $thread_id )
+					->where( 'user_id', $user_id )
+					->where( 'status', 'active' )
+					->first();
+				if ( $concurrent ) {
+					return array(
+						'success'         => true,
+						'thread_id'       => $thread_id,
+						'user_id'         => $user_id,
+						'already_present' => true,
+					);
+				}
+				return fluent_abilities_error( 'create_failed', 'Participant could not be added.' );
+			}
 
 			return array(
 				'success'   => true,
 				'thread_id' => $thread_id,
 				'user_id'   => $user_id,
+				'already_present' => false,
 			);
 		},
 	) );
@@ -314,7 +465,7 @@ function fluent_abilities_register_messaging_v2() {
 			$user_id   = (int) ( $input['user_id'] ?? 0 );
 			$caller_id = get_current_user_id();
 
-			$thread = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->first();
+			$thread = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Thread not found' );
 			}
@@ -367,6 +518,13 @@ function fluent_abilities_register_messaging_v2() {
 			if ( ! $message ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
 			}
+			$thread = wpFluent()->table( 'fcom_chat_threads' )
+				->where( 'id', (int) $message->thread_id )
+				->whereNull( 'space_id' )
+				->first();
+			if ( ! $thread ) {
+				return fluent_abilities_error( 'not_found', 'Message not found' );
+			}
 
 			if ( (int) $message->user_id !== $caller_id && ! current_user_can( 'manage_options' ) ) {
 				return fluent_abilities_error( 'rest_forbidden', 'Only the message author or an admin may update this message' );
@@ -415,6 +573,13 @@ function fluent_abilities_register_messaging_v2() {
 
 			$message = wpFluent()->table( 'fcom_chat_messages' )->where( 'id', $message_id )->first();
 			if ( ! $message ) {
+				return fluent_abilities_error( 'not_found', 'Message not found' );
+			}
+			$private_thread = wpFluent()->table( 'fcom_chat_threads' )
+				->where( 'id', (int) $message->thread_id )
+				->whereNull( 'space_id' )
+				->first();
+			if ( ! $private_thread ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
 			}
 
@@ -469,6 +634,14 @@ function fluent_abilities_register_messaging_v2() {
 			$user_id   = get_current_user_id();
 			if ( ! $user_id ) {
 				return fluent_abilities_error( 'rest_forbidden', 'No authenticated user' );
+			}
+			$thread = wpFluent()->table( 'fcom_chat_threads' )
+				->where( 'id', $thread_id )
+				->where( 'status', 'active' )
+				->whereNull( 'space_id' )
+				->first();
+			if ( ! $thread ) {
+				return fluent_abilities_error( 'not_found', 'Thread not found' );
 			}
 
 			$pivot = wpFluent()->table( 'fcom_chat_thread_users' )

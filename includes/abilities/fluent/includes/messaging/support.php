@@ -1,0 +1,613 @@
+<?php
+/**
+ * Security and validation helpers for the authenticated Messaging MVP.
+ *
+ * Kept local to the Messaging module so the inherited Fluent-wide helper
+ * contract does not grow for issue #60.
+ *
+ * @package Fluent_Abilities
+ */
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Return a typed invalid-input error.
+ *
+ * @param string $message Public validation message.
+ * @return WP_Error
+ */
+function fluent_abilities_messaging_invalid_input( $message ) {
+	return fluent_abilities_error( 'ability_invalid_input', $message );
+}
+
+/**
+ * Validate a positive integer without silently accepting fractions/garbage.
+ *
+ * @param mixed  $value Input value.
+ * @param string $field Field name for the error.
+ * @return int|WP_Error
+ */
+function fluent_abilities_messaging_positive_id( $value, $field ) {
+	if ( is_int( $value ) ) {
+		$id = $value;
+	} elseif ( is_string( $value ) && preg_match( '/^[1-9][0-9]*$/', $value ) ) {
+		$id = (int) $value;
+	} else {
+		return fluent_abilities_messaging_invalid_input( "{$field} must be a positive integer." );
+	}
+
+	return $id > 0 ? $id : fluent_abilities_messaging_invalid_input( "{$field} must be a positive integer." );
+}
+
+/**
+ * Measure a string in characters where mbstring is available.
+ *
+ * @param string $value String value.
+ * @return int
+ */
+function fluent_abilities_messaging_string_length( $value ) {
+	return function_exists( 'mb_strlen' ) ? mb_strlen( $value, 'UTF-8' ) : strlen( $value );
+}
+
+/**
+ * Atomically claim a durable caller request key before a non-idempotent write.
+ *
+ * WordPress options provide a unique-name insert through add_option(), so two
+ * concurrent transports cannot both execute the vendor write. Pending claims
+ * are deliberately retained when persistence is unknown; this fails closed
+ * against duplicate messages/threads until an operator reconciles the request.
+ *
+ * @param string $operation    Operation name.
+ * @param int    $user_id      Authenticated principal.
+ * @param int    $scope_id     Thread ID, or zero for thread creation.
+ * @param mixed  $request_key  Caller-generated request key.
+ * @param string $payload_hash Hash of the request semantics.
+ * @return array|WP_Error
+ */
+function fluent_abilities_messaging_claim_request( $operation, $user_id, $scope_id, $request_key, $payload_hash ) {
+	if ( ! is_string( $request_key )
+		|| ! preg_match( '/\A[A-Za-z0-9._:-]{16,128}\z/', $request_key ) ) {
+		return fluent_abilities_messaging_invalid_input( 'request_key must be 16 to 128 letters, numbers, dots, underscores, colons, or hyphens.' );
+	}
+
+	$fingerprint = hash( 'sha256', $operation . '|' . (int) $user_id . '|' . (int) $scope_id . '|' . $request_key );
+	$option_name = 'mycelium_fm_request_' . $fingerprint;
+	$existing    = get_option( $option_name, null );
+
+	if ( is_array( $existing ) ) {
+		if ( ! hash_equals( (string) ( $existing['payload_hash'] ?? '' ), $payload_hash ) ) {
+			return fluent_abilities_error( 'idempotency_conflict', 'request_key was already used for different input.' );
+		}
+		if ( 'complete' === ( $existing['state'] ?? '' ) && is_array( $existing['result'] ?? null ) ) {
+			return array( 'claimed' => false, 'result' => $existing['result'], 'option_name' => $option_name, 'fingerprint' => $fingerprint );
+		}
+		return new WP_Error(
+			'request_in_progress',
+			'This request was already claimed and its persistence state is not complete. Do not retry with a different key.',
+			array( 'status' => 409, 'persistence_state' => 'unknown', 'retry_safe' => false )
+		);
+	}
+
+	$record = array(
+		'state'        => 'pending',
+		'operation'    => $operation,
+		'user_id'      => (int) $user_id,
+		'scope_id'     => (int) $scope_id,
+		'payload_hash' => $payload_hash,
+		'created_at'   => time(),
+	);
+	if ( ! add_option( $option_name, $record, '', false ) ) {
+		$existing = get_option( $option_name, null );
+		if ( is_array( $existing ) && hash_equals( (string) ( $existing['payload_hash'] ?? '' ), $payload_hash )
+			&& 'complete' === ( $existing['state'] ?? '' ) && is_array( $existing['result'] ?? null ) ) {
+			return array( 'claimed' => false, 'result' => $existing['result'], 'option_name' => $option_name, 'fingerprint' => $fingerprint );
+		}
+		return new WP_Error(
+			'request_in_progress',
+			'This request was claimed concurrently. Do not retry with a different key.',
+			array( 'status' => 409, 'persistence_state' => 'unknown', 'retry_safe' => false )
+		);
+	}
+
+	return array( 'claimed' => true, 'option_name' => $option_name, 'fingerprint' => $fingerprint );
+}
+
+/** Complete a durable request claim with its replay-safe response. */
+function fluent_abilities_messaging_complete_request( $claim, $result ) {
+	$record = get_option( $claim['option_name'], array() );
+	if ( ! is_array( $record ) ) {
+		return false;
+	}
+	$record['state']      = 'complete';
+	$record['result']     = $result;
+	$record['updated_at'] = time();
+	update_option( $claim['option_name'], $record, false );
+	$stored = get_option( $claim['option_name'], array() );
+	return is_array( $stored ) && 'complete' === ( $stored['state'] ?? '' );
+}
+
+/** Release a claim only when the implementation proved no write persisted. */
+function fluent_abilities_messaging_release_request( $claim ) {
+	return delete_option( $claim['option_name'] );
+}
+
+/**
+ * Validate target/current identity against WordPress and Fluent Community.
+ *
+ * All absent/deleted/inactive identities deliberately collapse to the same
+ * result so callers cannot use this boundary as a WordPress-user oracle.
+ *
+ * @param int $user_id WordPress user ID.
+ * @return object|WP_Error WordPress user object on success.
+ */
+function fluent_abilities_messaging_active_member( $user_id ) {
+	if ( $user_id < 1 ) {
+		return fluent_abilities_error( 'not_found', 'Member not found or inactive.' );
+	}
+
+	$user = get_userdata( $user_id );
+	if ( ! $user ) {
+		return fluent_abilities_error( 'not_found', 'Member not found or inactive.' );
+	}
+
+	if ( ! class_exists( '\\FluentCommunity\\App\\Models\\XProfile' ) ) {
+		return fluent_abilities_error( 'not_available', 'Fluent Community member model is not available.' );
+	}
+
+	try {
+		$profile = \FluentCommunity\App\Models\XProfile::where( 'user_id', $user_id )->first();
+	} catch ( \Throwable $throwable ) {
+		return fluent_abilities_error( 'not_available', 'Fluent Community member lookup is not available.' );
+	}
+	if ( ! $profile || 'active' !== (string) ( $profile->status ?? '' ) ) {
+		return fluent_abilities_error( 'not_found', 'Member not found or inactive.' );
+	}
+
+	return $user;
+}
+
+/**
+ * Resolve the authenticated principal and optionally require active membership.
+ *
+ * @param bool $require_member Whether an active XProfile is required.
+ * @return int|WP_Error
+ */
+function fluent_abilities_messaging_current_user_id( $require_member = true ) {
+	$user_id = get_current_user_id();
+	if ( $user_id < 1 ) {
+		return fluent_abilities_error( 'rest_forbidden', 'Authentication is required.' );
+	}
+	if ( ! get_userdata( $user_id ) ) {
+		return fluent_abilities_error( 'rest_forbidden', 'Authentication is required.' );
+	}
+
+	if ( $require_member ) {
+		$member = fluent_abilities_messaging_active_member( $user_id );
+		if ( is_wp_error( $member ) ) {
+			return $member;
+		}
+	}
+
+	return $user_id;
+}
+
+/**
+ * Look up an active thread with participant/admin authorization.
+ *
+ * Missing threads, inactive threads, inactive members, inactive pivots, and
+ * non-participants share one not_found result after authentication.
+ *
+ * @param mixed  $thread_id Input thread ID.
+ * @param string $mode      read or write. Writes never grant an admin bypass.
+ * @return object|WP_Error
+ */
+function fluent_abilities_messaging_authorized_thread( $thread_id, $mode = 'read' ) {
+	$thread_id = fluent_abilities_messaging_positive_id( $thread_id, 'thread_id' );
+	if ( is_wp_error( $thread_id ) ) {
+		return $thread_id;
+	}
+
+	$user_id = fluent_abilities_messaging_current_user_id( false );
+	if ( is_wp_error( $user_id ) ) {
+		return $user_id;
+	}
+
+	$is_admin = current_user_can( 'manage_options' );
+	if ( 'read' !== $mode || ! $is_admin ) {
+		$member = fluent_abilities_messaging_active_member( $user_id );
+		if ( is_wp_error( $member ) ) {
+			return 'not_available' === $member->get_error_code()
+				? $member
+				: fluent_abilities_error( 'not_found', 'Thread not found.' );
+		}
+	}
+
+	$thread = wpFluent()->table( 'fcom_chat_threads' )
+		->where( 'id', $thread_id )
+		->where( 'status', 'active' )
+		->whereNull( 'space_id' )
+		->first();
+
+	if ( ! $thread ) {
+		return fluent_abilities_error( 'not_found', 'Thread not found.' );
+	}
+
+	if ( 'read' === $mode && $is_admin ) {
+		return $thread;
+	}
+
+	$pivot = wpFluent()->table( 'fcom_chat_thread_users' )
+		->where( 'thread_id', $thread_id )
+		->where( 'user_id', $user_id )
+		->where( 'status', 'active' )
+		->first();
+
+	return $pivot ? $thread : fluent_abilities_error( 'not_found', 'Thread not found.' );
+}
+
+/**
+ * Persist and dispatch a message through Fluent Messaging's native lifecycle.
+ *
+ * This deliberately uses the vendor model instead of writing the chat tables
+ * directly. Fluent Messaging's Message::creating hook owns the thread counter,
+ * and its public after_add_message action is the integration seam consumed by
+ * notifications and the event-to-agent bridge. The realtime payload mirrors
+ * ChatController::addMessage() in Fluent Messaging 2.4.01.
+ *
+ * @param object $thread  Authorized active Fluent Messaging thread.
+ * @param int    $user_id Authenticated, active participant WordPress user ID.
+ * @param string $text    Sanitized message body.
+ * @param string $request_fingerprint Server-owned request fingerprint.
+ * @return array|WP_Error Persisted message and delivery state, or typed error.
+ */
+function fluent_abilities_messaging_send_native_message( $thread, $user_id, $text, $request_fingerprint ) {
+	$required_calls = array(
+		array( '\\FluentMessaging\\App\\Models\\Message', 'create' ),
+		array( '\\FluentMessaging\\App\\Models\\ThreadUser', 'where' ),
+		array( '\\FluentMessaging\\App\\Services\\ChatHelper', 'broadcastToActiveDmRecipients' ),
+		array( '\\FluentCommunity\\App\\Services\\ProfileHelper', 'getXProfilePublicFields' ),
+	);
+
+	foreach ( $required_calls as $required_call ) {
+		if ( ! is_callable( $required_call ) ) {
+			return fluent_abilities_error( 'not_available', 'The supported Fluent Messaging runtime is not available.' );
+		}
+	}
+
+	try {
+		$message = \FluentMessaging\App\Models\Message::create( array(
+			'thread_id' => (int) $thread->id,
+			'user_id'   => (int) $user_id,
+			'text'      => $text,
+			'meta'      => array(
+				'mycelium_origin'  => 'customer_ability',
+				'mycelium_request' => $request_fingerprint,
+			),
+		) );
+	} catch ( \Throwable $throwable ) {
+		return new WP_Error(
+			'message_state_unknown',
+			'Message persistence could not be confirmed. Do not retry automatically.',
+			array( 'status' => 500, 'persistence_state' => 'unknown', 'retry_safe' => false )
+		);
+	}
+
+	if ( ! is_object( $message ) ) {
+		return fluent_abilities_error( 'create_failed', 'Message could not be persisted.' );
+	}
+	if ( empty( $message->id ) ) {
+		return new WP_Error(
+			'message_state_unknown',
+			'Message persistence could not be confirmed. Do not retry automatically.',
+			array( 'status' => 500, 'persistence_state' => 'unknown', 'retry_safe' => false )
+		);
+	}
+
+	$warnings = array();
+
+	// This is Fluent Messaging's native post-persistence integration seam.
+	try {
+		do_action( 'fluent_messaging/after_add_message', $message );
+	} catch ( \Throwable $throwable ) {
+		$warnings[] = 'after_add_message_failed';
+	}
+
+	try {
+		$updated = \FluentMessaging\App\Models\ThreadUser::where( 'user_id', (int) $user_id )
+			->where( 'thread_id', (int) $thread->id )
+			->update( array( 'last_seen_message_id' => (int) $message->id ) );
+		if ( ! $updated ) {
+			$warnings[] = 'last_seen_update_failed';
+		}
+	} catch ( \Throwable $throwable ) {
+		$warnings[] = 'last_seen_update_failed';
+	}
+
+	$payload = null;
+	try {
+		if ( ! is_callable( array( $message, 'load' ) ) ) {
+			throw new RuntimeException( 'Message relation loader unavailable.' );
+		}
+		$message->load( array(
+			'xprofile' => function( $query ) {
+				$query->select( \FluentCommunity\App\Services\ProfileHelper::getXProfilePublicFields() );
+			},
+		) );
+		$payload = fluent_abilities_messaging_realtime_payload( $thread, $message );
+	} catch ( \Throwable $throwable ) {
+		$warnings[] = 'realtime_payload_failed';
+	}
+
+	if ( null !== $payload ) {
+		try {
+			$broadcast = \FluentMessaging\App\Services\ChatHelper::broadcastToActiveDmRecipients(
+				(int) $thread->id,
+				(int) $user_id,
+				'message',
+				$payload
+			);
+			if ( is_wp_error( $broadcast ) ) {
+				$warnings[] = 'realtime_broadcast_failed';
+			}
+		} catch ( \Throwable $throwable ) {
+			$warnings[] = 'realtime_broadcast_failed';
+		}
+	}
+
+	return array(
+		'message'        => $message,
+		'delivery_state' => $warnings ? 'degraded' : 'dispatched',
+		'warnings'       => array_values( array_unique( $warnings ) ),
+	);
+}
+
+/**
+ * Build the exact allowlisted payload sent to Fluent Messaging subscribers.
+ *
+ * @param object $thread  Private thread.
+ * @param object $message Persisted message with loaded public xprofile.
+ * @return array
+ */
+function fluent_abilities_messaging_realtime_payload( $thread, $message ) {
+	$profile        = $message->xprofile ?? null;
+	$profile_values = array();
+	if ( is_object( $profile ) && is_callable( array( $profile, 'toArray' ) ) ) {
+		$profile_values = $profile->toArray();
+	} elseif ( is_object( $profile ) ) {
+		$profile_values = get_object_vars( $profile );
+	} elseif ( is_array( $profile ) ) {
+		$profile_values = $profile;
+	}
+
+	$public_profile = array();
+	foreach ( \FluentCommunity\App\Services\ProfileHelper::getXProfilePublicFields() as $field ) {
+		if ( is_string( $field ) && array_key_exists( $field, $profile_values ) ) {
+			$public_profile[ $field ] = $profile_values[ $field ];
+		}
+	}
+
+	$dto = array(
+		'id'         => (int) $message->id,
+		'thread_id'  => (int) $thread->id,
+		'user_id'    => (int) $message->user_id,
+		'text'       => (string) $message->text,
+		'created_at' => (string) $message->created_at,
+		'updated_at' => (string) ( $message->updated_at ?? $message->created_at ),
+		'xprofile'   => $public_profile,
+	);
+
+	return array(
+		'thread_id' => (int) $thread->id,
+		'message'   => fluent_abilities_redact_secret_fields( $dto ),
+	);
+}
+
+/**
+ * Validate pagination at the callback boundary (schemas are not the only door).
+ *
+ * @param array $input Ability input.
+ * @return array|WP_Error
+ */
+function fluent_abilities_messaging_pagination( $input ) {
+	$page     = array_key_exists( 'page', $input ) ? fluent_abilities_messaging_positive_id( $input['page'], 'page' ) : 1;
+	$per_page = array_key_exists( 'per_page', $input ) ? fluent_abilities_messaging_positive_id( $input['per_page'], 'per_page' ) : 20;
+
+	if ( is_wp_error( $page ) ) {
+		return $page;
+	}
+	if ( is_wp_error( $per_page ) ) {
+		return $per_page;
+	}
+	if ( $per_page > 100 ) {
+		return fluent_abilities_messaging_invalid_input( 'per_page must be between 1 and 100.' );
+	}
+
+	return array(
+		'page'     => $page,
+		'per_page' => $per_page,
+		'offset'   => ( $page - 1 ) * $per_page,
+	);
+}
+
+/**
+ * Messaging-local pagination schema with explicit bounds.
+ *
+ * @return array
+ */
+function fluent_abilities_messaging_pagination_schema() {
+	return array(
+		'page' => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'default'     => 1,
+			'description' => 'Page number.',
+		),
+		'per_page' => array(
+			'type'        => 'integer',
+			'minimum'     => 1,
+			'maximum'     => 100,
+			'default'     => 20,
+			'description' => 'Items per page.',
+		),
+	);
+}
+
+/**
+ * Convert an unserialized value to arrays/scalars only with hard traversal caps.
+ *
+ * @param mixed $value Value to project.
+ * @param int   $depth Current depth.
+ * @param int   $nodes Traversed node count.
+ * @return mixed|null
+ */
+function fluent_abilities_messaging_plain_value( $value, $depth = 0, &$nodes = 0 ) {
+	++$nodes;
+	if ( $depth > 20 || $nodes > 1000 || is_object( $value ) || is_resource( $value ) ) {
+		return null;
+	}
+	if ( is_null( $value ) || is_scalar( $value ) ) {
+		return $value;
+	}
+	if ( ! is_array( $value ) ) {
+		return null;
+	}
+
+	$out = array();
+	foreach ( $value as $key => $item ) {
+		if ( ! is_int( $key ) && ! is_string( $key ) ) {
+			continue;
+		}
+		$out[ $key ] = fluent_abilities_messaging_plain_value( $item, $depth + 1, $nodes );
+	}
+	return $out;
+}
+
+/**
+ * Safely decode and redact vendor message metadata.
+ *
+ * Object construction is disabled during unserialize. Only decoded arrays are
+ * returned; raw/invalid/scalar/object payloads fail closed to null.
+ *
+ * @param mixed $raw Stored vendor metadata.
+ * @return array|null
+ */
+function fluent_abilities_messaging_safe_meta( $raw ) {
+	if ( is_array( $raw ) ) {
+		$decoded = $raw;
+	} elseif ( is_string( $raw ) && '' !== $raw ) {
+		$decoded = json_decode( $raw, true );
+		if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+			$decoded = @unserialize( $raw, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- invalid vendor metadata fails closed.
+		}
+	} else {
+		return null;
+	}
+
+	if ( ! is_array( $decoded ) ) {
+		return null;
+	}
+
+	$nodes = 0;
+	$plain = fluent_abilities_messaging_plain_value( $decoded, 0, $nodes );
+	return is_array( $plain ) ? fluent_abilities_redact_secret_fields( $plain ) : null;
+}
+
+/**
+ * Start the transaction that owns thread + initial-participant creation.
+ *
+ * Fluent Messaging stores both models in the WordPress database. Its query
+ * layer uses the active WordPress connection, so the explicit SQL boundary
+ * covers both model writes without depending on optional vendor helpers.
+ *
+ * @return true|WP_Error
+ */
+function fluent_abilities_messaging_begin_transaction() {
+	global $wpdb;
+
+	if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'query' ) ) {
+		return new WP_Error(
+			'create_transaction_failed',
+			'Thread creation could not start safely.',
+			array( 'status' => 500, 'operation' => 'begin', 'persistence_state' => 'not_started' )
+		);
+	}
+
+	if ( false === $wpdb->query( 'START TRANSACTION' ) ) {
+		return new WP_Error(
+			'create_transaction_failed',
+			'Thread creation could not start safely.',
+			array( 'status' => 500, 'operation' => 'begin', 'persistence_state' => 'not_started' )
+		);
+	}
+
+	return true;
+}
+
+/**
+ * Roll back thread creation and make an unconfirmed state explicit.
+ *
+ * @param WP_Error $failure Original creation failure.
+ * @param int      $thread_id Inserted thread ID, when known.
+ * @return WP_Error
+ */
+function fluent_abilities_messaging_rollback_creation( $failure, $thread_id = 0 ) {
+	global $wpdb;
+
+	if ( false === $wpdb->query( 'ROLLBACK' ) ) {
+		return new WP_Error(
+			'create_transaction_rollback_failed',
+			'Thread creation failed and rollback could not be confirmed.',
+			array(
+				'status'            => 500,
+				'operation'         => 'rollback',
+				'thread_id'         => (int) $thread_id,
+				'persistence_state' => 'unknown',
+				'retry_safe'        => false,
+				'cause'             => array(
+					'code'    => $failure->get_error_code(),
+					'message' => $failure->get_error_message(),
+				),
+			)
+		);
+	}
+
+	$data                      = (array) $failure->get_error_data();
+	$data['status']            = $data['status'] ?? 500;
+	$data['rollback_state']    = 'succeeded';
+	$data['persistence_state'] = 'rolled_back';
+
+	return new WP_Error( $failure->get_error_code(), $failure->get_error_message(), $data );
+}
+
+/**
+ * Commit thread creation, retaining ambiguity if its acknowledgement is lost.
+ *
+ * Once COMMIT has been sent, a false return cannot distinguish a rejected
+ * commit from an applied commit whose acknowledgement was lost. A subsequent
+ * ROLLBACK is only best-effort cleanup and cannot prove that nothing persisted.
+ *
+ * @param int $thread_id Inserted thread ID.
+ * @return true|WP_Error
+ */
+function fluent_abilities_messaging_commit_creation( $thread_id ) {
+	global $wpdb;
+
+	if ( false !== $wpdb->query( 'COMMIT' ) ) {
+		return true;
+	}
+
+	$rollback_state = false === $wpdb->query( 'ROLLBACK' ) ? 'failed' : 'succeeded';
+
+	return new WP_Error(
+		'create_transaction_commit_failed',
+		'Thread creation commit could not be confirmed.',
+		array(
+			'status'            => 500,
+			'operation'         => 'commit',
+			'thread_id'         => (int) $thread_id,
+			'rollback_state'    => $rollback_state,
+			'persistence_state' => 'unknown',
+			'retry_safe'        => false,
+		)
+	);
+}
