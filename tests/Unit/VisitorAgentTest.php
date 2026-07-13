@@ -42,7 +42,7 @@ class VisitorAgentTest extends TestCase {
 		global $_wp_registered_abilities, $_wp_test_action_callbacks;
 		$_wp_registered_abilities  = array();
 		$_wp_test_action_callbacks = array();
-		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'] );
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_user_caps'] );
 
 		// A default model so the engine's model resolution succeeds (Stage A1 hard-
 		// errors when neither a per-agent nor a global default model is set).
