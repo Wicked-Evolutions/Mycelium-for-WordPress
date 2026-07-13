@@ -14,6 +14,9 @@ declare( strict_types=1 );
 namespace WickedEvolutions\McpAdapter\Handlers\Prompts;
 
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthScopeEnforcer;
+use WickedEvolutions\McpAdapter\Abilities\ExecuteAbilityAbility;
+use WickedEvolutions\McpAdapter\Abilities\MetaDispatchGuard;
+use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Core\McpServer;
 use WickedEvolutions\McpAdapter\Handlers\HandlerHelperTrait;
 use WickedEvolutions\McpAdapter\Infrastructure\ErrorHandling\McpErrorFactory;
@@ -183,6 +186,36 @@ class PromptsHandler {
 						'prompt_name'    => $prompt_name,
 						'failure_reason' => 'ability_retrieval_failed',
 						'error_code'     => $ability->get_error_code(),
+						'is_builder'     => false,
+					),
+				);
+			}
+
+			if ( ! PermissionManager::is_enabled( $ability->get_name() ) ) {
+				$disabled = ExecuteAbilityAbility::disabled_ability_error( $ability );
+				return array(
+					'error'     => array(
+						'code'    => McpErrorFactory::PERMISSION_DENIED,
+						'message' => $disabled->get_error_message(),
+						'data'    => $disabled->get_error_data(),
+					),
+					'_metadata' => array(
+						'component_type' => 'prompt',
+						'prompt_name'    => $prompt_name,
+						'ability_name'   => $ability->get_name(),
+						'failure_reason' => 'ability_disabled',
+						'is_builder'     => false,
+					),
+				);
+			}
+			if ( MetaDispatchGuard::is_dispatcher( $ability->get_name() ) ) {
+				return array(
+					'error'     => McpErrorFactory::permission_denied( $request_id, 'Meta-dispatch abilities cannot execute through prompts.' )['error'],
+					'_metadata' => array(
+						'component_type' => 'prompt',
+						'prompt_name'    => $prompt_name,
+						'ability_name'   => $ability->get_name(),
+						'failure_reason' => 'nested_meta_dispatch',
 						'is_builder'     => false,
 					),
 				);

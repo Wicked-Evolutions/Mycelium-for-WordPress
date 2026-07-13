@@ -335,21 +335,14 @@ class ToolsHandler {
 
 		// Check if the ability is disabled by admin settings.
 		if ( ! PermissionManager::is_enabled( $ability->get_name() ) ) {
-			$permission = PermissionManager::get_permission( $ability );
+			$disabled   = ExecuteAbilityAbility::disabled_ability_error( $ability );
+			$data       = $disabled->get_error_data();
+			$permission = is_array( $data ) ? (string) ( $data['permission'] ?? '' ) : '';
 
 			return array(
 				'error'     => array(
-					'message' => sprintf(
-						'Ability "%s" is disabled. It requires "%s" permission. Enable it in Settings → MCP Abilities.',
-						$ability->get_name(),
-						$permission
-					),
-					'data'    => array(
-						'error'      => 'permission_required',
-						'permission' => $permission,
-						'ability'    => $ability->get_name(),
-						'enabled'    => false,
-					),
+					'message' => $disabled->get_error_message(),
+					'data'    => $data,
 				),
 				'_metadata' => array(
 					'component_type' => 'tool',
@@ -590,7 +583,10 @@ class ToolsHandler {
 	 * @return bool|\WP_Error
 	 */
 	protected static function check_meta_dispatch_target( string $outer_ability, $args ) {
-		if ( 'mycelium/abilities-call' !== $outer_ability ) {
+		$dispatcher = MetaDispatchGuard::canonical_name( $outer_ability );
+		if ( 'mycelium/abilities-call' !== $dispatcher ) {
+			// execute-ability and batch-execute retain their own established target
+			// gates and response shaping. This boundary owns only abilities-call.
 			return true;
 		}
 

@@ -469,7 +469,6 @@ function wp_abilities_prepare_safe_fetch(
 		return new WP_Error( 'http_request_failed', 'Secure remote fetch requires the cURL transport for DNS pinning.' );
 	}
 
-	$resolver      = $resolver ?? 'gethostbyname';
 	$curl_setter   = $curl_setter ?? 'curl_setopt';
 	$url           = esc_url_raw( $url );
 	$parsed        = wp_parse_url( $url );
@@ -505,35 +504,25 @@ function wp_abilities_prepare_safe_fetch(
 		);
 	}
 
-    $host = $parsed['host'] ?? '';
-    if ( $host === '' ) {
-        return new WP_Error( 'ability_invalid_input', 'Could not parse hostname from URL.' );
-    }
+	$host = $parsed['host'] ?? '';
+	if ( '' === $host ) {
+		return new WP_Error( 'ability_invalid_input', 'Could not parse hostname from URL.' );
+	}
 
-    // wp_parse_url() returns bracketed IPv6 hosts ([::1]); strip for IP validation.
-    $host_for_ip = ( $host[0] === '[' && substr( $host, -1 ) === ']' )
-        ? substr( $host, 1, -1 )
-        : $host;
+	$host_for_ip = \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::normalize_host( $host );
+	$resolved    = \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::resolve_all( $host_for_ip, $resolver );
+	if ( array() === $resolved ) {
+		return new WP_Error( 'ability_invalid_input', 'Could not resolve hostname.' );
+	}
 
-    if ( filter_var( $host_for_ip, FILTER_VALIDATE_IP ) ) {
-        $resolved_ip = $host_for_ip;
-    } else {
-        $resolved_ip = $resolver( $host );
-        if ( ! is_string( $resolved_ip ) || $resolved_ip === '' || $resolved_ip === $host ) {
-            return new WP_Error( 'ability_invalid_input', 'Could not resolve hostname.' );
-        }
-    }
-
-	if ( wp_abilities_is_private_ip( $resolved_ip ) ) {
-        return new WP_Error(
-            'rest_forbidden',
-            'URL resolves to a private/internal IP address. Requests to private networks are blocked to prevent SSRF.'
-        );
+	if ( ! \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::all_global( $resolved ) ) {
+		return new WP_Error(
+			'rest_forbidden',
+			'URL resolves to a private/internal IP address. Requests to private networks are blocked to prevent SSRF.'
+		);
 	}
 	$port          = isset( $parsed['port'] ) ? (int) $parsed['port'] : ( 'https' === $parsed['scheme'] ? 443 : 80 );
-	$curl_host     = $host_for_ip;
-	$curl_ip       = false !== strpos( $resolved_ip, ':' ) ? '[' . $resolved_ip . ']' : $resolved_ip;
-	$resolve_entry = "{$curl_host}:{$port}:{$curl_ip}";
+	$resolve_entry = \WickedEvolutions\Mycelium\Security\DnsResolutionPolicy::curl_resolve_entry( $host_for_ip, $port, reset( $resolved ) );
 
 	$request_args_filter = static function ( $args, $request_url ) use ( $url ) {
 		if ( $request_url !== $url ) {
@@ -631,6 +620,33 @@ const WP_ABILITIES_SAFE_FETCH_MAX_REDIRECTS = 5;
 
 /** Maximum body size accepted by SSRF-guarded remote fetches (10 MiB). */
 const WP_ABILITIES_SAFE_FETCH_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+/**
+ * Remove caller credentials before following a redirect to another origin.
+ *
+ * @internal
+ */
+function wp_abilities_strip_cross_origin_sensitive_headers( array $args, string $from_url, string $to_url ) {
+	$from = wp_parse_url( $from_url );
+	$to   = wp_parse_url( $to_url );
+	if ( ! is_array( $from ) || ! is_array( $to ) ) {
+		unset( $args['headers'] );
+		return $args;
+	}
+	$from_port = isset( $from['port'] ) ? (int) $from['port'] : ( ( $from['scheme'] ?? '' ) === 'https' ? 443 : 80 );
+	$to_port   = isset( $to['port'] ) ? (int) $to['port'] : ( ( $to['scheme'] ?? '' ) === 'https' ? 443 : 80 );
+	$same_origin = strtolower( (string) ( $from['scheme'] ?? '' ) ) === strtolower( (string) ( $to['scheme'] ?? '' ) )
+		&& strtolower( (string) ( $from['host'] ?? '' ) ) === strtolower( (string) ( $to['host'] ?? '' ) )
+		&& $from_port === $to_port;
+	if ( $same_origin ) {
+		return $args;
+	}
+	// WordPress accepts associative arrays, numeric raw-header arrays, and raw
+	// header strings. Drop the complete caller header/cookie set across origins;
+	// selective parsing would leave representation-dependent credential bypasses.
+	unset( $args['headers'], $args['cookies'] );
+	return $args;
+}
 
 /**
  * Reject a safe-fetch response that declares or contains too many bytes.
@@ -731,6 +747,8 @@ function wp_abilities_safe_remote_get( string $url, array $args = array() ) {
             $port_part = isset( $base['port'] ) ? ':' . $base['port'] : '';
             $location  = $base['scheme'] . '://' . $base['host'] . $port_part . $location;
         }
+
+		$args = wp_abilities_strip_cross_origin_sensitive_headers( $args, $prep['url'], $location );
 
         $url = $location;
     }

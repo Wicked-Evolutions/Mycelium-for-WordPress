@@ -100,6 +100,10 @@ class CounterStore {
 			return PHP_INT_MAX;
 		} finally {
 			if ( $locked ) {
+				// Intentional #51 distinction: this primitive has already persisted
+				// the exact counter value. Release uncertainty cannot undo that
+				// increment; OAuth's dual-window admission instead denies because it
+				// reports an admission decision rather than a count.
 				try {
 					$release = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
 					if ( is_string( $release ) && '' !== $release ) {

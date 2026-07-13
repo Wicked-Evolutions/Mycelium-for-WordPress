@@ -18,15 +18,72 @@ namespace WickedEvolutions\McpAdapter\Abilities;
  */
 final class MetaDispatchGuard {
 
-	/** @var array<string, true> */
-	private const META_TARGETS = array(
-		'mcp-adapter/execute-ability' => true,
-		'mcp-adapter-execute-ability' => true,
-		'mycelium/abilities-call'      => true,
-		'mycelium-abilities-call'      => true,
-		'mcp-adapter/batch-execute'   => true,
-		'mcp-adapter-batch-execute'   => true,
+	public const KIND_SINGLE = 'single';
+	public const KIND_BATCH  = 'batch';
+
+	/**
+	 * Authoritative dispatcher inventory.
+	 *
+	 * Canonical registry slugs are keys. Wire names are the names emitted by the
+	 * MCP tools surface, where `/` is represented as `-`.
+	 *
+	 * @var array<string, array{wire:string,kind:string}>
+	 */
+	private const DISPATCHERS = array(
+		'mcp-adapter/execute-ability' => array(
+			'wire' => 'mcp-adapter-execute-ability',
+			'kind' => self::KIND_SINGLE,
+		),
+		'mycelium/abilities-call' => array(
+			'wire' => 'mycelium-abilities-call',
+			'kind' => self::KIND_SINGLE,
+		),
+		'mcp-adapter/batch-execute' => array(
+			'wire' => 'mcp-adapter-batch-execute',
+			'kind' => self::KIND_BATCH,
+		),
 	);
+
+	/**
+	 * Return the inventory for parity checks and policy consumers.
+	 *
+	 * @return array<string, array{wire:string,kind:string}>
+	 */
+	public static function inventory(): array {
+		return self::DISPATCHERS;
+	}
+
+	/**
+	 * Resolve a canonical or MCP wire spelling to its canonical ability slug.
+	 */
+	public static function canonical_name( $target ): ?string {
+		if ( ! is_string( $target ) || '' === $target ) {
+			return null;
+		}
+
+		if ( isset( self::DISPATCHERS[ $target ] ) ) {
+			return $target;
+		}
+
+		foreach ( self::DISPATCHERS as $canonical => $policy ) {
+			if ( $policy['wire'] === $target ) {
+				return $canonical;
+			}
+		}
+
+		return null;
+	}
+
+	/** Return the dispatcher kind, or null for an ordinary ability. */
+	public static function kind( $target ): ?string {
+		$canonical = self::canonical_name( $target );
+		return null === $canonical ? null : self::DISPATCHERS[ $canonical ]['kind'];
+	}
+
+	/** Whether the value is any canonical or MCP wire dispatcher spelling. */
+	public static function is_dispatcher( $target ): bool {
+		return null !== self::canonical_name( $target );
+	}
 
 	/**
 	 * Reject a nested dispatcher without inspecting its potentially recursive payload.
@@ -35,7 +92,7 @@ final class MetaDispatchGuard {
 	 * @return true|\WP_Error
 	 */
 	public static function check_target( $target ) {
-		if ( ! is_string( $target ) || ! isset( self::META_TARGETS[ $target ] ) ) {
+		if ( ! self::is_dispatcher( $target ) ) {
 			return true;
 		}
 

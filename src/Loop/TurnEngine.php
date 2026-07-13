@@ -49,6 +49,7 @@ namespace WickedEvolutions\Mycelium\Loop;
 
 use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
 use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\McpAdapter\Abilities\MetaDispatchGuard;
 use WickedEvolutions\Mycelium\Settings\ModelSettings;
 
 defined( 'ABSPATH' ) || exit;
@@ -604,7 +605,9 @@ final class TurnEngine {
 	 * @return ToolCall[]
 	 */
 	private function meta_dispatch_inner_calls( ToolCall $call ) {
-		if ( 'mcp-adapter/execute-ability' === $call->ability ) {
+		$dispatcher = MetaDispatchGuard::canonical_name( $call->ability );
+
+		if ( 'mcp-adapter/execute-ability' === $dispatcher ) {
 			$target = $this->ability_name_from_tool_name( (string) ( $call->args['ability_name'] ?? '' ) );
 			if ( '' === $target ) {
 				return array();
@@ -615,7 +618,7 @@ final class TurnEngine {
 			return array( new ToolCall( $target, $params, $call->call_id . ':inner' ) );
 		}
 
-		if ( 'mycelium/abilities-call' === $call->ability ) {
+		if ( 'mycelium/abilities-call' === $dispatcher ) {
 			$target = $this->ability_name_from_tool_name( (string) ( $call->args['ability_name'] ?? '' ) );
 			if ( '' === $target ) {
 				return array();
@@ -626,7 +629,7 @@ final class TurnEngine {
 			return array( new ToolCall( $target, $params, $call->call_id . ':inner' ) );
 		}
 
-		if ( 'mcp-adapter/batch-execute' === $call->ability ) {
+		if ( 'mcp-adapter/batch-execute' === $dispatcher ) {
 			$out      = array();
 			$requests = isset( $call->args['requests'] ) && is_array( $call->args['requests'] ) ? $call->args['requests'] : array();
 			foreach ( $requests as $i => $request ) {

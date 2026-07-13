@@ -301,4 +301,36 @@ final class SafeFetchSecurityTest extends TestCase {
 		$this->assertInstanceOf( WP_Error::class, $result );
 		$this->assertSame( 'http_response_too_large', $result->get_error_code() );
 	}
+
+	public function test_cross_origin_redirect_strips_credentials_but_same_origin_keeps_them(): void {
+		$args = array( 'headers' => array(
+			'Authorization' => 'Bearer secret',
+			'Cookie'        => 'sid=secret',
+			'X-Api-Key'     => 'secret',
+			'X-Auth-Token'  => 'secret',
+			'X-Goog-Api-Key' => 'secret',
+			'Accept'        => 'application/json',
+		), 'cookies' => array( 'sid' => 'argument-secret' ) );
+
+		$same = wp_abilities_strip_cross_origin_sensitive_headers( $args, 'https://example.test/a', 'https://example.test/b' );
+		$cross = wp_abilities_strip_cross_origin_sensitive_headers( $args, 'https://example.test/a', 'https://other.test/b' );
+
+		$this->assertSame( $args, $same );
+		$this->assertArrayNotHasKey( 'headers', $cross );
+		$this->assertArrayNotHasKey( 'cookies', $cross );
+	}
+
+	public function test_cross_origin_redirect_drops_raw_header_representations(): void {
+		foreach ( array(
+			"Authorization: Bearer secret\r\nAccept: application/json",
+			array( 'Authorization: Bearer secret', 'X-Api-Key: secret' ),
+		) as $headers ) {
+			$result = wp_abilities_strip_cross_origin_sensitive_headers(
+				array( 'headers' => $headers ),
+				'https://example.test/a',
+				'https://other.test/b'
+			);
+			$this->assertArrayNotHasKey( 'headers', $result );
+		}
+	}
 }

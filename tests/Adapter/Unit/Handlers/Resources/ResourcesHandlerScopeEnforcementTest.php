@@ -17,6 +17,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Handlers\Resources;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthRequestContext;
+use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\McpAdapter\Core\McpServer;
 use WickedEvolutions\McpAdapter\Domain\Resources\McpResource;
 use WickedEvolutions\McpAdapter\Handlers\Resources\ResourcesHandler;
@@ -25,12 +26,16 @@ final class ResourcesHandlerScopeEnforcementTest extends TestCase {
 
 	protected function setUp(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
 		$GLOBALS['wp_test_abilities'] = array();
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array();
 	}
 
 	protected function tearDown(): void {
 		OAuthRequestContext::reset();
+		PermissionManager::clear_cache();
 		$GLOBALS['wp_test_abilities'] = array();
+		unset( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] );
 	}
 
 	/**
@@ -107,6 +112,29 @@ final class ResourcesHandlerScopeEnforcementTest extends TestCase {
 			array( array( 'uri' => 'mcp://test/secret', 'text' => 'EXECUTED' ) ),
 			$result['contents']
 		);
+	}
+
+	public function test_disabled_resource_ability_never_executes(): void {
+		$ability  = $this->register_writeable_ability( 'content/get-secret' );
+		$resource = new McpResource( 'content/get-secret', 'mcp://test/secret' );
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['content/get-secret'] = array( 'enabled' => false );
+		PermissionManager::clear_cache();
+
+		$result = $this->handler_with_resource( $resource )->read_resource( array( 'uri' => 'mcp://test/secret' ) );
+
+		$this->assertSame( 0, $ability->execute_calls );
+		$this->assertSame( 'ability_disabled', $result['_metadata']['failure_reason'] );
+		$this->assertSame( 'permission_required', $result['error']['data']['error'] );
+	}
+
+	public function test_meta_dispatch_resource_is_rejected_before_execution(): void {
+		$ability  = $this->register_writeable_ability( 'mycelium/abilities-call' );
+		$resource = new McpResource( 'mycelium/abilities-call', 'mcp://test/dispatch' );
+
+		$result = $this->handler_with_resource( $resource )->read_resource( array( 'uri' => 'mcp://test/dispatch' ) );
+
+		$this->assertSame( 0, $ability->execute_calls );
+		$this->assertSame( 'nested_meta_dispatch', $result['_metadata']['failure_reason'] );
 	}
 
 	public function test_oauth_request_with_required_scope_proceeds_to_execute(): void {

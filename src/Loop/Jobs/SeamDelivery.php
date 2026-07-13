@@ -40,6 +40,7 @@
 namespace WickedEvolutions\Mycelium\Loop\Jobs;
 
 use WickedEvolutions\Mycelium\Loop\TurnResult;
+use WickedEvolutions\Mycelium\Security\DnsResolutionPolicy;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -265,12 +266,8 @@ class SeamDelivery implements JobDelivery {
 		if ( ! $this->curl_transport_is_available( 'https' === $parsed['scheme'] ) ) {
 			return $this->blocked_target_error( $url, 'the Requests cURL transport is unavailable or lacks the required capability' );
 		}
-		$host = (string) $parsed['host'];
-
-		// An IPv6 literal arrives bracketed in a URL host ([::1]) — unwrap it.
-		$candidate = ( '[' === substr( $host, 0, 1 ) && ']' === substr( $host, -1 ) )
-			? substr( $host, 1, -1 )
-			: $host;
+		$host      = (string) $parsed['host'];
+		$candidate = DnsResolutionPolicy::normalize_host( $host );
 
 		// An IP-literal host: check it directly, no DNS.
 		if ( false !== filter_var( $candidate, FILTER_VALIDATE_IP ) ) {
@@ -279,19 +276,16 @@ class SeamDelivery implements JobDelivery {
 			$ips = $this->resolve_host_ips( $host );
 		}
 
-		if ( empty( $ips ) ) {
+		if ( array() === $ips ) {
 			return $this->blocked_target_error( $url, 'the host did not resolve to any address' );
 		}
-		foreach ( $ips as $ip ) {
-			if ( ! $this->is_public_ip( $ip ) ) {
-				return $this->blocked_target_error( $url, 'the host resolves to a non-public IP address (' . $ip . ')' );
-			}
+		if ( ! DnsResolutionPolicy::all_global( $ips ) ) {
+			return $this->blocked_target_error( $url, 'the host resolves to a non-public IP address' );
 		}
 
 		$port          = isset( $parsed['port'] ) ? (int) $parsed['port'] : ( 'https' === $parsed['scheme'] ? 443 : 80 );
 		$resolved_ip   = (string) reset( $ips );
-		$curl_ip       = false !== strpos( $resolved_ip, ':' ) ? '[' . $resolved_ip . ']' : $resolved_ip;
-		$resolve_entry = $candidate . ':' . $port . ':' . $curl_ip;
+		$resolve_entry = DnsResolutionPolicy::curl_resolve_entry( $candidate, $port, $resolved_ip );
 		$request_url   = (string) $url;
 
 		$args_filter = static function ( $args, $filtered_url ) use ( $request_url ) {
@@ -419,17 +413,6 @@ class SeamDelivery implements JobDelivery {
 	}
 
 	/**
-	 * Whether an IP literal is in the PUBLIC (routable) range — i.e. NOT private,
-	 * NOT reserved (which includes loopback and link-local). Works for IPv4 and IPv6.
-	 *
-	 * @param string $ip
-	 * @return bool
-	 */
-	private function is_public_ip( $ip ) {
-		return \WickedEvolutions\Mycelium\Security\GlobalIpAddress::is_global( $ip );
-	}
-
-	/**
 	 * Resolve a hostname to its IPv4 + IPv6 addresses. A seam: overridable in tests
 	 * so the SSRF guard is exercised without real DNS. Returns an empty array when
 	 * the host does not resolve (the caller treats that as a block).
@@ -438,24 +421,7 @@ class SeamDelivery implements JobDelivery {
 	 * @return string[] Resolved IP literals.
 	 */
 	protected function resolve_host_ips( $host ) {
-		$ips = array();
-		if ( function_exists( 'gethostbynamel' ) ) {
-			$v4 = gethostbynamel( $host );
-			if ( is_array( $v4 ) ) {
-				$ips = array_merge( $ips, $v4 );
-			}
-		}
-		if ( function_exists( 'dns_get_record' ) ) {
-			$v6 = @dns_get_record( $host, DNS_AAAA );
-			if ( is_array( $v6 ) ) {
-				foreach ( $v6 as $rec ) {
-					if ( ! empty( $rec['ipv6'] ) ) {
-						$ips[] = (string) $rec['ipv6'];
-					}
-				}
-			}
-		}
-		return array_values( array_unique( $ips ) );
+		return DnsResolutionPolicy::resolve_all( $host );
 	}
 
 	/**

@@ -312,6 +312,9 @@ final class RateLimiter {
 		} finally {
 			try {
 				$release = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
+				// Intentional #51 distinction from CounterStore: this method returns
+				// an admission decision across two windows. Any release uncertainty
+				// therefore changes the decision to a fail-closed Retry-After.
 				if ( ! is_string( $release ) || '1' !== (string) $wpdb->get_var( $release ) ) {
 					$result = 60;
 				}
