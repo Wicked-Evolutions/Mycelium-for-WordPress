@@ -135,6 +135,7 @@ class SessionsController extends \WP_REST_Controller {
 				$row->$col = json_decode( $row->$col, true );
 			}
 		}
+		$row->documents_modified = Session::normalize_documents_modified( $row->documents_modified ?? array() );
 
 		$data = (array) $row;
 
@@ -168,6 +169,9 @@ class SessionsController extends \WP_REST_Controller {
 
 		$data = $request->get_json_params();
 		$data = is_array( $data ) ? $data : array();
+		if ( array_key_exists( 'documents_modified', $data ) ) {
+			$data['documents_modified'] = Session::normalize_documents_modified( $data['documents_modified'] );
+		}
 		$result = Session::update( $row->session_id, $data );
 
 		if ( is_wp_error( $result ) ) {

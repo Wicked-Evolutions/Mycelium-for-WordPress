@@ -186,8 +186,8 @@ class PermissionStore {
 		$this->storage_trusted = true;
 
 		// Merge each known module's stored perms over its defaults (a stored module
-		// missing an op key falls back to the default for that op). `_overrides` is
-		// carried through verbatim.
+		// missing an op key falls back to the default for that op). Overrides have
+		// already been canonicalized while reading storage.
 		$resolved = array();
 		foreach ( $defaults as $slug => $module_defaults ) {
 			$module_saved      = ( isset( $stored[ $slug ] ) && is_array( $stored[ $slug ] ) ) ? $stored[ $slug ] : array();
@@ -241,9 +241,8 @@ class PermissionStore {
 	 * `( string $ability_name, string $module, string $op_type ): bool`. Wire it as
 	 * `array( $store, 'is_ability_enabled' )` (or a closure delegating here).
 	 *
-	 * An unknown module (no manifest) is NOT silently allowed: it has no defaults,
-	 * so module_permissions() returns `{ read:true }` and write/delete deny. This
-	 * is the safe direction — a surface the store does not recognise cannot write.
+	 * An unknown module (no manifest) is NOT silently allowed: it has no trusted
+	 * defaults, so module_permissions() denies every operation.
 	 *
 	 * @param string $ability_name Full ability name (e.g. 'content/update-post').
 	 * @param string $module       Module/operational slug.
@@ -258,11 +257,8 @@ class PermissionStore {
 		$overrides = ( isset( $resolved['_overrides'] ) && is_array( $resolved['_overrides'] ) ) ? $resolved['_overrides'] : array();
 
 		$canonical = AbilityName::canonical( $ability_name );
-		$keys      = array_unique( array( (string) $ability_name, $canonical, AbilityName::legacy( $canonical ) ) );
-		foreach ( $keys as $key ) {
-			if ( array_key_exists( $key, $overrides ) ) {
-				return ! empty( $overrides[ $key ] );
-			}
+		if ( array_key_exists( $canonical, $overrides ) ) {
+			return ! empty( $overrides[ $canonical ] );
 		}
 
 		return $this->can( $module, $op );
@@ -311,16 +307,27 @@ class PermissionStore {
 		$category_to_module = $this->category_to_module_map();
 		$ability_to_module  = $this->ability_to_module_map( $category_to_module );
 		$existing_overrides = ( isset( $existing['_overrides'] ) && is_array( $existing['_overrides'] ) ) ? $existing['_overrides'] : array();
+		$normalized_existing = $this->normalize_overrides( $existing_overrides );
+		if ( null === $normalized_existing ) {
+			// Never turn malformed, currently-untrusted storage into a valid grant.
+			return $existing;
+		}
+		$existing_overrides = $normalized_existing;
 
 		// Keep overrides whose module was NOT submitted; the operator made an
 		// authoritative module-level decision for the submitted ones.
 		$kept = array();
 		foreach ( $existing_overrides as $ability_name => $enabled ) {
-			$module = $this->module_for_ability( (string) $ability_name, $category_to_module, $ability_to_module );
+			$ability_name = AbilityName::canonical( (string) $ability_name );
+			$module       = $this->module_for_ability( $ability_name, $category_to_module, $ability_to_module );
 			if ( $module && isset( $submitted[ $module ] ) ) {
 				continue;
 			}
-			$kept[ (string) $ability_name ] = (bool) $enabled;
+			// A stale pair of spellings must never make an ability more permissive.
+			// Once collapsed, any explicit false wins deterministically.
+			$kept[ $ability_name ] = array_key_exists( $ability_name, $kept )
+				? ( $kept[ $ability_name ] && (bool) $enabled )
+				: (bool) $enabled;
 		}
 
 		// Apply newly submitted overrides — only for submitted modules, and only a
@@ -439,9 +446,11 @@ class PermissionStore {
 	 * Validate and normalize a persisted option without widening permissions.
 	 *
 	 * Partial module maps are retained for backward compatibility. Boolean-like
-	 * values written by older WordPress forms are normalized. Stale module keys
-	 * remain valid for upgrades but are ignored during resolution; malformed module
-	 * maps, operation values, and overrides make the store untrusted.
+	 * values written by older WordPress forms are normalized. Override names are
+	 * collapsed to canonical WordPress-valid spellings; when aliases conflict,
+	 * explicit denial wins. Stale module keys remain valid for upgrades but are
+	 * ignored during resolution; malformed module maps, operation values, and
+	 * overrides make the store untrusted.
 	 *
 	 * @param mixed $stored Raw option value.
 	 * @return array|null
@@ -457,14 +466,11 @@ class PermissionStore {
 				if ( ! is_array( $permissions ) ) {
 					return null;
 				}
-				$normalized['_overrides'] = array();
-				foreach ( $permissions as $ability_name => $enabled ) {
-					$value = $this->normalize_boolean( $enabled );
-					if ( ! is_string( $ability_name ) || '' === $ability_name || null === $value ) {
-						return null;
-					}
-					$normalized['_overrides'][ $ability_name ] = $value;
+				$overrides = $this->normalize_overrides( $permissions );
+				if ( null === $overrides ) {
+					return null;
 				}
+				$normalized['_overrides'] = $overrides;
 				continue;
 			}
 
@@ -479,6 +485,36 @@ class PermissionStore {
 				}
 				$normalized[ $slug ][ $operation ] = $value;
 			}
+		}
+
+		return $normalized;
+	}
+
+	/**
+	 * Collapse compatibility aliases to their canonical stored key.
+	 *
+	 * Earlier pre-release stores may contain both `mycelium/group/action` and
+	 * `mycelium/group-action`. A false value must survive any collision so stale
+	 * data cannot accidentally widen an ability permission.
+	 *
+	 * @param array $overrides Raw override map.
+	 * @return array|null Canonical map, or null for malformed data.
+	 */
+	private function normalize_overrides( array $overrides ) {
+		$normalized = array();
+		foreach ( $overrides as $ability_name => $enabled ) {
+			$value = $this->normalize_boolean( $enabled );
+			if ( ! is_string( $ability_name ) || '' === $ability_name || null === $value ) {
+				return null;
+			}
+
+			$canonical = AbilityName::canonical( $ability_name );
+			if ( '' === $canonical ) {
+				return null;
+			}
+			$normalized[ $canonical ] = array_key_exists( $canonical, $normalized )
+				? ( $normalized[ $canonical ] && $value )
+				: $value;
 		}
 
 		return $normalized;
@@ -547,6 +583,14 @@ class PermissionStore {
 	 * @return bool Whether storage contains the submitted value after the write.
 	 */
 	public function update_option( array $value ) {
+		$value = $this->normalize_stored_permissions( $value );
+		if ( null === $value ) {
+			$this->storage_faulted  = true;
+			$this->storage_trusted  = false;
+			$this->resolved         = null;
+			return false;
+		}
+
 		try {
 			if ( is_multisite() ) {
 				update_site_option( self::OPTION, $value );

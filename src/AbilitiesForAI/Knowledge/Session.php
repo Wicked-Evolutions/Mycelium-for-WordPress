@@ -72,9 +72,21 @@ class Session {
 			$values[] = $args['since'];
 		}
 
-		if ( ! empty( $args['document_id'] ) ) {
-			$where[]  = 'JSON_CONTAINS(documents_modified, %s)';
-			$values[] = wp_json_encode( (int) $args['document_id'] );
+		if ( array_key_exists( 'document_id', $args ) ) {
+			$document_ids = self::normalize_documents_modified( array( $args['document_id'] ) );
+			if ( empty( $document_ids ) ) {
+				// An invalid requested document must not broaden a filtered history view.
+				$where[] = '1=0';
+			} else {
+				$document_id = $document_ids[0];
+				// Existing installations can contain JSON numbers or the pre-normalization
+				// JSON strings. Keep both readable without changing the table contract.
+				// JSON predicates may scan legacy rows, so this remains one count plus one
+				// pagination-bounded item query rather than a schema expansion.
+				$where[]  = '(JSON_CONTAINS(documents_modified, %s) OR JSON_CONTAINS(documents_modified, JSON_QUOTE(%s)))';
+				$values[] = wp_json_encode( $document_id );
+				$values[] = (string) $document_id;
+			}
 		}
 
 		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
@@ -128,7 +140,7 @@ class Session {
 			'ended_at'           => $data['ended_at'] ?? null,
 			'summary'            => $data['summary'] ?? '',
 			'protocols_run'      => wp_json_encode( $data['protocols_run'] ?? array() ),
-			'documents_modified' => wp_json_encode( $data['documents_modified'] ?? array() ),
+			'documents_modified' => wp_json_encode( self::normalize_documents_modified( $data['documents_modified'] ?? array() ) ),
 			'findings'           => wp_json_encode( $data['findings'] ?? array() ),
 			'whats_next'         => $data['whats_next'] ?? null,
 			'user_id'            => $data['user_id'] ?? get_current_user_id(),
@@ -173,7 +185,11 @@ class Session {
 
 			// JSON-encode array fields.
 			if ( in_array( $field, array( 'findings', 'protocols_run', 'documents_modified' ), true ) ) {
-				$value = wp_json_encode( is_array( $value ) ? $value : array() );
+				$value = wp_json_encode(
+					'documents_modified' === $field
+						? self::normalize_documents_modified( $value )
+						: ( is_array( $value ) ? $value : array() )
+				);
 			}
 
 			$update[ $field ] = $value;
@@ -241,6 +257,46 @@ class Session {
 	}
 
 	/**
+	 * Normalize document references at every model and REST boundary.
+	 *
+	 * Numeric strings remain readable for rows written before canonical storage;
+	 * new writes always use unique positive integer IDs.
+	 *
+	 * @param mixed $document_ids Candidate document IDs.
+	 * @return int[]
+	 */
+	public static function normalize_documents_modified( $document_ids ) {
+		if ( ! is_array( $document_ids ) ) {
+			return array();
+		}
+
+		$normalized = array();
+		foreach ( $document_ids as $document_id ) {
+			if ( is_int( $document_id ) ) {
+				$id = $document_id;
+			} elseif ( is_string( $document_id ) && preg_match( '/^[1-9][0-9]*$/', $document_id ) ) {
+				$digits  = $document_id;
+				$maximum = (string) PHP_INT_MAX;
+				if ( '' === $digits
+					|| strlen( $digits ) > strlen( $maximum )
+					|| ( strlen( $digits ) === strlen( $maximum ) && strcmp( $digits, $maximum ) > 0 )
+				) {
+					continue;
+				}
+				$id = (int) $digits;
+			} else {
+				continue;
+			}
+
+			if ( $id > 0 ) {
+				$normalized[ $id ] = $id;
+			}
+		}
+
+		return array_values( $normalized );
+	}
+
+	/**
 	 * Decode JSON columns on a row object.
 	 *
 	 * @param object $row Database row.
@@ -260,6 +316,7 @@ class Session {
 				$row->$col = json_decode( $row->$col, true );
 			}
 		}
+		$row->documents_modified = self::normalize_documents_modified( $row->documents_modified ?? array() );
 
 		return $row;
 	}
