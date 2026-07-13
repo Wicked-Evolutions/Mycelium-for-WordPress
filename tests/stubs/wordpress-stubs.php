@@ -106,6 +106,27 @@ if ( ! function_exists( 'get_option' ) ) {
 		return $_wp_options_store[ $option ] ?? $default;
 	}
 }
+if ( ! function_exists( 'cache_users' ) ) {
+	function cache_users( $user_ids ) {
+		$GLOBALS['myc_messaging_user_cache_calls'] = (int) ( $GLOBALS['myc_messaging_user_cache_calls'] ?? 0 ) + 1;
+		$GLOBALS['myc_messaging_user_cache_ids']   = array_values( array_map( 'intval', (array) $user_ids ) );
+		foreach ( $GLOBALS['myc_messaging_user_cache_ids'] as $user_id ) {
+			if ( isset( $GLOBALS['wp_test_users'][ $user_id ] ) ) {
+				$GLOBALS['myc_wp_user_cache'][ $user_id ] = $GLOBALS['wp_test_users'][ $user_id ];
+			}
+		}
+	}
+}
+if ( ! function_exists( 'wp_cache_get' ) ) {
+	function wp_cache_get( $key, $group = '', $force = false, &$found = null ) {
+		if ( 'users' === $group ) {
+			$found = array_key_exists( (int) $key, $GLOBALS['myc_wp_user_cache'] ?? array() );
+			return $found ? $GLOBALS['myc_wp_user_cache'][ (int) $key ] : false;
+		}
+		$found = false;
+		return false;
+	}
+}
 if ( ! function_exists( 'add_option' ) ) {
 	function add_option( $option, $value = '', $deprecated = '', $autoload = 'yes' ) {
 		global $_wp_options_store;
@@ -318,6 +339,9 @@ if ( ! function_exists( 'wp_set_current_user' ) ) {
 
 if ( ! function_exists( 'get_userdata' ) ) {
 	function get_userdata( $user_id ) {
+		if ( isset( $GLOBALS['myc_messaging_get_userdata_ids'] ) ) {
+			$GLOBALS['myc_messaging_get_userdata_ids'][] = (int) $user_id;
+		}
 		return $GLOBALS['wp_test_users'][ (int) $user_id ] ?? false;
 	}
 }

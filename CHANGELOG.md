@@ -30,6 +30,9 @@ is pre-release (0.x) and versions are not yet tagged.
 - Bounded completed Fluent Messaging idempotency claims to a 90-day replay
   window with fail-closed retention for pending, malformed, or unconfirmed
   records; cleanup is cursor-paginated through the existing daily maintenance.
+- Batched Fluent Messaging thread-list participant hydration across active
+  pivots, Fluent profiles, and the WordPress user cache with a constant query
+  ceiling independent of page size.
 
 ### Knowledge schema 0.7.2
 
