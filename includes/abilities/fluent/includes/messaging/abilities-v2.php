@@ -32,19 +32,20 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/create-thread', array(
 		'label'       => 'Create Chat Thread',
-		'description' => 'Create an active private chat thread. The authenticated creator and every initial participant must be existing WordPress users with active Fluent member profiles; all identities are validated before the first write.',
+		'description' => 'Administrator-only: create an active private one-to-one chat thread for the authenticated administrator and exactly one distinct active Fluent member. All identities are validated before the first write.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'                 => 'object',
 			'additionalProperties' => false,
-			'required'             => array( 'request_key' ),
+			'required'             => array( 'participant_ids', 'request_key' ),
 			'properties' => array(
 				'title'           => array( 'type' => array( 'string', 'null' ), 'maxLength' => 200, 'description' => 'Optional thread title' ),
 				'participant_ids' => array(
 					'type'        => 'array',
-					'description' => 'Optional list of user IDs to add as initial participants (creator auto-added)',
+					'description' => 'Exactly one distinct active Fluent member to add with the authenticated creator',
 					'items'       => array( 'type' => 'integer', 'minimum' => 1 ),
-					'maxItems'    => 25,
+					'minItems'    => 1,
+					'maxItems'    => 1,
 					'uniqueItems' => true,
 				),
 				'status'   => array( 'type' => 'string', 'enum' => array( 'active' ), 'default' => 'active', 'description' => 'MVP thread status' ),
@@ -54,9 +55,12 @@ function fluent_abilities_register_messaging_v2() {
 		'output_schema' => fluent_abilities_schema_success_output( array(
 			'thread_id' => array( 'type' => 'integer' ),
 		) ),
-		'capability'  => 'read',
+		'capability'  => 'manage_options',
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may create chat threads.' );
+			}
 			if ( ! class_exists( '\\FluentMessaging\\App\\Models\\Thread' ) || ! class_exists( '\\FluentMessaging\\App\\Models\\ThreadUser' ) ) {
 				return fluent_abilities_error( 'not_available', 'FluentMessaging Thread/ThreadUser model not available' );
 			}
@@ -97,8 +101,8 @@ function fluent_abilities_register_messaging_v2() {
 			if ( ! is_array( $requested ) ) {
 				return fluent_abilities_messaging_invalid_input( 'participant_ids must be an array.' );
 			}
-			if ( count( $requested ) > 25 ) {
-				return fluent_abilities_messaging_invalid_input( 'participant_ids may contain at most 25 users.' );
+			if ( 1 !== count( $requested ) ) {
+				return fluent_abilities_messaging_invalid_input( 'participant_ids must contain exactly one user.' );
 			}
 
 			$seen = array();
@@ -110,13 +114,16 @@ function fluent_abilities_register_messaging_v2() {
 				if ( isset( $seen[ $pid ] ) ) {
 					return fluent_abilities_messaging_invalid_input( 'participant_ids must contain unique user IDs.' );
 				}
+				if ( $pid === $user_id ) {
+					return fluent_abilities_messaging_invalid_input( 'participant_ids must contain one user distinct from the creator.' );
+				}
 				$seen[ $pid ] = true;
 				if ( ! in_array( $pid, $participants, true ) ) {
 					$participants[] = $pid;
 				}
 			}
-			if ( count( $participants ) > 25 ) {
-				return fluent_abilities_messaging_invalid_input( 'A thread may contain at most 25 participants.' );
+			if ( 2 !== count( $participants ) ) {
+				return fluent_abilities_messaging_invalid_input( 'A private thread must contain exactly two participants.' );
 			}
 
 			// Validate the complete final identity set before the first insert.
@@ -215,7 +222,7 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/update-thread', array(
 		'label'       => 'Update Chat Thread',
-		'description' => 'Update a chat thread title and/or status. Non-admin users must be a participant of the thread.',
+		'description' => 'Administrator-only: update a chat thread title and/or status.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -230,21 +237,13 @@ function fluent_abilities_register_messaging_v2() {
 			'thread_id' => array( 'type' => 'integer' ),
 		) ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may update chat threads.' );
+			}
 			$thread_id = (int) ( $input['id'] ?? 0 );
 			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Thread not found' );
-			}
-
-			$user_id = get_current_user_id();
-			if ( ! current_user_can( 'manage_options' ) ) {
-				$is_participant = wpFluent()->table( 'fcom_chat_thread_users' )
-					->where( 'thread_id', $thread_id )
-					->where( 'user_id', $user_id )
-					->count();
-				if ( ! $is_participant ) {
-					return fluent_abilities_error( 'rest_forbidden', 'You are not a participant in this thread' );
-				}
 			}
 
 			$update = array( 'updated_at' => current_time( 'mysql' ) );
@@ -270,7 +269,7 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->delete( 'fluent-messaging/delete-thread', array(
 		'label'       => 'Delete Chat Thread',
-		'description' => 'Delete a chat thread and cascade-delete its messages and thread-user pivot rows. Admin only.',
+		'description' => 'Administrator-only: delete a chat thread and cascade-delete its messages and thread-user pivot rows.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -287,6 +286,9 @@ function fluent_abilities_register_messaging_v2() {
 		'capability'  => 'manage_options',
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may delete chat threads.' );
+			}
 			$thread_id = (int) ( $input['id'] ?? 0 );
 			$thread    = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
@@ -434,19 +436,10 @@ function fluent_abilities_register_messaging_v2() {
 	// =========================================================================
 	// 4.11.5 — REMOVE PARTICIPANT
 	// =========================================================================
-	// Per research §7.Q2 — self-removal vs admin-removal semantics surfaced:
-	// implementation chooses simplest interpretation: any participant may
-	// remove themselves; manage_options users may remove anyone.
-
-	// Outer permission_callback uses `level => 'write'` (fluent_messaging_write
-	// cap exists; fluent_messaging_delete does NOT — security.php only registers
-	// read+write for messaging). Inner callback enforces self-removal-or-admin
-	// semantics per research §7.Q2 — author/admin check runs inside execute_callback.
 	$reg->delete( 'fluent-messaging/remove-participant', array(
 		'label'       => 'Remove Thread Participant',
-		'description' => 'Remove a user from a chat thread. Users may always remove themselves; only admins (manage_options) may remove other participants.',
+		'description' => 'Administrator-only: remove a user from a chat thread.',
 		'category'    => 'fluent-messaging',
-		'level'       => 'write',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'thread_id', 'user_id' ),
@@ -461,20 +454,14 @@ function fluent_abilities_register_messaging_v2() {
 		) ),
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may remove thread participants.' );
+			}
 			$thread_id = (int) ( $input['thread_id'] ?? 0 );
 			$user_id   = (int) ( $input['user_id'] ?? 0 );
-			$caller_id = get_current_user_id();
-
 			$thread = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->whereNull( 'space_id' )->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Thread not found' );
-			}
-
-			$is_self = ( $caller_id === $user_id );
-			$is_admin = current_user_can( 'manage_options' );
-
-			if ( ! $is_admin && ! $is_self ) {
-				return fluent_abilities_error( 'rest_forbidden', 'Only admins may remove other participants' );
 			}
 
 			$deleted = wpFluent()->table( 'fcom_chat_thread_users' )
@@ -497,7 +484,7 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/update-message', array(
 		'label'       => 'Update Chat Message',
-		'description' => 'Edit a chat message text. Only the original author or an admin (manage_options) may update.',
+		'description' => 'Administrator-only: edit a chat message text.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -511,9 +498,10 @@ function fluent_abilities_register_messaging_v2() {
 			'message_id' => array( 'type' => 'integer' ),
 		) ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may update chat messages.' );
+			}
 			$message_id = (int) ( $input['id'] ?? 0 );
-			$caller_id  = get_current_user_id();
-
 			$message = wpFluent()->table( 'fcom_chat_messages' )->where( 'id', $message_id )->first();
 			if ( ! $message ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
@@ -524,10 +512,6 @@ function fluent_abilities_register_messaging_v2() {
 				->first();
 			if ( ! $thread ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
-			}
-
-			if ( (int) $message->user_id !== $caller_id && ! current_user_can( 'manage_options' ) ) {
-				return fluent_abilities_error( 'rest_forbidden', 'Only the message author or an admin may update this message' );
 			}
 
 			wpFluent()->table( 'fcom_chat_messages' )
@@ -548,14 +532,10 @@ function fluent_abilities_register_messaging_v2() {
 	// 4.11.7 — DELETE MESSAGE
 	// =========================================================================
 
-	// Outer permission_callback uses `level => 'write'` (fluent_messaging_write
-	// cap exists; fluent_messaging_delete does NOT — security.php only registers
-	// read+write for messaging). Inner callback enforces author-or-admin check.
 	$reg->delete( 'fluent-messaging/delete-message', array(
 		'label'       => 'Delete Chat Message',
-		'description' => 'Delete a chat message. Only the original author or an admin (manage_options) may delete. Decrements thread message_count.',
+		'description' => 'Administrator-only: delete a chat message and decrement the thread message count.',
 		'category'    => 'fluent-messaging',
-		'level'       => 'write',
 		'input_schema' => array(
 			'type'       => 'object',
 			'required'   => array( 'id' ),
@@ -568,9 +548,10 @@ function fluent_abilities_register_messaging_v2() {
 		) ),
 		'annotations' => array( 'idempotent' => true ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may delete chat messages.' );
+			}
 			$message_id = (int) ( $input['id'] ?? 0 );
-			$caller_id  = get_current_user_id();
-
 			$message = wpFluent()->table( 'fcom_chat_messages' )->where( 'id', $message_id )->first();
 			if ( ! $message ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
@@ -581,10 +562,6 @@ function fluent_abilities_register_messaging_v2() {
 				->first();
 			if ( ! $private_thread ) {
 				return fluent_abilities_error( 'not_found', 'Message not found' );
-			}
-
-			if ( (int) $message->user_id !== $caller_id && ! current_user_can( 'manage_options' ) ) {
-				return fluent_abilities_error( 'rest_forbidden', 'Only the message author or an admin may delete this message' );
 			}
 
 			$thread_id = (int) $message->thread_id;
@@ -616,7 +593,7 @@ function fluent_abilities_register_messaging_v2() {
 
 	$reg->write( 'fluent-messaging/mark-thread-read', array(
 		'label'       => 'Mark Thread Read',
-		'description' => "Mark a thread as read for the current user by setting last_seen_message_id to the thread's most recent message ID. Caller must be a participant.",
+		'description' => "Administrator-only: mark a thread as read for the current administrator by setting last_seen_message_id to the thread's most recent message ID. The administrator must have an existing participant pivot in the thread.",
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -630,6 +607,9 @@ function fluent_abilities_register_messaging_v2() {
 			'last_seen_message_id' => array( 'type' => array( 'integer', 'null' ) ),
 		) ),
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may mark chat threads as read.' );
+			}
 			$thread_id = (int) ( $input['thread_id'] ?? 0 );
 			$user_id   = get_current_user_id();
 			if ( ! $user_id ) {

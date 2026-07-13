@@ -556,15 +556,32 @@ namespace {
 		}
 
 		public function test_target_capabilities_are_explicit_without_widening_other_messaging_abilities(): void {
+			$admin_only = array(
+				'fluent-messaging/get-messaging-stats',
+				'fluent-messaging/create-thread',
+				'fluent-messaging/update-thread',
+				'fluent-messaging/delete-thread',
+				'fluent-messaging/add-participant',
+				'fluent-messaging/remove-participant',
+				'fluent-messaging/update-message',
+				'fluent-messaging/delete-message',
+				'fluent-messaging/mark-thread-read',
+			);
 			$GLOBALS['_test_user_caps'] = array( 'read' );
 			$this->assertTrue( $GLOBALS['_wp_registered_abilities']['fluent-messaging/get-thread']['permission_callback']() );
 			$this->assertTrue( $GLOBALS['_wp_registered_abilities']['fluent-messaging/send-message']['permission_callback']() );
-			$this->assertTrue( $GLOBALS['_wp_registered_abilities']['fluent-messaging/create-thread']['permission_callback']() );
-			$this->assertFalse( $GLOBALS['_wp_registered_abilities']['fluent-messaging/add-participant']['permission_callback']() );
-			$this->assertFalse( $GLOBALS['_wp_registered_abilities']['fluent-messaging/update-thread']['permission_callback']() );
+			foreach ( $admin_only as $slug ) {
+				$this->assertFalse( $GLOBALS['_wp_registered_abilities'][ $slug ]['permission_callback'](), $slug . ' must deny read-only callers.' );
+			}
+			$this->assertSame(
+				'rest_forbidden',
+				$this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => array( 11 ) ) )->get_error_code()
+			);
 
 			$GLOBALS['_test_user_caps'] = array( 'manage_options' );
-			$this->assertTrue( $GLOBALS['_wp_registered_abilities']['fluent-messaging/add-participant']['permission_callback']() );
+			foreach ( $admin_only as $slug ) {
+				$this->assertTrue( $GLOBALS['_wp_registered_abilities'][ $slug ]['permission_callback'](), $slug . ' must allow administrators.' );
+			}
 			$registered = array_keys( $GLOBALS['_wp_registered_abilities'] );
 			sort( $registered );
 			$this->assertSame(
@@ -809,8 +826,9 @@ namespace {
 		}
 
 		public function test_create_validates_every_member_before_write_and_cleans_partial_creation(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$before = count( $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
-			$invalid = $this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => array( 11, 999 ) ) );
+			$invalid = $this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => array( 999 ) ) );
 			$this->assertSame( 'not_found', $invalid->get_error_code() );
 			$this->assertCount( $before, $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
 
@@ -823,6 +841,7 @@ namespace {
 		}
 
 		public function test_create_reports_begin_commit_and_rollback_uncertainty(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$GLOBALS['myc_messaging_fail_begin'] = true;
 			$begin = $this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => array( 11 ) ) );
 			$this->assertSame( 'create_transaction_failed', $begin->get_error_code() );
@@ -846,6 +865,7 @@ namespace {
 		}
 
 		public function test_create_commit_acknowledgement_loss_retains_claim_after_successful_rollback_response(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$key          = 'thread-ack-lost-0001';
 			$before_count = count( $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
 			$GLOBALS['myc_messaging_commit_applied_ack_lost'] = true;
@@ -864,6 +884,7 @@ namespace {
 		}
 
 		public function test_create_thread_request_key_replays_one_thread(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$key           = 'thread-replay-000001';
 			$before_threads = count( $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
 			$before_pivots  = count( $GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'] );
@@ -878,13 +899,26 @@ namespace {
 		}
 
 		public function test_create_rejects_duplicates_and_bounds_then_creates_valid_private_thread(): void {
-			$this->assertSame( 'ability_invalid_input', $this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => array( 11, 11 ) ) )->get_error_code() );
-			$this->assertSame( 'ability_invalid_input', $this->execute( 'fluent-messaging/create-thread', array( 'title' => str_repeat( 'x', 201 ) ) )->get_error_code() );
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$before        = count( $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
 			$before_pivots = count( $GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'] );
+			$claim_count   = count( array_filter( array_keys( $GLOBALS['_wp_options_store'] ), static function ( $name ) {
+				return str_starts_with( $name, 'mycelium_fm_request_' );
+			} ) );
+
+			foreach ( array( array(), array( 10 ), array( 11, 12 ), array( 11, 11 ) ) as $participants ) {
+				$this->assertSame(
+					'ability_invalid_input',
+					$this->execute( 'fluent-messaging/create-thread', array( 'participant_ids' => $participants ) )->get_error_code()
+				);
+			}
+			$this->assertSame( 'ability_invalid_input', $this->execute( 'fluent-messaging/create-thread', array( 'title' => str_repeat( 'x', 201 ) ) )->get_error_code() );
 			$this->assertSame( 'ability_invalid_input', $this->execute_callback( 'fluent-messaging/create-thread', array( 'space_id' => 7 ) )->get_error_code() );
 			$this->assertCount( $before, $GLOBALS['myc_messaging_tables']['fcom_chat_threads'] );
 			$this->assertCount( $before_pivots, $GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'] );
+			$this->assertSame( $claim_count, count( array_filter( array_keys( $GLOBALS['_wp_options_store'] ), static function ( $name ) {
+				return str_starts_with( $name, 'mycelium_fm_request_' );
+			} ) ) );
 
 			$result = $this->execute( 'fluent-messaging/create-thread', array( 'title' => 'Safe', 'participant_ids' => array( 11 ) ) );
 			$this->assertTrue( $result['success'] );
@@ -942,14 +976,60 @@ namespace {
 
 			$create = $GLOBALS['_wp_registered_abilities']['fluent-messaging/create-thread']['input_schema'];
 			$this->assertTrue( $create['properties']['participant_ids']['uniqueItems'] );
-			$this->assertSame( 25, $create['properties']['participant_ids']['maxItems'] );
+			$this->assertSame( 1, $create['properties']['participant_ids']['minItems'] );
+			$this->assertSame( 1, $create['properties']['participant_ids']['maxItems'] );
+			$this->assertContains( 'participant_ids', $create['required'] );
 			$this->assertContains( 'request_key', $create['required'] );
 			$this->assertArrayNotHasKey( 'space_id', $create['properties'] );
 			$this->assertArrayNotHasKey( 'provider', $create['properties'] );
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
 			$this->assertSame(
 				'ability_invalid_input',
 				$this->execute_callback( 'fluent-messaging/create-thread', array( 'provider' => 'spoofed-ai' ) )->get_error_code()
 			);
+		}
+
+		public function test_admin_only_messaging_descriptions_match_the_outer_gate(): void {
+			foreach ( array(
+				'fluent-messaging/get-messaging-stats',
+				'fluent-messaging/create-thread',
+				'fluent-messaging/update-thread',
+				'fluent-messaging/delete-thread',
+				'fluent-messaging/add-participant',
+				'fluent-messaging/remove-participant',
+				'fluent-messaging/update-message',
+				'fluent-messaging/delete-message',
+				'fluent-messaging/mark-thread-read',
+			) as $slug ) {
+				$this->assertStringStartsWith( 'Administrator-only:', $GLOBALS['_wp_registered_abilities'][ $slug ]['description'] );
+			}
+			$this->assertStringNotContainsString( "level => 'write'", file_get_contents( dirname( __DIR__, 2 ) . '/includes/abilities/fluent/includes/messaging/abilities-v2.php' ) );
+		}
+
+		public function test_direct_execution_cannot_bypass_any_admin_only_messaging_gate(): void {
+			$GLOBALS['_test_user_caps'] = array( 'read' );
+			$before_tables  = $GLOBALS['myc_messaging_tables'];
+			$before_options = $GLOBALS['_wp_options_store'];
+			$attempts = array(
+				'fluent-messaging/get-messaging-stats' => array(),
+				'fluent-messaging/create-thread'      => array( 'participant_ids' => array( 11 ) ),
+				'fluent-messaging/update-thread'      => array( 'id' => 1, 'title' => 'forged' ),
+				'fluent-messaging/delete-thread'      => array( 'id' => 2 ),
+				'fluent-messaging/add-participant'    => array( 'thread_id' => 1, 'user_id' => 12 ),
+				'fluent-messaging/remove-participant' => array( 'thread_id' => 1, 'user_id' => 10 ),
+				'fluent-messaging/update-message'     => array( 'id' => 50, 'text' => 'forged' ),
+				'fluent-messaging/delete-message'     => array( 'id' => 50 ),
+				'fluent-messaging/mark-thread-read'   => array( 'thread_id' => 1 ),
+			);
+
+			foreach ( $attempts as $slug => $input ) {
+				$result = $this->execute_callback( $slug, $input );
+				$this->assertTrue( is_wp_error( $result ), $slug . ' must reject direct execution.' );
+				$this->assertSame( 'rest_forbidden', $result->get_error_code(), $slug );
+			}
+
+			$this->assertSame( $before_tables, $GLOBALS['myc_messaging_tables'] );
+			$this->assertSame( $before_options, $GLOBALS['_wp_options_store'], 'Denials must not create idempotency claims.' );
 		}
 	}
 }
