@@ -687,13 +687,14 @@ class CockpitChatTest extends TestCase {
 			}
 
 			public function get_results( $query ) {
-				if ( false !== strpos( $query, 'option_name, option_value' ) ) {
+				if ( false !== strpos( $query, 'option_name, option_value' ) || false !== strpos( $query, 'SELECT option_value FROM' ) ) {
 					$out = array();
 					$claim_query = false !== strpos( $query, 'mycelium_fm_request_' );
+					$config_query = false !== strpos( $query, 'mycelium_fm_ai_config' );
 					if ( $claim_query && ! empty( $GLOBALS['myc_messaging_claim_query_throw'] ) ) {
 						throw new \RuntimeException( 'Simulated claim scan failure.' );
 					}
-					$prefix = $claim_query ? 'mycelium_fm_request_' : 'mycelium_fm_ai_state_';
+					$prefix = $config_query ? 'mycelium_fm_ai_config' : ( $claim_query ? 'mycelium_fm_request_' : 'mycelium_fm_ai_state_' );
 					$exact = '';
 					$cursor = '';
 					$through = '';
@@ -794,6 +795,28 @@ class CockpitChatTest extends TestCase {
 			}
 
 				public function query( $query ) {
+					if ( preg_match(
+						"/UPDATE '[^']+' SET option_value = '((?:''|[^'])*)', autoload = '[^']+' WHERE BINARY option_name = BINARY '((?:''|[^'])*)' AND BINARY option_value = BINARY '((?:''|[^'])*)'/",
+						$query,
+						$match
+					) ) {
+						global $_wp_options_store;
+						$next = str_replace( "''", "'", $match[1] );
+						$name = str_replace( "''", "'", $match[2] );
+						$prior = str_replace( "''", "'", $match[3] );
+						if ( is_callable( $GLOBALS['myc_messaging_before_config_cas'] ?? null ) ) {
+							$callback = $GLOBALS['myc_messaging_before_config_cas'];
+							$GLOBALS['myc_messaging_before_config_cas'] = null;
+							$callback( $name );
+						}
+						if ( ! empty( $GLOBALS['myc_messaging_fail_config_cas'] )
+							|| ! array_key_exists( $name, $_wp_options_store )
+							|| maybe_serialize( $_wp_options_store[ $name ] ) !== $prior ) {
+							return 0;
+						}
+						$_wp_options_store[ $name ] = maybe_unserialize( $next );
+						return 1;
+					}
 					if ( preg_match(
 						"/DELETE FROM '[^']+' WHERE BINARY option_name = BINARY '((?:''|[^'])*)' AND BINARY option_value = BINARY '((?:''|[^'])*)'/",
 						$query,

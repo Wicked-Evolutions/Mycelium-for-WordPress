@@ -28,7 +28,28 @@ final class ChatSessionLease {
 	 * @return array|\WP_Error Opaque lock data or a typed busy/storage error.
 	 */
 	public function acquire( $session_id ) {
-		$key = $this->key_for( (int) $session_id );
+		return $this->acquire_key( $this->key_for( (int) $session_id ) );
+	}
+
+	/**
+	 * Acquire the one connection-owned serialization lock for a Fluent thread.
+	 *
+	 * Generation-specific session documents must never create parallel execution
+	 * lanes for the same native conversation.
+	 *
+	 * @param int $thread_id Fluent Messaging thread ID.
+	 * @return array|\WP_Error
+	 */
+	public function acquire_fluent_thread( $thread_id ) {
+		$thread_id = (int) $thread_id;
+		if ( $thread_id < 1 ) {
+			return $this->storage_error();
+		}
+		return $this->acquire_key( $this->key_for_scope( 'fluent-thread', $thread_id ) );
+	}
+
+	/** Acquire one already-namespaced advisory-lock key. */
+	private function acquire_key( $key ) {
 		if ( isset( self::$held[ $key ] ) ) {
 			return $this->busy_error();
 		}
@@ -147,10 +168,15 @@ final class ChatSessionLease {
 
 	/** @param int $session_id @return string */
 	private function key_for( $session_id ) {
+		return $this->key_for_scope( 'id', (int) $session_id );
+	}
+
+	/** @param string $scope @param int $id @return string */
+	private function key_for_scope( $scope, $id ) {
 		global $wpdb;
 		$database = defined( 'DB_NAME' ) ? (string) DB_NAME : '';
 		$prefix   = isset( $wpdb->prefix ) ? (string) $wpdb->prefix : '';
-		$identity = $database . ':' . $prefix . ':id:' . (int) $session_id;
+		$identity = $database . ':' . $prefix . ':' . (string) $scope . ':' . (int) $id;
 		return self::LOCK_PREFIX . substr( hash( 'sha256', $identity ), 0, 40 );
 	}
 

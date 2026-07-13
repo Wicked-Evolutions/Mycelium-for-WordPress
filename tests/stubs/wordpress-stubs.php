@@ -91,6 +91,9 @@ if ( ! function_exists( 'maybe_unserialize' ) ) {
 if ( ! function_exists( 'get_option' ) ) {
 	function get_option( $option, $default = false ) {
 		global $_wp_options_store;
+		if ( array_key_exists( $option, $GLOBALS['_wp_test_stale_option_cache'] ?? array() ) ) {
+			return $GLOBALS['_wp_test_stale_option_cache'][ $option ];
+		}
 		if ( ! empty( $GLOBALS['_wp_test_throw_get_option'][ $option ] ) ) {
 			throw new RuntimeException( 'Simulated unreadable option storage.' );
 		}

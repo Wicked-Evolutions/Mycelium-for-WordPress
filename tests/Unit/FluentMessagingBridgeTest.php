@@ -12,9 +12,13 @@ use WickedEvolutions\Mycelium\Loop\Chat\ChatSessionLease;
 use WickedEvolutions\Mycelium\Loop\PrincipalRuntime;
 use WickedEvolutions\Mycelium\Loop\ProviderResult;
 use WickedEvolutions\Mycelium\Loop\SelfDataPolicy;
+use WickedEvolutions\Mycelium\Loop\ToolCall;
 use WickedEvolutions\Mycelium\Observability\ActivityListener;
 use WickedEvolutions\Mycelium\Observability\MemorySink;
 use WickedEvolutions\Mycelium\Settings\FluentMessagingAiSettings;
+
+require_once __DIR__ . '/FluentMessagingAbilitiesTest.php';
+require_once __DIR__ . '/CockpitChatTest.php';
 
 final class FluentMessagingBridgeTest extends TestCase {
 
@@ -30,6 +34,12 @@ final class FluentMessagingBridgeTest extends TestCase {
 		$GLOBALS['_wp_test_fail_delete_option'] = array();
 		$GLOBALS['myc_messaging_claim_query_throw'] = false;
 		$GLOBALS['myc_messaging_before_claim_cas'] = null;
+		$GLOBALS['myc_messaging_before_config_cas'] = null;
+		$GLOBALS['myc_messaging_fail_config_cas'] = false;
+		$GLOBALS['_wp_test_stale_option_cache'] = array();
+		$reflection = new ReflectionClass( CockpitChatTest::class );
+		$helper = $reflection->newInstanceWithoutConstructor();
+		$GLOBALS['wpdb'] = $reflection->getMethod( 'kl_wpdb' )->invoke( $helper );
 		PrincipalRuntime::reset();
 		$held = new ReflectionProperty( ChatSessionLease::class, 'held' );
 		$held->setValue( null, array() );
@@ -37,7 +47,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 
 	public function test_bridge_is_disabled_and_unconfigured_by_default(): void {
 		$this->assertSame(
-			array( 'enabled' => false, 'ai_sender_user_id' => 0, 'agent_slug' => '' ),
+			array( 'schema_version' => 1, 'revision' => 0, 'enabled' => false, 'ai_sender_user_id' => 0, 'agent_slug' => '' ),
 			FluentMessagingAiSettings::get()
 		);
 	}
@@ -54,7 +64,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 	}
 
 	public function test_capture_claims_once_and_schedules_only_the_message_id(): void {
-		FluentMessagingAiSettings::set( array(
+		$this->store_config( array(
 			'enabled' => true, 'ai_sender_user_id' => 91, 'agent_slug' => 'helena-willow-ai',
 		) );
 		$message = (object) array( 'id' => 1001, 'thread_id' => 77, 'user_id' => 42, 'text' => 'secret body' );
@@ -73,7 +83,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 	}
 
 	public function test_ai_authored_outbound_hook_cannot_recurse(): void {
-		FluentMessagingAiSettings::set( array(
+		$this->store_config( array(
 			'enabled' => true, 'ai_sender_user_id' => 91, 'agent_slug' => 'helena-willow-ai',
 		) );
 		( new FluentMessagingBridge() )->capture( (object) array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 91 ) );
@@ -82,7 +92,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 	}
 
 	public function test_only_explicit_safe_failure_can_be_manually_requeued(): void {
-		FluentMessagingAiSettings::set( array(
+		$this->store_config( array(
 			'enabled' => true, 'ai_sender_user_id' => 91, 'agent_slug' => 'helena-willow-ai',
 		) );
 		$bridge = new FluentMessagingBridge();
@@ -140,6 +150,78 @@ final class FluentMessagingBridgeTest extends TestCase {
 		$this->assertFalse( FluentMessagingAiSettings::get()['enabled'], 'failed readiness must not persist enabled=true' );
 	}
 
+	public function test_configuration_revision_is_monotonic_and_noop_is_stable(): void {
+		$a1 = $this->store_config( array( 'enabled' => false, 'ai_sender_user_id' => 91, 'agent_slug' => 'agent-a' ) );
+		$this->assertSame( 1, $a1['revision'] );
+		$this->assertSame( $a1, $this->store_config( array( 'agent_slug' => 'agent-a' ) ) );
+		$b = $this->store_config( array( 'agent_slug' => 'agent-b' ) );
+		$a2 = $this->store_config( array( 'agent_slug' => 'agent-a' ) );
+		$this->assertSame( 2, $b['revision'] );
+		$this->assertSame( 3, $a2['revision'], 'A -> B -> A must not revive the first A generation.' );
+	}
+
+	public function test_configuration_cas_rebases_partial_input_and_rejects_malformed_or_exhausted_records(): void {
+		$this->store_config( array( 'enabled' => false, 'ai_sender_user_id' => 91, 'agent_slug' => 'agent-a' ) );
+		$GLOBALS['myc_messaging_before_config_cas'] = static function () {
+			update_option( FluentMessagingAiSettings::OPTION, array(
+				'schema_version' => 1, 'revision' => 2, 'enabled' => false,
+				'ai_sender_user_id' => 92, 'agent_slug' => 'concurrent-agent',
+			), false );
+		};
+		$rebased = $this->store_config( array( 'enabled' => true ) );
+		$this->assertSame( 3, $rebased['revision'] );
+		$this->assertSame( 92, $rebased['ai_sender_user_id'] );
+		$this->assertSame( 'concurrent-agent', $rebased['agent_slug'] );
+
+		update_option( FluentMessagingAiSettings::OPTION, 'forged-record', false );
+		$malformed = FluentMessagingAiSettings::set( array( 'enabled' => false ) );
+		$this->assertTrue( is_wp_error( $malformed ) );
+		$this->assertSame( 'mycelium_member_messaging_record_invalid', $malformed->get_error_code() );
+		$malformed_generation = array(
+			'schema_version' => 1, 'revision' => '2', 'enabled' => false,
+			'ai_sender_user_id' => 92, 'agent_slug' => 'concurrent-agent',
+		);
+		update_option( FluentMessagingAiSettings::OPTION, $malformed_generation, false );
+		$modern = FluentMessagingAiSettings::set( array( 'agent_slug' => 'agent-a' ) );
+		$this->assertTrue( is_wp_error( $modern ) );
+		$this->assertSame( 'mycelium_member_messaging_record_invalid', $modern->get_error_code() );
+		$this->assertSame( $malformed_generation, get_option( FluentMessagingAiSettings::OPTION ) );
+
+		update_option( FluentMessagingAiSettings::OPTION, array(
+			'schema_version' => 1, 'revision' => PHP_INT_MAX, 'enabled' => false,
+			'ai_sender_user_id' => 92, 'agent_slug' => 'concurrent-agent',
+		), false );
+		$overflow = FluentMessagingAiSettings::set( array( 'agent_slug' => 'new-agent' ) );
+		$this->assertTrue( is_wp_error( $overflow ) );
+		$this->assertSame( 'mycelium_member_messaging_revision_exhausted', $overflow->get_error_code() );
+	}
+
+	public function test_enabled_configuration_rechecks_readiness_after_cas_rebase_and_bounds_conflicts(): void {
+		$this->store_config( array( 'enabled' => true, 'ai_sender_user_id' => 91, 'agent_slug' => 'agent-a' ) );
+		$GLOBALS['myc_messaging_before_config_cas'] = static function () {
+			update_option( FluentMessagingAiSettings::OPTION, array(
+				'schema_version' => 1, 'revision' => 2, 'enabled' => true,
+				'ai_sender_user_id' => 92, 'agent_slug' => 'concurrent-agent',
+			), false );
+		};
+		$checks = 0;
+		$result = FluentMessagingAiSettings::set( array( 'ai_sender_user_id' => 93 ), static function () use ( &$checks ) {
+			++$checks;
+			return array( 'ready' => true, 'issues' => array() );
+		} );
+		$this->assertFalse( is_wp_error( $result ) );
+		$this->assertSame( 2, $checks );
+		$this->assertSame( 3, $result['revision'] );
+		$this->assertSame( 'concurrent-agent', $result['agent_slug'] );
+
+		$GLOBALS['myc_messaging_fail_config_cas'] = true;
+		$conflict = FluentMessagingAiSettings::set( array( 'ai_sender_user_id' => 94 ), static function () {
+			return array( 'ready' => true, 'issues' => array() );
+		} );
+		$this->assertTrue( is_wp_error( $conflict ) );
+		$this->assertSame( 'mycelium_member_messaging_write_conflict', $conflict->get_error_code() );
+	}
+
 	public function test_full_worker_runs_as_member_sends_once_as_ai_and_restores_identity(): void {
 		$fixture = $this->worker_fixture();
 		$bridge  = $fixture['bridge'];
@@ -160,8 +242,9 @@ final class FluentMessagingBridgeTest extends TestCase {
 		$this->assertNull( PrincipalRuntime::current() );
 		$this->assertSame( '', $result['answer'] );
 
-		$session = Document::find_by_slug( ChatSession::DOC_TYPE, 'fluent-messaging-thread-77' );
+		$session = Document::find( (int) $result['chat_session_id'] );
 		$this->assertNotNull( $session );
+		$this->assertStringStartsWith( 'fluent-messaging-thread-77-', $session->slug );
 		$this->assertLessThanOrEqual( 64, strlen( $session->metadata['engine_session'] ) );
 		$this->assertSame( 1001, $session->metadata['last_inbound_message_id'] );
 		$this->assertSame( 2001, $session->metadata['last_outbound_message_id'] );
@@ -170,6 +253,272 @@ final class FluentMessagingBridgeTest extends TestCase {
 		$this->assertSame( 'sent', $replay['state'] );
 		$this->assertSame( 1, $fixture['outbound']->count, 'duplicate cron delivery must not call outbound twice' );
 		$this->assertSame( 7, get_current_user_id() );
+	}
+
+	public function test_overlength_input_uses_fixed_provider_free_reply_and_5000_uses_model(): void {
+		$fixture = $this->worker_fixture();
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = str_repeat( 'a', 5001 );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'sent', $result['state'] );
+		$this->assertSame( 'input_too_long', $result['response_kind'] );
+		$this->assertSame( FluentMessagingBridge::INPUT_TOO_LONG_REPLY, $fixture['outbound']->text );
+		$this->assertCount( 0, $fixture['provider']->seen );
+		$this->assertSame( hash( 'sha256', str_repeat( 'a', 5001 ) ), $result['inbound_sha256'] );
+		$this->assertArrayNotHasKey( 'text', $result );
+		$fixture['bridge']->process( 1001 );
+		$this->assertSame( 1, $fixture['outbound']->count );
+
+		delete_option( FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:1001' ) );
+		$fixture = $this->worker_fixture();
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = str_repeat( 'b', 5000 );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$this->assertSame( 'sent', $fixture['bridge']->process( 1001 )['state'] );
+		$this->assertCount( 1, $fixture['provider']->seen );
+	}
+
+	public function test_empty_nonstring_and_unicode_whitespace_input_are_silent(): void {
+		foreach ( array( '', null, " \t\n", "\u{2003}\u{00A0}" ) as $text ) {
+			$fixture = $this->worker_fixture();
+			$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = $text;
+			$fixture['bridge']->capture( $fixture['message'] );
+			$result = $fixture['bridge']->process( 1001 );
+			$this->assertSame( 'rejected', $result['state'] );
+			$this->assertSame( 'message_text_invalid', $result['error_code'] );
+			$this->assertSame( 0, $fixture['outbound']->count );
+			$this->assertCount( 0, $fixture['provider']->seen );
+		}
+	}
+
+	public function test_overlength_input_mutated_before_send_is_silently_rejected(): void {
+		$fixture = $this->worker_fixture();
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = str_repeat( 'x', 5001 );
+		add_action( 'set_current_user', static function () {
+			if ( 99 === get_current_user_id() ) {
+				$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = 'now valid';
+			}
+		} );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'final_message_text_changed', $result['error_code'] );
+		$this->assertSame( 0, $fixture['outbound']->count );
+		$this->assertCount( 0, $fixture['provider']->seen );
+	}
+
+	public function test_oversized_model_output_falls_back_once_without_regeneration(): void {
+		$provider = new FakeProvider( array( new ProviderResult( str_repeat( 'z', 5001 ) ) ) );
+		$fixture = $this->worker_fixture( $provider );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'sent', $result['state'] );
+		$this->assertSame( 'output_too_long', $result['response_kind'] );
+		$this->assertSame( FluentMessagingBridge::OUTPUT_TOO_LONG_REPLY, $fixture['outbound']->text );
+		$this->assertCount( 1, $provider->seen );
+		$transcript = Document::find( (int) $result['transcript_id'] );
+		$this->assertNotNull( $transcript );
+		$this->assertStringNotContainsString( str_repeat( 'z', 5001 ), $transcript->content );
+		$this->assertSame( FluentMessagingBridge::OUTPUT_TOO_LONG_REPLY, $transcript->metadata['turns'][0]['text'] );
+		$fixture['bridge']->process( 1001 );
+		$this->assertCount( 1, $provider->seen );
+		$this->assertSame( 1, $fixture['outbound']->count );
+	}
+
+	public function test_budget_exhaustion_is_terminal_and_does_not_rebill(): void {
+		$provider = new FakeProvider( array( new ProviderResult(
+			'costly', array(), null, array( 'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2 )
+		) ) );
+		$fixture = $this->worker_fixture( $provider, 1 );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'max_cost', $result['error_code'] );
+		$this->assertCount( 1, $provider->seen );
+		$fixture['bridge']->process( 1001 );
+		$this->assertCount( 1, $provider->seen );
+		$this->assertSame( 0, $fixture['outbound']->count );
+	}
+
+	public function test_turn_budget_exhaustion_is_terminal_and_does_not_rebill(): void {
+		$ability = array_key_first( SelfDataPolicy::ABILITIES );
+		$provider = new FakeProvider( array(
+			new ProviderResult( 'working', array( new ToolCall( $ability ) ) ),
+			new ProviderResult( 'working', array( new ToolCall( $ability ) ) ),
+			new ProviderResult( 'working', array( new ToolCall( $ability ) ) ),
+		) );
+		$fixture = $this->worker_fixture( $provider );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'max_turns', $result['error_code'] );
+		$this->assertCount( 3, $provider->seen );
+		$fixture['bridge']->process( 1001 );
+		$this->assertCount( 3, $provider->seen );
+		$this->assertSame( 0, $fixture['outbound']->count );
+	}
+
+	public function test_member_agent_requires_strict_bounded_integer_max_cost(): void {
+		foreach ( array( null, 0, 1.5, '4000', FluentMessagingBridge::MEMBER_MAX_COST_TOKENS + 1 ) as $cost ) {
+			$fixture = $this->worker_fixture();
+			$agent = Document::find_by_slug( Agent::DOC_TYPE, 'helena-course-guide' );
+			$meta = $agent->metadata;
+			$meta['budget']['max_cost'] = $cost;
+			Document::update( (int) $agent->id, array( 'metadata' => $meta ), false, (int) $agent->version );
+			$readiness = $fixture['bridge']->readiness();
+			$this->assertFalse( $readiness['ready'] );
+			$this->assertContains( 'agent_contract_invalid', $readiness['issues'] );
+		}
+	}
+
+	public function test_config_generation_rotation_creates_distinct_same_thread_session(): void {
+		$fixture = $this->worker_fixture();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$a = $fixture['bridge']->process( 1001 );
+		$session_a = Document::find( (int) $a['chat_session_id'] );
+
+		$GLOBALS['wp_test_users'][98] = (object) array( 'ID' => 98, 'display_name' => 'Rotated AI' );
+		$GLOBALS['myc_messaging_profiles'][] = array( 'user_id' => 98, 'status' => 'active' );
+		$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][1]['user_id'] = 98;
+		$this->store_config( array( 'enabled' => true, 'ai_sender_user_id' => 98, 'agent_slug' => 'helena-course-guide' ) );
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][] = array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10, 'text' => 'Second turn' );
+		$fixture['bridge']->capture( (object) array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10 ) );
+		$b = $fixture['bridge']->process( 1002 );
+		$session_b = Document::find( (int) $b['chat_session_id'] );
+
+		$this->assertSame( 'sent', $b['state'] );
+		$this->assertNotSame( $session_a->id, $session_b->id );
+		$this->assertNotSame( $session_a->slug, $session_b->slug );
+		$this->assertNotSame( $session_a->metadata['engine_session'], $session_b->metadata['engine_session'] );
+		$this->assertNotSame( $a['transcript_id'], $b['transcript_id'] );
+	}
+
+	public function test_agent_only_rotation_creates_a_distinct_same_thread_generation(): void {
+		$fixture = $this->worker_fixture();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$a = $fixture['bridge']->process( 1001 );
+		$session_a = Document::find( (int) $a['chat_session_id'] );
+
+		$expected = array_keys( SelfDataPolicy::ABILITIES );
+		Document::create( array(
+			'doc_type' => Agent::DOC_TYPE, 'slug' => 'rotated-course-guide', 'title' => 'Rotated course guide',
+			'status' => 'active', 'source' => 'operator', 'content' => 'Rotated member course guide.',
+			'metadata' => array(
+				'name' => 'rotated-course-guide', 'role' => 'Answer member course questions.',
+				'allowed_abilities' => $expected, 'denied_abilities' => array(), 'resolved_scope' => $expected,
+				'unknown_abilities' => array(), 'assigned_skills' => array(), 'approval_policy' => 'read-only',
+				'surfaces' => array( 'member' ), 'budget' => array( 'max_turns' => 3, 'max_cost' => 4000, 'max_tool_calls' => 7, 'max_wall_seconds' => 30 ),
+			),
+		) );
+		$this->store_config( array( 'agent_slug' => 'rotated-course-guide' ) );
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][] = array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10, 'text' => 'Second turn' );
+		$fixture['bridge']->capture( (object) array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10 ) );
+		$b = $fixture['bridge']->process( 1002 );
+		$session_b = Document::find( (int) $b['chat_session_id'] );
+
+		$this->assertSame( 'sent', $b['state'] );
+		$this->assertNotSame( $session_a->id, $session_b->id );
+		$this->assertNotSame( $session_a->metadata['engine_session'], $session_b->metadata['engine_session'] );
+		$this->assertNotSame( $a['transcript_id'], $b['transcript_id'] );
+	}
+
+	public function test_agent_document_version_drift_before_send_yields_zero_outbound(): void {
+		$fixture = $this->worker_fixture();
+		$agent = Document::find_by_slug( Agent::DOC_TYPE, 'helena-course-guide' );
+		$id = (int) $agent->id;
+		$version = (int) $agent->version;
+		$meta = $agent->metadata;
+		add_action( 'set_current_user', static function () use ( $id, $version, $meta ) {
+			if ( 99 === get_current_user_id() ) {
+				Document::update( $id, array( 'metadata' => $meta, 'change_summary' => 'Concurrent agent edit.' ), false, $version );
+			}
+		} );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'final_config_or_agent_changed', $result['error_code'] );
+		$this->assertSame( 0, $fixture['outbound']->count );
+		$this->assertCount( 1, $fixture['provider']->seen );
+	}
+
+	public function test_numeric_string_session_metadata_is_not_accepted_as_exact_identity(): void {
+		$fixture = $this->worker_fixture();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$first = $fixture['bridge']->process( 1001 );
+		$session = Document::find( (int) $first['chat_session_id'] );
+		$meta = $session->metadata;
+		$meta['thread_id'] = '77';
+		Document::update( (int) $session->id, array( 'metadata' => $meta ), false, (int) $session->version );
+
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][] = array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10, 'text' => 'Second turn' );
+		$fixture['bridge']->capture( (object) array( 'id' => 1002, 'thread_id' => 77, 'user_id' => 10 ) );
+		$GLOBALS['wp_test_cron'] = array();
+		$second = $fixture['bridge']->process( 1002 );
+		$this->assertSame( 'failed-retryable', $second['state'] );
+		$this->assertSame( 'bridge_session_mismatch', $second['error_code'] );
+		$this->assertSame( 1, $fixture['outbound']->count );
+		$this->assertCount( 1, $fixture['provider']->seen );
+	}
+
+	public function test_numeric_string_generated_state_identity_is_rejected_before_send(): void {
+		$fixture = $this->worker_fixture();
+		$fixture['outbound']->result = new WP_Error( 'temporary_send_failure', 'retry later' );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$GLOBALS['wp_test_cron'] = array();
+		$this->assertSame( 'failed-retryable', $fixture['bridge']->process( 1001 )['state'] );
+		$key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:1001' );
+		$forged = get_option( $key );
+		$forged['state'] = 'generated';
+		$forged['thread_id'] = '77';
+		update_option( $key, $forged, false );
+		$fixture['outbound']->result = null;
+		$fixture['outbound']->count = 0;
+
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'message_binding_changed', $result['error_code'] );
+		$this->assertSame( 0, $fixture['outbound']->count );
+		$this->assertCount( 1, $fixture['provider']->seen );
+	}
+
+	public function test_a_to_b_to_a_revision_rejects_stale_captured_work(): void {
+		$fixture = $this->worker_fixture();
+		$captured = FluentMessagingAiSettings::get();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$b = $this->store_config( array( 'agent_slug' => 'agent-b' ) );
+		$a2 = $this->store_config( array( 'agent_slug' => 'helena-course-guide' ) );
+		$this->assertSame( $captured['revision'] + 1, $b['revision'] );
+		$this->assertSame( $captured['revision'] + 2, $a2['revision'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'capture_config_changed', $result['error_code'] );
+		$this->assertCount( 0, $fixture['provider']->seen );
+	}
+
+	public function test_authoritative_config_read_ignores_stale_local_option_cache(): void {
+		$provider = new class implements \WickedEvolutions\Mycelium\Loop\ProviderSeam {
+			public $count = 0;
+			public function is_available() { return true; }
+			public function generate( \WickedEvolutions\Mycelium\Loop\PromptSpec $spec ) {
+				++$this->count;
+				$old = $GLOBALS['_wp_options_store'][ FluentMessagingAiSettings::OPTION ];
+				$GLOBALS['_wp_test_stale_option_cache'][ FluentMessagingAiSettings::OPTION ] = $old;
+				$next = $old;
+				$next['revision']++;
+				$next['agent_slug'] = 'rotated-agent';
+				$GLOBALS['_wp_options_store'][ FluentMessagingAiSettings::OPTION ] = $next;
+				return new ProviderResult( 'stale generation must not send' );
+			}
+			public function model_id() { return 'fake/config-rotation'; }
+		};
+		$fixture = $this->worker_fixture( $provider );
+		$old = FluentMessagingAiSettings::get();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$result = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'rejected', $result['state'] );
+		$this->assertSame( 'pre_send_config_changed', $result['error_code'] );
+		$this->assertSame( 1, $provider->count );
+		$this->assertSame( $old, FluentMessagingAiSettings::get(), 'The simulated local option cache remains stale after the concurrent rotation.' );
+		$this->assertSame( 0, $fixture['outbound']->count );
 	}
 
 	public function test_invalid_group_is_rejected_before_session_model_or_send(): void {
@@ -242,16 +591,14 @@ final class FluentMessagingBridgeTest extends TestCase {
 	public function test_saved_generated_reply_is_recovered_without_regeneration(): void {
 		$fixture = $this->worker_fixture();
 		$fixture['bridge']->capture( $fixture['message'] );
-		$session = Document::create( array(
-			'doc_type' => ChatSession::DOC_TYPE, 'slug' => 'recovery-session', 'title' => 'Recovery',
-			'status' => 'active', 'source' => 'system', 'content' => '', 'metadata' => array(),
-		) );
+		$GLOBALS['wp_test_cron'] = array(); // WP-Cron removes the event before invoking the callback.
+		$fixture['outbound']->result = new WP_Error( 'temporary_send_failure', 'retry later' );
+		$generated = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'failed-retryable', $generated['state'] );
+		$fixture['outbound']->result = null;
 		$key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:1001' );
 		$state = get_option( $key );
 		$state['state'] = 'generated';
-		$state['chat_session_id'] = (int) $session->id;
-		$state['answer'] = 'Persisted exact answer.';
-		$state['outbound_request_key'] = 'mycelium-ai-reply:1001';
 		$state['attempts'] = FluentMessagingBridge::MAX_ATTEMPTS;
 		$state['updated_at'] = time() - FluentMessagingBridge::RECOVERY_AGE - 1;
 		update_option( $key, $state, false );
@@ -259,14 +606,61 @@ final class FluentMessagingBridgeTest extends TestCase {
 
 		$recovered = $fixture['bridge']->recover_message( 1001 );
 		$this->assertSame( 'generated', $recovered['state'] );
-		$this->assertSame( 'Persisted exact answer.', $recovered['answer'] );
+		$this->assertSame( 'You are on track.', $recovered['answer'] );
 		$this->assertCount( 1, $GLOBALS['wp_test_cron'] );
-		$this->assertSame( 0, $fixture['outbound']->count, 'recovery schedules deterministic delivery; it does not send inline' );
+		$this->assertSame( 1, $fixture['outbound']->count, 'recovery schedules deterministic delivery; it does not send inline' );
 
 		$delivered = $fixture['bridge']->process( 1001 );
 		$this->assertSame( 'sent', $delivered['state'] );
+		$this->assertSame( 2, $fixture['outbound']->count );
+		$this->assertCount( 1, $fixture['provider']->seen, 'saved answer delivery must not regenerate even at the model-attempt limit' );
+	}
+
+	public function test_stale_incomplete_generated_state_is_quarantined(): void {
+		$fixture = $this->worker_fixture();
+		$fixture['bridge']->capture( $fixture['message'] );
+		$key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:1001' );
+		$state = get_option( $key );
+		$state['state'] = 'generated';
+		$state['answer'] = 'partial without a request key';
+		$state['updated_at'] = time() - FluentMessagingBridge::RECOVERY_AGE - 1;
+		update_option( $key, $state, false );
+
+		$result = $fixture['bridge']->recover_message( 1001 );
+		$this->assertSame( 'reconciliation-required', $result['state'] );
+		$this->assertSame( 'stale_generated_state_incomplete', $result['error_code'] );
+		$this->assertSame( 0, $fixture['outbound']->count );
+		$this->assertCount( 0, $fixture['provider']->seen );
+	}
+
+	public function test_stale_fully_bound_pre_provider_input_fallback_is_recoverable(): void {
+		$fixture = $this->worker_fixture();
+		$GLOBALS['myc_messaging_tables']['fcom_chat_messages'][0]['text'] = str_repeat( 'r', 5001 );
+		$fixture['bridge']->capture( $fixture['message'] );
+		$sent = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'sent', $sent['state'] );
+
+		$key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:1001' );
+		$running = $sent;
+		$running['state'] = 'running';
+		$running['provider_attempted'] = false;
+		$running['answer'] = '';
+		$running['updated_at'] = time() - FluentMessagingBridge::RECOVERY_AGE - 1;
+		foreach ( array( 'response_kind', 'outbound_request_key', 'outbound_claim_option', 'outbound_message_id', 'delivery_state', 'completed_at' ) as $field ) {
+			unset( $running[ $field ] );
+		}
+		update_option( $key, $running, false );
+		$GLOBALS['wp_test_cron'] = array();
+		$fixture['outbound']->count = 0;
+
+		$recovered = $fixture['bridge']->recover_message( 1001 );
+		$this->assertSame( 'running', $recovered['state'] );
+		$this->assertCount( 1, $GLOBALS['wp_test_cron'] );
+		$delivered = $fixture['bridge']->process( 1001 );
+		$this->assertSame( 'sent', $delivered['state'] );
+		$this->assertSame( 'input_too_long', $delivered['response_kind'] );
+		$this->assertCount( 0, $fixture['provider']->seen );
 		$this->assertSame( 1, $fixture['outbound']->count );
-		$this->assertCount( 0, $fixture['provider']->seen, 'saved answer delivery must not regenerate even at the model-attempt limit' );
 	}
 
 	public function test_retention_prunes_sent_state_and_only_its_complete_outbound_claim(): void {
@@ -502,6 +896,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 		$result = $fixture['bridge']->process( 1001 );
 
 		$this->assertSame( 'failed-retryable', $result['state'] );
+		$this->assertSame( 'mycelium_member_messaging_provider_exception', $result['error_code'] );
 		$this->assertSame( 0, $fixture['outbound']->count );
 		$this->assertSame( 7, get_current_user_id() );
 		$this->assertNull( PrincipalRuntime::current() );
@@ -510,7 +905,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 	public function test_capture_time_config_drift_rejects_before_session_or_model(): void {
 		$fixture = $this->worker_fixture();
 		$fixture['bridge']->capture( $fixture['message'] );
-		FluentMessagingAiSettings::set( array( 'enabled' => true, 'ai_sender_user_id' => 99, 'agent_slug' => 'different-agent' ) );
+		$this->store_config( array( 'enabled' => true, 'ai_sender_user_id' => 99, 'agent_slug' => 'different-agent' ) );
 		$result = $fixture['bridge']->process( 1001 );
 
 		$this->assertSame( 'rejected', $result['state'] );
@@ -531,7 +926,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 			),
 		) );
 		$owner = new ChatSessionLease();
-		$lease = $owner->acquire( (int) $session->id );
+		$lease = $owner->acquire_fluent_thread( 77 );
 		$this->assertFalse( is_wp_error( $lease ) );
 		$fixture['bridge']->capture( $fixture['message'] ); // already schedules the same event/args.
 
@@ -547,7 +942,7 @@ final class FluentMessagingBridgeTest extends TestCase {
 	}
 
 	/** Build a real TurnEngine/session/lease worker fixture with fake model + outbound registry door. */
-	private function worker_fixture( $provider = null ): array {
+	private function worker_fixture( $provider = null, int $max_cost = 4000 ): array {
 		$this->assertTrue( function_exists( 'wpFluent' ), 'Fluent messaging DB test seam must be loaded.' );
 		$reflection = new ReflectionClass( CockpitChatTest::class );
 		$helper = $reflection->newInstanceWithoutConstructor();
@@ -584,16 +979,20 @@ final class FluentMessagingBridgeTest extends TestCase {
 			public $current_user_id = 0;
 			public $member_user_id = 0;
 			public $ai_sender_user_id = 0;
+			public $text = '';
+			public $request_key = '';
 			public $result = null;
 		};
 		( new Registrar( 'messaging', 'fluent-messaging', array( 'capability' => 'read' ) ) )->write( 'fluent-messaging/send-message', array(
 			'label' => 'Send', 'description' => 'Native outbound seam.',
-			'callback' => static function () use ( $outbound ) {
+			'callback' => static function ( $input = null ) use ( $outbound ) {
 				++$outbound->count;
 				$outbound->current_user_id = get_current_user_id();
 				$principals = PrincipalRuntime::current();
 				$outbound->member_user_id = $principals ? $principals->member_user_id() : 0;
 				$outbound->ai_sender_user_id = $principals ? $principals->ai_sender_user_id() : 0;
+				$outbound->text = is_array( $input ) ? (string) ( $input['text'] ?? '' ) : '';
+				$outbound->request_key = is_array( $input ) ? (string) ( $input['request_key'] ?? '' ) : '';
 				return null !== $outbound->result ? $outbound->result : array(
 					'message_id' => 2001, 'delivery_state' => 'dispatched', 'warnings' => array(),
 				);
@@ -608,10 +1007,10 @@ final class FluentMessagingBridgeTest extends TestCase {
 				'name' => 'helena-course-guide', 'role' => 'Answer member course questions.',
 				'allowed_abilities' => $expected, 'denied_abilities' => array(), 'resolved_scope' => $expected,
 				'unknown_abilities' => array(), 'assigned_skills' => array(), 'approval_policy' => 'read-only',
-				'surfaces' => array( 'member' ), 'budget' => array( 'max_turns' => 3, 'max_cost' => null, 'max_tool_calls' => 7, 'max_wall_seconds' => 30 ),
+				'surfaces' => array( 'member' ), 'budget' => array( 'max_turns' => 3, 'max_cost' => $max_cost, 'max_tool_calls' => 7, 'max_wall_seconds' => 30 ),
 			),
 		) );
-		FluentMessagingAiSettings::set( array( 'enabled' => true, 'ai_sender_user_id' => 99, 'agent_slug' => 'helena-course-guide' ) );
+		$this->store_config( array( 'enabled' => true, 'ai_sender_user_id' => 99, 'agent_slug' => 'helena-course-guide' ) );
 		\WickedEvolutions\Mycelium\Settings\ModelSettings::set_default_model( 'test/model' );
 		$sink = new MemorySink();
 		( new ActivityListener( $sink ) )->register();
@@ -626,6 +1025,14 @@ final class FluentMessagingBridgeTest extends TestCase {
 			'message' => (object) array( 'id' => 1001, 'thread_id' => 77, 'user_id' => 10, 'text' => 'How am I doing?' ),
 			'sink' => $sink,
 		);
+	}
+
+	private function store_config( array $input ): array {
+		$result = FluentMessagingAiSettings::set( $input, static function () {
+			return array( 'ready' => true, 'issues' => array() );
+		} );
+		$this->assertFalse( is_wp_error( $result ) );
+		return $result;
 	}
 
 	private function completed_claim( string $operation, int $scope_id, int $created_at, int $updated_at ): array {
