@@ -19,6 +19,8 @@ add_action(
 		$config_schema = array(
 			'type'       => 'object',
 			'properties' => array(
+				'schema_version'    => array( 'type' => 'integer', 'minimum' => 0 ),
+				'revision'          => array( 'type' => 'integer', 'minimum' => 0 ),
 				'enabled'           => array( 'type' => 'boolean' ),
 				'ai_sender_user_id' => array( 'type' => 'integer', 'minimum' => 0 ),
 				'ai_sender_display_name' => array( 'type' => 'string' ),
@@ -60,15 +62,9 @@ add_action(
 			'output_schema' => $config_schema,
 			'callback' => static function ( $input = null ) use ( $read ) {
 				$input = is_array( $input ) ? $input : array();
-				$candidate = FluentMessagingAiSettings::candidate( $input );
-				if ( is_wp_error( $candidate ) ) { return $candidate; }
-				if ( $candidate['enabled'] ) {
-					$readiness = ( new FluentMessagingBridge() )->readiness( $candidate );
-					if ( ! $readiness['ready'] ) {
-						return new \WP_Error( 'mycelium_member_messaging_not_ready', 'Member messaging cannot be enabled until every readiness issue is resolved.', array( 'status' => 409, 'issues' => $readiness['issues'] ) );
-					}
-				}
-				$stored = FluentMessagingAiSettings::set( $candidate );
+				$stored = FluentMessagingAiSettings::set( $input, static function ( $candidate ) {
+					return ( new FluentMessagingBridge() )->readiness( $candidate );
+				} );
 				return is_wp_error( $stored ) ? $stored : $read( $stored );
 			},
 		) );

@@ -44,6 +44,15 @@ class ChatSessionLeaseTest extends TestCase {
 		$this->assertIsArray( $guard->acquire( 71 ) );
 	}
 
+	public function test_fluent_thread_scope_serializes_all_session_generations() {
+		$guard = new ChatSessionLease();
+		$generation_a = $guard->acquire_fluent_thread( 77 );
+		$this->assertIsArray( $generation_a );
+		$this->assertSame( 'mycelium_chat_session_busy', $guard->acquire_fluent_thread( 77 )->get_error_code() );
+		$this->assertIsArray( $guard->acquire_fluent_thread( 78 ), 'A different native thread has an independent lane.' );
+		$this->assertIsArray( $guard->acquire( 77 ), 'Document IDs and Fluent thread IDs use distinct lock namespaces.' );
+	}
+
 	public function test_lock_identity_is_namespaced_by_wordpress_table_prefix() {
 		$guard = new ChatSessionLease();
 		$first = $guard->acquire( 71 );
