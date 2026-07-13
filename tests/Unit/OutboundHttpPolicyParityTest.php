@@ -68,7 +68,8 @@ final class OutboundHttpPolicyParityTest extends TestCase {
 			static fn() => false,
 			static fn() => true
 		);
-		$webhook = ( new OutboundPolicyDeliveryProbe( array( '8.8.8.8' ) )->prepare( $url ) );
+		$delivery = new OutboundPolicyDeliveryProbe( array( '8.8.8.8' ) );
+		$webhook  = $delivery->prepare( $url );
 
 		$fetch_args   = $fetch['args_filter']( array(), $url );
 		$webhook_args = $webhook['args_filter']( array(), $url );
