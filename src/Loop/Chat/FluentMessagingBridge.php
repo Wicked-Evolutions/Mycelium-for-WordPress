@@ -92,7 +92,8 @@ final class FluentMessagingBridge {
 			return;
 		}
 		if ( ! is_array( $rows ) ) { return; }
-		$now = time();
+		$now              = time();
+		$protected_claims = array();
 		foreach ( $rows as $row ) {
 			$name  = is_object( $row ) ? (string) ( $row->option_name ?? '' ) : '';
 			$value = is_object( $row ) ? ( $row->option_value ?? null ) : null;
@@ -100,6 +101,10 @@ final class FluentMessagingBridge {
 			if ( '' === $name || ! is_array( $state ) ) { continue; }
 			$age   = $now - (int) ( $state['updated_at'] ?? $state['created_at'] ?? $now );
 			$phase = (string) ( $state['state'] ?? '' );
+			$claim = (string) ( $state['outbound_claim_option'] ?? '' );
+			if ( 'sent' !== $phase && preg_match( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', $claim ) ) {
+				$protected_claims[] = $claim;
+			}
 			if ( $age >= self::RETENTION_AGE && in_array( $phase, array( 'sent', 'ignored', 'rejected' ), true ) ) {
 				if ( 'sent' === $phase && ! $this->cleanup_outbound_claim( $state ) ) { continue; }
 				delete_option( $name );
@@ -113,6 +118,9 @@ final class FluentMessagingBridge {
 			} elseif ( in_array( $phase, array( 'queued', 'failed-retryable' ), true ) && (int) ( $state['retry_count'] ?? 0 ) < self::MAX_ATTEMPTS ) {
 				$this->schedule( $message_id, 1 );
 			}
+		}
+		if ( function_exists( 'fluent_abilities_messaging_cleanup_completed_requests' ) ) {
+			fluent_abilities_messaging_cleanup_completed_requests( self::RETENTION_AGE, 200, null, $protected_claims );
 		}
 	}
 
@@ -165,12 +173,9 @@ final class FluentMessagingBridge {
 	/** Delete only the known-complete #60 outbound idempotency claim. */
 	private function cleanup_outbound_claim( array $state ) {
 		$name = (string) ( $state['outbound_claim_option'] ?? '' );
-		if ( 0 !== strpos( $name, 'mycelium_fm_request_' ) ) { return false; }
-		$claim = get_option( $name, null );
-		if ( null === $claim ) { return true; }
-		if ( ! is_array( $claim ) || 'complete' !== (string) ( $claim['state'] ?? '' ) ) { return false; }
-		delete_option( $name );
-		return null === get_option( $name, null );
+		if ( ! function_exists( 'fluent_abilities_messaging_cleanup_completed_request' )
+			|| ! preg_match( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', $name ) ) { return false; }
+		return fluent_abilities_messaging_cleanup_completed_request( $name, self::RETENTION_AGE, time() );
 	}
 
 	/** Report current fail-closed readiness without changing live state. */

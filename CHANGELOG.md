@@ -27,6 +27,9 @@ is pre-release (0.x) and versions are not yet tagged.
   adapter, contract, dependency, frontend, and WordPress integration gates.
 - Removed the admin dashboard's runtime Google Fonts request so the plugin does
   not depend on an external font service or weaken strict CSP/privacy defaults.
+- Bounded completed Fluent Messaging idempotency claims to a 90-day replay
+  window with fail-closed retention for pending, malformed, or unconfirmed
+  records; cleanup is cursor-paginated through the existing daily maintenance.
 
 ### Knowledge schema 0.7.2
 

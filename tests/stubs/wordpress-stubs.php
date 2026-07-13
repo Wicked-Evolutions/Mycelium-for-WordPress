@@ -156,6 +156,9 @@ if ( ! function_exists( 'update_option' ) ) {
 if ( ! function_exists( 'delete_option' ) ) {
 	function delete_option( $option ) {
 		global $_wp_options_store;
+		if ( ! empty( $GLOBALS['_wp_test_fail_delete_option'][ $option ] ) ) {
+			return false;
+		}
 		// Defensive: see the note in update_option() above — the store may not yet
 		// be an array if this is the first option-store touch in the process.
 		if ( ! is_array( $_wp_options_store ) ) {
