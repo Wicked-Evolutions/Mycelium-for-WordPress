@@ -65,6 +65,12 @@ final class PreconditionStore {
 	 */
 	private $category_resolver;
 
+	/** @var array|\WP_Error|null Request-local active-rule cache shared across instances. */
+	private static $rules_cache = null;
+
+	/** @var string|null Database/table scope owning the request-local cache. */
+	private static $rules_cache_scope = null;
+
 	/**
 	 * @param callable|array|null $category_resolver Optional injected category
 	 *        source (a resolver callable fn(slug):category, or a slug→category
@@ -160,8 +166,9 @@ final class PreconditionStore {
 		);
 		$slug = $this->slug_for( $target, $prereq, $scope );
 
-		if ( Document::find_by_slug( self::DOC_TYPE, $slug ) ) {
-			return Document::find_by_slug( self::DOC_TYPE, $slug ); // idempotent.
+		$existing = Document::find_by_slug( self::DOC_TYPE, $slug );
+		if ( $existing ) {
+			return $existing; // idempotent.
 		}
 
 		$result = Document::create( array(
@@ -174,7 +181,11 @@ final class PreconditionStore {
 			'source'   => 'operator',
 			'metadata' => $metadata,
 		) );
-		return is_object( $result ) ? $result : null;
+		if ( is_object( $result ) && ! is_wp_error( $result ) ) {
+			$this->invalidate_rules_cache();
+			return $result;
+		}
+		return null;
 	}
 
 	/**
@@ -187,45 +198,29 @@ final class PreconditionStore {
 		if ( ! $this->available() ) {
 			return array();
 		}
+		$this->ensure_cache_scope();
+		if ( null !== self::$rules_cache ) {
+			return self::$rules_cache;
+		}
 
-		global $wpdb;
-
-		$items       = array();
-		$page_number = 1;
-		do {
-			$offset = ( $page_number - 1 ) * 100;
-			$sql    = $wpdb->prepare(
-				'SELECT id FROM %i WHERE doc_type = %s AND status = %s ORDER BY id ASC LIMIT %d OFFSET %d',
-				$wpdb->prefix . 'kl_documents',
-				self::DOC_TYPE,
-				'active',
-				100,
-				$offset
-			);
-			$wpdb->last_error = '';
-			$batch            = $wpdb->get_results( $sql );
-			if ( '' !== (string) $wpdb->last_error || ! is_array( $batch ) ) {
-				return $this->read_error( 'list_preconditions' );
-			}
-			$items = array_merge( $items, $batch );
-			$page_number++;
-		} while ( 100 === count( $batch ) );
+		$items = Document::read_runtime_documents( array(
+			'doc_type' => self::DOC_TYPE,
+			'status'   => 'active',
+		) );
+		if ( is_wp_error( $items ) ) {
+			return self::$rules_cache = $this->read_error( 'list_preconditions' );
+		}
 
 		$out = array();
-		foreach ( $items as $row ) {
-			$wpdb->last_error = '';
-			$doc              = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
-			if ( '' !== (string) $wpdb->last_error ) {
-				return $this->read_error( 'hydrate_precondition' );
-			}
-			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
-				continue;
+		foreach ( $items as $doc ) {
+			if ( ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
+				return self::$rules_cache = $this->read_error( 'decode_precondition' );
 			}
 			$meta   = $doc->metadata;
 			$target = (string) ( $meta['target'] ?? '' );
 			$prereq = (string) ( $meta['prerequisite'] ?? '' );
 			if ( '' === $target || '' === $prereq ) {
-				continue; // a malformed rule gates nothing — never a fatal.
+				return self::$rules_cache = $this->read_error( 'validate_precondition' );
 			}
 			$out[] = array(
 				'target'       => $target,
@@ -233,7 +228,24 @@ final class PreconditionStore {
 				'scope'        => (string) ( $meta['scope'] ?? '' ),
 			);
 		}
+		self::$rules_cache = $out;
 		return $out;
+	}
+
+	/** @return void */
+	private function invalidate_rules_cache() {
+		$this->ensure_cache_scope();
+		self::$rules_cache = null;
+	}
+
+	/** @return void */
+	private function ensure_cache_scope() {
+		global $wpdb;
+		$scope = is_object( $wpdb ) ? spl_object_id( $wpdb ) . ':' . Document::table() : '';
+		if ( self::$rules_cache_scope !== $scope ) {
+			self::$rules_cache       = null;
+			self::$rules_cache_scope = $scope;
+		}
 	}
 
 	/**

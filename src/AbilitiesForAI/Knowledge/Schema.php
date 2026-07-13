@@ -73,6 +73,9 @@ class Schema {
 			return false;
 		}
 
+		if ( ! Seeder::seed_tags() ) {
+			return false;
+		}
 		self::mark_schema_healthy();
 		return true;
 	}
@@ -84,6 +87,7 @@ class Schema {
 	 */
 	public static function maybe_migrate() {
 		$current = get_option( self::VERSION_KEY, '0' );
+		$verified = false;
 		if ( version_compare( $current, self::VERSION, '<' ) ) {
 			if ( ! self::apply_schema() ) {
 				return false;
@@ -99,24 +103,28 @@ class Schema {
 				return false;
 			}
 
-			self::mark_schema_healthy();
+			$verified = true;
 		} elseif ( self::health_check_due() ) {
 			if ( ! self::schema_is_complete() && ! self::apply_schema() ) {
 				return false;
 			}
 
-			self::mark_schema_healthy();
+			$verified = true;
 		}
 
 		// Safety net: ensure seed tags exist even if the version-gated migration
 		// was skipped (e.g., version was bumped before tags table was created).
-		// seed_tags() is idempotent — it bails if any tags already exist.
-		if ( self::tables_exist() ) {
+		// Run it after migration or the periodic integrity check, avoiding a table
+		// probe on every healthy request. seed_tags() is idempotent.
+		if ( $verified && self::tables_exist() ) {
 			try {
-				Seeder::seed_tags();
+				if ( ! Seeder::seed_tags() ) {
+					return false;
+				}
 			} catch ( \Throwable $e ) {
 				return false;
 			}
+			self::mark_schema_healthy();
 		}
 
 		return true;
@@ -132,6 +140,14 @@ class Schema {
 		if ( ! is_array( $health ) || self::VERSION !== ( $health['version'] ?? null ) ) {
 			return true;
 		}
+		if ( empty( $health['autoloaded'] ) ) {
+			$health['autoloaded'] = 1;
+			try {
+				update_option( self::HEALTH_CHECK_KEY, $health, true );
+			} catch ( \Throwable $e ) {
+				return true;
+			}
+		}
 
 		$checked_at = isset( $health['checked_at'] ) ? (int) $health['checked_at'] : 0;
 		$now        = time();
@@ -144,8 +160,10 @@ class Schema {
 	/**
 	 * Record a successful live-schema integrity check.
 	 *
-	 * This cache is an optimization only. A failed option write means the next
-	 * request checks again; it does not make an otherwise valid schema fail.
+	 * Keep this option autoloaded alongside the schema version: on a normal
+	 * request without a persistent object cache, the due check then reuses core's
+	 * alloptions load instead of adding a second option query. A failed write means
+	 * the next request checks again; it does not make an otherwise valid schema fail.
 	 */
 	private static function mark_schema_healthy() {
 		try {
@@ -154,8 +172,9 @@ class Schema {
 				array(
 					'version'    => self::VERSION,
 					'checked_at' => time(),
+					'autoloaded' => 1,
 				),
-				false
+				true
 			);
 		} catch ( \Throwable $e ) {
 			// The integrity check will be retried on the next request.

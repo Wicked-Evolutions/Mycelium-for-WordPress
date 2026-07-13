@@ -86,6 +86,15 @@ if ( ! function_exists( 'get_option' ) ) {
 		if ( ! empty( $GLOBALS['_wp_test_throw_get_option'][ $option ] ) ) {
 			throw new RuntimeException( 'Simulated unreadable option storage.' );
 		}
+		if ( ! empty( $GLOBALS['_wp_test_track_option_queries'] ) ) {
+			$autoloaded = ! empty( $GLOBALS['_wp_test_autoloaded_options'][ $option ] );
+			if ( ! $autoloaded || empty( $GLOBALS['_wp_test_alloptions_loaded'] ) ) {
+				$GLOBALS['_wp_test_option_query_count'] = (int) ( $GLOBALS['_wp_test_option_query_count'] ?? 0 ) + 1;
+				if ( $autoloaded ) {
+					$GLOBALS['_wp_test_alloptions_loaded'] = true;
+				}
+			}
+		}
 		return $_wp_options_store[ $option ] ?? $default;
 	}
 }
@@ -108,8 +117,14 @@ if ( ! function_exists( 'add_option' ) ) {
 if ( ! function_exists( 'update_option' ) ) {
 	function update_option( $option, $value, $autoload = null ) {
 		global $_wp_options_store;
+		if ( ! empty( $GLOBALS['_wp_test_track_update_option_calls'] ) ) {
+			$GLOBALS['_wp_test_update_option_calls'][] = array( $option, $value, $autoload );
+		}
 		if ( ! empty( $GLOBALS['_wp_test_fail_update_option'][ $option ] ) ) {
 			return false;
+		}
+		if ( null !== $autoload && isset( $GLOBALS['_wp_test_autoloaded_options'] ) ) {
+			$GLOBALS['_wp_test_autoloaded_options'][ $option ] = (bool) $autoload;
 		}
 		// Defensive: the file-scope `$_wp_options_store = array();` above runs in
 		// whatever scope required this file (a PHPUnit bootstrap-loader method, not

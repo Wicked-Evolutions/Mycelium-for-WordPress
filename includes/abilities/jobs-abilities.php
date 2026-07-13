@@ -44,6 +44,17 @@ add_action(
 			$args['permission_gate'] = mycelium_permission_gate();
 		}
 		$reg = new Registrar( 'jobs', 'jobs', $args );
+		$sync_schedule = static function ( $document_id ) {
+			$result = ( new JobRunner() )->sync_schedule();
+			if ( is_wp_error( $result ) ) {
+				$data = (array) $result->get_error_data();
+				$data['operation'] = 'schedule_sync';
+				$data['document_id'] = (int) $document_id;
+				$data['persistence_state'] = 'persisted';
+				return new \WP_Error( $result->get_error_code(), $result->get_error_message(), $data );
+			}
+			return true;
+		};
 
 		// ── mycelium/jobs-list ──────────────────────────────────────────────────────────
 		$reg->read(
@@ -104,6 +115,9 @@ add_action(
 				'callback'     => static function ( $input = null ) {
 					$input = is_array( $input ) ? $input : array();
 					$jobs  = AgentJob::all();
+					if ( is_wp_error( $jobs ) ) {
+						return $jobs;
+					}
 					if ( ! empty( $input['enabled_only'] ) ) {
 						$jobs = array_values( array_filter(
 							$jobs,
@@ -192,7 +206,7 @@ add_action(
 						'enabled'    => array( 'type' => 'boolean', 'description' => 'Whether the job runs on schedule. Default: true.' ),
 					),
 				),
-				'callback'     => static function ( $input ) {
+				'callback'     => static function ( $input ) use ( $sync_schedule ) {
 					$input   = is_array( $input ) ? $input : array();
 					$payload = array(
 						'agent_slug' => (string) ( $input['agent_slug'] ?? '' ),
@@ -214,8 +228,10 @@ add_action(
 					if ( is_wp_error( $doc ) ) {
 						return $doc;
 					}
-					// Keep the WP-Cron schedule in step with the new job.
-					( new JobRunner() )->sync_schedule();
+					$scheduled = $sync_schedule( (int) ( $doc->id ?? 0 ) );
+					if ( is_wp_error( $scheduled ) ) {
+						return $scheduled;
+					}
 					return (array) $doc;
 				},
 			)
@@ -244,7 +260,7 @@ add_action(
 						'enabled'          => array( 'type' => 'boolean', 'description' => 'Enable or disable the job.' ),
 					),
 				),
-				'callback'     => static function ( $input ) {
+				'callback'     => static function ( $input ) use ( $sync_schedule ) {
 					$input  = is_array( $input ) ? $input : array();
 					$update = array();
 					foreach ( array( 'objective', 'interval', 'enabled', 'max_turns', 'max_cost', 'max_tool_calls', 'max_wall_seconds' ) as $k ) {
@@ -265,7 +281,10 @@ add_action(
 					if ( is_wp_error( $doc ) ) {
 						return $doc;
 					}
-					( new JobRunner() )->sync_schedule();
+					$scheduled = $sync_schedule( (int) ( $doc->id ?? 0 ) );
+					if ( is_wp_error( $scheduled ) ) {
+						return $scheduled;
+					}
 					return (array) $doc;
 				},
 			)
@@ -285,11 +304,15 @@ add_action(
 						'expected_version' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Document version read by the caller.' ),
 					),
 				),
-				'callback'     => static function ( $input ) {
+				'callback'     => static function ( $input ) use ( $sync_schedule ) {
 					$input = is_array( $input ) ? $input : array();
 					$res   = AgentJob::delete( (int) ( $input['id'] ?? 0 ), (int) ( $input['expected_version'] ?? 0 ) );
 					if ( is_wp_error( $res ) ) {
 						return $res;
+					}
+					$scheduled = $sync_schedule( (int) ( $input['id'] ?? 0 ) );
+					if ( is_wp_error( $scheduled ) ) {
+						return $scheduled;
 					}
 					return array( 'id' => (int) ( $input['id'] ?? 0 ), 'deleted' => (bool) $res );
 				},

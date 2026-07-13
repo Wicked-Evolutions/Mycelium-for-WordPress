@@ -71,6 +71,12 @@ final class GrantStore {
 	 */
 	private $category_resolver;
 
+	/** @var array<string, array|\WP_Error> Request-local grants shared by all store instances. */
+	private static $grants_cache = array();
+
+	/** @var string|null Database/table scope owning the request-local cache. */
+	private static $grants_cache_scope = null;
+
 	/**
 	 * @param callable|array|null $category_resolver Optional injected category
 	 *        source (a resolver callable fn(slug):category, or a slug→category
@@ -171,12 +177,24 @@ final class GrantStore {
 		if ( '' !== (string) $wpdb->last_error ) {
 			return $this->read_error( 'find_grant_for_write' );
 		}
+		if ( ! $existing ) {
+			$existing = Document::find_by_slug( self::DOC_TYPE, $this->legacy_slug_for( $agent_slug, $ability ) );
+			if ( '' !== (string) $wpdb->last_error ) {
+				return $this->read_error( 'find_legacy_grant_for_write' );
+			}
+			if ( $existing && ! $this->document_matches_identity( $existing, $agent_slug, $ability ) ) {
+				$existing = null;
+			}
+		}
 		if ( $existing && isset( $existing->id ) ) {
 			$result = Document::update( (int) $existing->id, array(
 				'status'         => 'active',
 				'metadata'       => $metadata,
 				'change_summary' => 'Updated remembered approval decision.',
 			) );
+			if ( is_object( $result ) && ! is_wp_error( $result ) ) {
+				$this->invalidate_agent_cache( $agent_slug );
+			}
 			return $result;
 		}
 
@@ -190,6 +208,9 @@ final class GrantStore {
 			'source'   => 'operator',
 			'metadata' => $metadata,
 		) );
+		if ( is_object( $result ) && ! is_wp_error( $result ) ) {
+			$this->invalidate_agent_cache( $agent_slug );
+		}
 		return $result;
 	}
 
@@ -215,10 +236,23 @@ final class GrantStore {
 		if ( '' !== (string) $wpdb->last_error ) {
 			return $this->read_error( 'find_grant_for_revoke' );
 		}
+		if ( ! $existing ) {
+			$existing = Document::find_by_slug( self::DOC_TYPE, $this->legacy_slug_for( (string) $agent_slug, (string) $ability ) );
+			if ( '' !== (string) $wpdb->last_error ) {
+				return $this->read_error( 'find_legacy_grant_for_revoke' );
+			}
+			if ( $existing && ! $this->document_matches_identity( $existing, (string) $agent_slug, (string) $ability ) ) {
+				$existing = null;
+			}
+		}
 		if ( ! $existing || ! isset( $existing->id ) ) {
 			return false;
 		}
-		return Document::archive( (int) $existing->id );
+		$result = Document::archive( (int) $existing->id );
+		if ( true === $result ) {
+			$this->invalidate_agent_cache( (string) $agent_slug );
+		}
+		return $result;
 	}
 
 	/**
@@ -232,49 +266,33 @@ final class GrantStore {
 		if ( ! $this->available() ) {
 			return array();
 		}
+		$this->ensure_cache_scope();
+		$agent_slug = (string) $agent_slug;
+		if ( array_key_exists( $agent_slug, self::$grants_cache ) ) {
+			return self::$grants_cache[ $agent_slug ];
+		}
 
-		global $wpdb;
-
-		$items       = array();
-		$page_number = 1;
-		do {
-			$offset = ( $page_number - 1 ) * 100;
-			$sql    = $wpdb->prepare(
-				'SELECT id FROM %i WHERE doc_type = %s AND status = %s ORDER BY id ASC LIMIT %d OFFSET %d',
-				$wpdb->prefix . 'kl_documents',
-				self::DOC_TYPE,
-				'active',
-				100,
-				$offset
-			);
-			$wpdb->last_error = '';
-			$batch            = $wpdb->get_results( $sql );
-			if ( '' !== (string) $wpdb->last_error || ! is_array( $batch ) ) {
-				return $this->read_error( 'list_grants' );
-			}
-			$items = array_merge( $items, $batch );
-			$page_number++;
-		} while ( 100 === count( $batch ) );
+		$items = Document::read_runtime_documents( array(
+			'doc_type'    => self::DOC_TYPE,
+			'status'      => 'active',
+			'slug_prefixes' => $this->slug_prefixes_for_agent( $agent_slug ),
+		) );
+		if ( is_wp_error( $items ) ) {
+			return self::$grants_cache[ $agent_slug ] = $this->read_error( 'list_grants' );
+		}
 
 		$out = array();
-		foreach ( $items as $row ) {
-			// list_documents() does not select metadata; re-fetch the full row so
-			// the decoded metadata (the match fields) is available.
-			$wpdb->last_error = '';
-			$doc              = isset( $row->id ) ? Document::find( (int) $row->id ) : null;
-			if ( '' !== (string) $wpdb->last_error ) {
-				return $this->read_error( 'hydrate_grant' );
-			}
-			if ( ! $doc || ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
-				continue;
+		foreach ( $items as $doc ) {
+			if ( ! isset( $doc->metadata ) || ! is_array( $doc->metadata ) ) {
+				return self::$grants_cache[ $agent_slug ] = $this->read_error( 'decode_grant' );
 			}
 			$meta = $doc->metadata;
 			if ( (string) ( $meta['agent_slug'] ?? '' ) !== (string) $agent_slug ) {
 				continue;
 			}
 			$decision = $meta['decision'] ?? null;
-			if ( ! is_string( $decision ) || ! in_array( $decision, array( self::ALLOW, self::DENY ), true ) ) {
-				continue;
+			if ( '' === (string) ( $meta['ability'] ?? '' ) || ! is_string( $decision ) || ! in_array( $decision, array( self::ALLOW, self::DENY ), true ) ) {
+				return self::$grants_cache[ $agent_slug ] = $this->read_error( 'validate_grant' );
 			}
 			$out[] = array(
 				'agent_slug' => (string) ( $meta['agent_slug'] ?? '' ),
@@ -282,7 +300,46 @@ final class GrantStore {
 				'decision'   => $decision,
 			);
 		}
+		self::$grants_cache[ $agent_slug ] = $out;
 		return $out;
+	}
+
+	/**
+	 * Clear the request-local cache following a successful store mutation.
+	 *
+	 * @param string $agent_slug
+	 * @return void
+	 */
+	private function invalidate_agent_cache( $agent_slug ) {
+		$this->ensure_cache_scope();
+		unset( self::$grants_cache[ (string) $agent_slug ] );
+	}
+
+	/** @return void */
+	private function ensure_cache_scope() {
+		global $wpdb;
+		$scope = is_object( $wpdb ) ? spl_object_id( $wpdb ) . ':' . Document::table() : '';
+		if ( self::$grants_cache_scope !== $scope ) {
+			self::$grants_cache       = array();
+			self::$grants_cache_scope = $scope;
+		}
+	}
+
+	/**
+	 * The document slug is deterministic for a grant's agent + ability. Filter by
+	 * its agent prefix before metadata validation, keeping malformed data from
+	 * widening a grant while avoiding a full document-type scan.
+	 *
+	 * @param string $agent_slug
+	 * @return string
+	 */
+	private function slug_prefixes_for_agent( $agent_slug ) {
+		$marker = 'mycelium-cache-marker';
+		$legacy = $this->legacy_slug_for( (string) $agent_slug, $marker );
+		return array(
+			'grant-v2-' . hash( 'sha256', (string) $agent_slug ) . '-',
+			substr( $legacy, 0, -strlen( $marker ) ),
+		);
 	}
 
 	/**
@@ -324,8 +381,20 @@ final class GrantStore {
 	 * @return string
 	 */
 	private function slug_for( $agent_slug, $ability ) {
+		return 'grant-v2-' . hash( 'sha256', (string) $agent_slug ) . '-' . hash( 'sha256', (string) $ability );
+	}
+
+	/** @return string */
+	private function legacy_slug_for( $agent_slug, $ability ) {
 		$stem = 'grant-' . $agent_slug . '-' . str_replace( array( '/', '*' ), array( '--', 'all' ), $ability );
 		return function_exists( 'sanitize_title' ) ? sanitize_title( $stem ) : strtolower( $stem );
+	}
+
+	/** Whether a decoded legacy row belongs to the exact requested grant. */
+	private function document_matches_identity( $document, $agent_slug, $ability ) {
+		$metadata = is_object( $document ) && is_array( $document->metadata ?? null ) ? $document->metadata : array();
+		return (string) ( $metadata['agent_slug'] ?? '' ) === (string) $agent_slug
+			&& (string) ( $metadata['ability'] ?? '' ) === (string) $ability;
 	}
 
 	/**
