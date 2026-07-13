@@ -66,46 +66,82 @@ add_action( 'wp_abilities_api_init', function() {
 				}
 			}
 
-			$query = wpFluent()->table( 'fcom_chat_threads' )
-				->where( 'status', 'active' )
-				->whereNull( 'space_id' )
-				->orderBy( 'updated_at', 'DESC' );
+			try {
+				$query = wpFluent()->table( 'fcom_chat_threads' )
+					->where( 'status', 'active' )
+					->whereNull( 'space_id' )
+					->orderBy( 'updated_at', 'DESC' );
 
-			// Non-admin users: scope to active participant pivots only.
-			if ( ! $is_admin ) {
-				$query->whereIn( 'id', function( $sub ) use ( $current_user_id ) {
-					$sub->select( 'thread_id' )
-						->from( 'fcom_chat_thread_users' )
-						->where( 'user_id', $current_user_id )
-						->where( 'status', 'active' );
-				});
+				// Non-admin users: scope to active participant pivots only.
+				if ( ! $is_admin ) {
+					$query->whereIn( 'id', function( $sub ) use ( $current_user_id ) {
+						$sub->select( 'thread_id' )
+							->from( 'fcom_chat_thread_users' )
+							->where( 'user_id', $current_user_id )
+							->where( 'status', 'active' );
+					});
+				}
+
+				$total   = $query->count();
+				$threads = $query->offset( $pagination['offset'] )
+					->limit( $pagination['per_page'] )
+					->get();
+			} catch ( \Throwable $throwable ) {
+				return fluent_abilities_error( 'not_available', 'Fluent Messaging thread lookup is not available.' );
+			}
+			if ( ! is_numeric( $total ) || ( ! is_array( $threads ) && ! $threads instanceof \Traversable ) ) {
+				return fluent_abilities_error( 'not_available', 'Fluent Messaging thread lookup is not available.' );
+			}
+			$total = (int) $total;
+			$thread_ids = array();
+			foreach ( $threads as $thread ) {
+				$thread_id = (int) ( $thread->id ?? 0 );
+				if ( $thread_id > 0 ) {
+					$thread_ids[] = $thread_id;
+				}
 			}
 
-			$total = $query->count();
-			$threads = $query->offset( $pagination['offset'] )
-				->limit( $pagination['per_page'] )
-				->get();
+			$participants_by_thread = array();
+			$members = array();
+			if ( ! empty( $thread_ids ) ) {
+				try {
+					$participants_raw = wpFluent()->table( 'fcom_chat_thread_users' )
+						->whereIn( 'thread_id', $thread_ids )
+						->where( 'status', 'active' )
+						->get();
+				} catch ( \Throwable $throwable ) {
+					return fluent_abilities_error( 'not_available', 'Fluent Messaging participant lookup is not available.' );
+				}
+				if ( ! is_array( $participants_raw ) && ! $participants_raw instanceof \Traversable ) {
+					return fluent_abilities_error( 'not_available', 'Fluent Messaging participant lookup is not available.' );
+				}
+
+				$participant_ids = array();
+				foreach ( $participants_raw as $participant ) {
+					$thread_id = (int) ( $participant->thread_id ?? 0 );
+					$user_id   = (int) ( $participant->user_id ?? 0 );
+					if ( $thread_id < 1 || $user_id < 1 || ! in_array( $thread_id, $thread_ids, true ) ) {
+						continue;
+					}
+					$participants_by_thread[ $thread_id ][] = $user_id;
+					$participant_ids[] = $user_id;
+				}
+				$members = fluent_abilities_messaging_active_members( $participant_ids );
+				if ( is_wp_error( $members ) ) {
+					return $members;
+				}
+			}
 
 			$items = array();
 			foreach ( $threads as $thread ) {
-				// Resolve participants for this thread.
-				$participants_raw = wpFluent()->table( 'fcom_chat_thread_users' )
-					->where( 'thread_id', $thread->id )
-					->where( 'status', 'active' )
-					->get();
-
 				$participants = array();
-				foreach ( $participants_raw as $p ) {
-					$user = fluent_abilities_messaging_active_member( (int) $p->user_id );
-					if ( is_wp_error( $user ) ) {
-						if ( 'not_available' === $user->get_error_code() ) {
-							return $user;
-						}
+				foreach ( $participants_by_thread[ (int) $thread->id ] ?? array() as $participant_id ) {
+					if ( ! isset( $members[ $participant_id ] ) ) {
 						continue;
 					}
 					$participants[] = array(
-						'user_id'      => (int) $p->user_id,
-						'display_name' => (string) $user->display_name,
+						'user_id'      => $participant_id,
+						'display_name' => (string) $members[ $participant_id ]->display_name,
 					);
 				}
 

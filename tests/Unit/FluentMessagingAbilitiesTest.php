@@ -8,6 +8,13 @@ namespace FluentCommunity\App\Models {
 			}
 			return new \MyceliumMessagingProfileQuery( $field, $value );
 		}
+
+		public static function whereIn( $field, $values ) {
+			if ( ! empty( $GLOBALS['myc_messaging_profile_query_throw'] ) ) {
+				throw new \RuntimeException( 'Injected profile runtime failure.' );
+			}
+			return ( new \MyceliumMessagingProfileQuery() )->whereIn( $field, $values );
+		}
 	}
 }
 
@@ -173,21 +180,59 @@ namespace {
 	}
 
 	final class MyceliumMessagingProfileQuery {
-		private $field;
-		private $value;
+		private $wheres = array();
+		private $where_in;
 
-		public function __construct( $field, $value ) {
-			$this->field = $field;
-			$this->value = $value;
+		public function __construct( $field = null, $value = null ) {
+			if ( null !== $field ) {
+				$this->where( $field, $value );
+			}
+		}
+
+		public function where( $field, $value ) {
+			$this->wheres[] = array( $field, $value );
+			return $this;
+		}
+
+		public function whereIn( $field, $values ) {
+			$this->where_in = array( $field, array_values( (array) $values ) );
+			$GLOBALS['myc_messaging_profile_batch_ids'] = $this->where_in[1];
+			return $this;
+		}
+
+		public function select( $fields ) {
+			$GLOBALS['myc_messaging_profile_select'] = $fields;
+			return $this;
+		}
+
+		private function matches( $row ) {
+			foreach ( $this->wheres as $where ) {
+				if ( ( $row[ $where[0] ] ?? null ) != $where[1] ) {
+					return false;
+				}
+			}
+			if ( $this->where_in && ! in_array( $row[ $this->where_in[0] ] ?? null, $this->where_in[1], true ) ) {
+				return false;
+			}
+			return true;
 		}
 
 		public function first() {
+			$GLOBALS['myc_messaging_profile_queries'] = (int) ( $GLOBALS['myc_messaging_profile_queries'] ?? 0 ) + 1;
 			foreach ( $GLOBALS['myc_messaging_profiles'] ?? array() as $row ) {
-				if ( ( $row[ $this->field ] ?? null ) == $this->value ) {
+				if ( $this->matches( $row ) ) {
 					return (object) $row;
 				}
 			}
 			return null;
+		}
+
+		public function get() {
+			$GLOBALS['myc_messaging_profile_queries'] = (int) ( $GLOBALS['myc_messaging_profile_queries'] ?? 0 ) + 1;
+			return array_map(
+				static function( $row ) { return (object) $row; },
+				array_values( array_filter( $GLOBALS['myc_messaging_profiles'] ?? array(), array( $this, 'matches' ) ) )
+			);
 		}
 	}
 
@@ -229,9 +274,14 @@ namespace {
 		}
 
 		public function whereIn( $field, $callback ) {
-			$sub = new self();
-			$callback( $sub );
-			$this->where_in = array( $field, $sub );
+			if ( is_callable( $callback ) ) {
+				$sub = new self();
+				$callback( $sub );
+				$this->where_in = array( $field, $sub );
+			} else {
+				$this->where_in = array( $field, array_values( (array) $callback ) );
+				$GLOBALS['myc_messaging_batch_where_in'][ $this->table . ':' . $field ] = $this->where_in[1];
+			}
 			return $this;
 		}
 
@@ -266,8 +316,12 @@ namespace {
 			}
 			if ( $this->where_in ) {
 				list( $field, $sub ) = $this->where_in;
-				$selected = $sub->select_field ?: 'thread_id';
-				$ids = array_map( static function( $item ) use ( $selected ) { return $item[ $selected ]; }, $sub->raw_rows() );
+				if ( is_array( $sub ) ) {
+					$ids = $sub;
+				} else {
+					$selected = $sub->select_field ?: 'thread_id';
+					$ids = array_map( static function( $item ) use ( $selected ) { return $item[ $selected ]; }, $sub->raw_rows() );
+				}
 				if ( ! in_array( $row[ $field ] ?? null, $ids, true ) ) {
 					return false;
 				}
@@ -288,15 +342,33 @@ namespace {
 		}
 
 		public function first() {
+			$GLOBALS['myc_messaging_table_queries'][ $this->table ] = (int) ( $GLOBALS['myc_messaging_table_queries'][ $this->table ] ?? 0 ) + 1;
 			$rows = $this->raw_rows();
 			return empty( $rows ) ? null : (object) $rows[0];
 		}
 
 		public function count() {
+			$GLOBALS['myc_messaging_table_queries'][ $this->table ] = (int) ( $GLOBALS['myc_messaging_table_queries'][ $this->table ] ?? 0 ) + 1;
+			if ( 'fcom_chat_threads' === $this->table && ! empty( $GLOBALS['myc_messaging_fail_thread_count'] ) ) {
+				throw new \RuntimeException( 'Injected thread count failure.' );
+			}
+			if ( 'fcom_chat_threads' === $this->table && ! empty( $GLOBALS['myc_messaging_invalid_thread_count'] ) ) {
+				return false;
+			}
 			return count( $this->raw_rows() );
 		}
 
 		public function get() {
+			$GLOBALS['myc_messaging_table_queries'][ $this->table ] = (int) ( $GLOBALS['myc_messaging_table_queries'][ $this->table ] ?? 0 ) + 1;
+			if ( 'fcom_chat_threads' === $this->table && ! empty( $GLOBALS['myc_messaging_fail_thread_read'] ) ) {
+				throw new \RuntimeException( 'Injected thread read failure.' );
+			}
+			if ( 'fcom_chat_threads' === $this->table && ! empty( $GLOBALS['myc_messaging_invalid_thread_read'] ) ) {
+				return false;
+			}
+			if ( 'fcom_chat_thread_users' === $this->table && ! empty( $GLOBALS['myc_messaging_fail_pivot_read'] ) ) {
+				throw new \RuntimeException( 'Injected pivot read failure.' );
+			}
 			$rows = $this->raw_rows();
 			$rows = array_slice( $rows, $this->offset, null === $this->limit ? null : $this->limit );
 			return array_map( static function( $row ) { return (object) $row; }, $rows );
@@ -430,7 +502,16 @@ namespace {
 			$GLOBALS['_test_current_user_id'] = 10;
 			$GLOBALS['_test_user_caps']       = array( 'read' );
 			$GLOBALS['_wp_options_store']     = array();
-			$GLOBALS['myc_messaging_request_counter'] = 0;
+			$GLOBALS['myc_messaging_request_counter']  = 0;
+			$GLOBALS['myc_messaging_table_queries']    = array();
+			$GLOBALS['myc_messaging_profile_queries']  = 0;
+			$GLOBALS['myc_messaging_user_cache_calls'] = 0;
+			$GLOBALS['myc_messaging_user_cache_ids']   = array();
+			$GLOBALS['myc_messaging_batch_where_in']   = array();
+			$GLOBALS['myc_messaging_profile_batch_ids'] = array();
+			$GLOBALS['myc_messaging_profile_select']    = array();
+			$GLOBALS['myc_messaging_get_userdata_ids']  = array();
+			$GLOBALS['myc_wp_user_cache']                = array();
 			$GLOBALS['wp_test_users']         = array(
 				10 => (object) array( 'ID' => 10, 'display_name' => 'Alice' ),
 				11 => (object) array( 'ID' => 11, 'display_name' => 'Bob' ),
@@ -484,7 +565,12 @@ namespace {
 				$GLOBALS['myc_messaging_fail_begin'],
 				$GLOBALS['myc_messaging_fail_commit'],
 				$GLOBALS['myc_messaging_commit_applied_ack_lost'],
-				$GLOBALS['myc_messaging_fail_rollback']
+				$GLOBALS['myc_messaging_fail_rollback'],
+				$GLOBALS['myc_messaging_fail_pivot_read'],
+				$GLOBALS['myc_messaging_fail_thread_count'],
+				$GLOBALS['myc_messaging_fail_thread_read'],
+				$GLOBALS['myc_messaging_invalid_thread_count'],
+				$GLOBALS['myc_messaging_invalid_thread_read']
 			);
 
 			$GLOBALS['_wp_registered_abilities'] = array();
@@ -522,7 +608,21 @@ namespace {
 				$GLOBALS['myc_messaging_fail_begin'],
 				$GLOBALS['myc_messaging_fail_commit'],
 				$GLOBALS['myc_messaging_commit_applied_ack_lost'],
-				$GLOBALS['myc_messaging_fail_rollback']
+				$GLOBALS['myc_messaging_fail_rollback'],
+				$GLOBALS['myc_messaging_fail_pivot_read'],
+				$GLOBALS['myc_messaging_fail_thread_count'],
+				$GLOBALS['myc_messaging_fail_thread_read'],
+				$GLOBALS['myc_messaging_invalid_thread_count'],
+				$GLOBALS['myc_messaging_invalid_thread_read'],
+				$GLOBALS['myc_messaging_table_queries'],
+				$GLOBALS['myc_messaging_profile_queries'],
+				$GLOBALS['myc_messaging_user_cache_calls'],
+				$GLOBALS['myc_messaging_user_cache_ids'],
+				$GLOBALS['myc_messaging_batch_where_in'],
+				$GLOBALS['myc_messaging_profile_batch_ids'],
+				$GLOBALS['myc_messaging_profile_select'],
+				$GLOBALS['myc_messaging_get_userdata_ids'],
+				$GLOBALS['myc_wp_user_cache']
 			);
 		}
 
@@ -608,6 +708,9 @@ namespace {
 			$participant = $this->execute( 'fluent-messaging/list-threads', array( 'page' => 1, 'per_page' => 1 ) );
 			$this->assertSame( 1, $participant['total'] );
 			$this->assertSame( array( 1 ), array_column( $participant['threads'], 'id' ) );
+			$this->assertSame( array( 10, 11 ), array_column( $participant['threads'][0]['participants'], 'user_id' ) );
+			$this->assertSame( array( 1 ), $GLOBALS['myc_messaging_batch_where_in']['fcom_chat_thread_users:thread_id'] );
+			$this->assertSame( array( 10, 11 ), $GLOBALS['myc_messaging_profile_batch_ids'] );
 
 			$GLOBALS['_test_current_user_id'] = 99;
 			$GLOBALS['_test_user_caps']       = array( 'read', 'manage_options' );
@@ -616,6 +719,134 @@ namespace {
 			$this->assertSame( 2, $page_two['total'] );
 			$this->assertSame( 2, $page_two['page'] );
 			$this->assertSame( array( 2 ), array_column( $page_two['threads'], 'id' ) );
+		}
+
+		public function test_list_threads_batches_one_hundred_threads_under_constant_query_ceiling(): void {
+			$GLOBALS['myc_messaging_tables']['fcom_chat_threads'] = array();
+			$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'] = array();
+			for ( $id = 1; $id <= 100; $id++ ) {
+				$updated = sprintf( '2026-07-13 00:%02d:%02d', intdiv( $id - 1, 60 ), ( $id - 1 ) % 60 );
+				$GLOBALS['myc_messaging_tables']['fcom_chat_threads'][] = array(
+					'id' => $id, 'title' => 'Private ' . $id, 'space_id' => null, 'message_count' => 0,
+					'status' => 'active', 'provider' => 'web', 'created_at' => $updated, 'updated_at' => $updated,
+				);
+				$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+					'thread_id' => $id, 'user_id' => 10, 'status' => 'active', 'last_seen_message_id' => null,
+				);
+				$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+					'thread_id' => $id, 'user_id' => 11, 'status' => 'active', 'last_seen_message_id' => null,
+				);
+			}
+
+			$result = $this->execute( 'fluent-messaging/list-threads', array( 'per_page' => 100 ) );
+			$this->assertSame( 100, $result['total'] );
+			$this->assertCount( 100, $result['threads'] );
+			foreach ( $result['threads'] as $thread ) {
+				$this->assertSame( array( 10, 11 ), array_column( $thread['participants'], 'user_id' ) );
+			}
+			$this->assertSame( 2, $GLOBALS['myc_messaging_table_queries']['fcom_chat_threads'] );
+			$this->assertSame( 1, $GLOBALS['myc_messaging_table_queries']['fcom_chat_thread_users'] );
+			$this->assertSame( 2, $GLOBALS['myc_messaging_profile_queries'], 'Principal preflight plus one profile batch.' );
+			$this->assertSame( 1, $GLOBALS['myc_messaging_user_cache_calls'] );
+			$this->assertSame( array( 10, 11 ), $GLOBALS['myc_messaging_user_cache_ids'] );
+			$this->assertSame( array( 10, 11 ), $GLOBALS['myc_messaging_profile_batch_ids'] );
+			$this->assertSame( array( 'user_id' ), $GLOBALS['myc_messaging_profile_select'] );
+
+			// cache_users() can issue at most two physical SQL reads (users +
+			// usermeta); all other counters are one terminal storage query each.
+			$physical_query_ceiling = array_sum( $GLOBALS['myc_messaging_table_queries'] )
+				+ $GLOBALS['myc_messaging_profile_queries']
+				+ ( 2 * $GLOBALS['myc_messaging_user_cache_calls'] );
+			$this->assertLessThanOrEqual( 7, $physical_query_ceiling );
+		}
+
+		public function test_list_threads_preserves_pivot_order_and_omits_inactive_or_missing_identities(): void {
+			$GLOBALS['myc_messaging_profiles'][] = array( 'user_id' => 14, 'status' => 'active' );
+			$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+				'thread_id' => 1, 'user_id' => 13, 'status' => 'active', 'last_seen_message_id' => null,
+			);
+			$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+				'thread_id' => 1, 'user_id' => 14, 'status' => 'active', 'last_seen_message_id' => null,
+			);
+			$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+				'thread_id' => 1, 'user_id' => 11, 'status' => 'active', 'last_seen_message_id' => null,
+			);
+
+			$result = $this->execute( 'fluent-messaging/list-threads', array( 'per_page' => 1 ) );
+			$this->assertSame( array( 10, 11, 11 ), array_column( $result['threads'][0]['participants'], 'user_id' ) );
+			$this->assertSame( array( 10, 11, 13, 14 ), $GLOBALS['myc_messaging_profile_batch_ids'] );
+			$this->assertSame( array( 10, 11, 14 ), $GLOBALS['myc_messaging_user_cache_ids'] );
+			$this->assertNotContains( 14, $GLOBALS['myc_messaging_get_userdata_ids'], 'Missing cached users must not trigger per-ID lookups.' );
+		}
+
+		public function test_list_threads_many_missing_wp_users_do_not_restore_n_plus_one_reads(): void {
+			for ( $user_id = 1000; $user_id < 1100; $user_id++ ) {
+				$GLOBALS['myc_messaging_profiles'][] = array( 'user_id' => $user_id, 'status' => 'active' );
+				$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'][] = array(
+					'thread_id' => 1, 'user_id' => $user_id, 'status' => 'active', 'last_seen_message_id' => null,
+				);
+			}
+
+			$result = $this->execute( 'fluent-messaging/list-threads', array( 'per_page' => 1 ) );
+			$this->assertSame( array( 10, 11 ), array_column( $result['threads'][0]['participants'], 'user_id' ) );
+			$this->assertCount( 102, $GLOBALS['myc_messaging_user_cache_ids'] );
+			$this->assertSame( 1, $GLOBALS['myc_messaging_user_cache_calls'] );
+			$this->assertSame( array(), array_values( array_filter(
+				$GLOBALS['myc_messaging_get_userdata_ids'],
+				static function( $user_id ) { return $user_id >= 1000; }
+			) ) );
+
+			$physical_query_ceiling = array_sum( $GLOBALS['myc_messaging_table_queries'] )
+				+ $GLOBALS['myc_messaging_profile_queries']
+				+ ( 2 * $GLOBALS['myc_messaging_user_cache_calls'] );
+			$this->assertLessThanOrEqual( 7, $physical_query_ceiling );
+		}
+
+		public function test_list_threads_skips_hydration_for_empty_pages_or_empty_pivots(): void {
+			$empty_page = $this->execute( 'fluent-messaging/list-threads', array( 'page' => 99 ) );
+			$this->assertSame( array(), $empty_page['threads'] );
+			$this->assertArrayNotHasKey( 'fcom_chat_thread_users', $GLOBALS['myc_messaging_table_queries'] );
+			$this->assertSame( 1, $GLOBALS['myc_messaging_profile_queries'], 'Only member preflight may run.' );
+			$this->assertSame( 0, $GLOBALS['myc_messaging_user_cache_calls'] );
+
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
+			$GLOBALS['myc_messaging_tables']['fcom_chat_thread_users'] = array();
+			$GLOBALS['myc_messaging_table_queries'] = array();
+			$GLOBALS['myc_messaging_profile_queries'] = 0;
+			$result = $this->execute( 'fluent-messaging/list-threads', array() );
+			$this->assertNotEmpty( $result['threads'] );
+			$this->assertSame( array(), $result['threads'][0]['participants'] );
+			$this->assertSame( 1, $GLOBALS['myc_messaging_table_queries']['fcom_chat_thread_users'] );
+			$this->assertSame( 0, $GLOBALS['myc_messaging_profile_queries'] );
+			$this->assertSame( 0, $GLOBALS['myc_messaging_user_cache_calls'] );
+		}
+
+		public function test_list_threads_batch_vendor_failures_use_typed_unavailable_error(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
+			$GLOBALS['myc_messaging_fail_pivot_read'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
+
+			$GLOBALS['myc_messaging_fail_pivot_read'] = false;
+			$GLOBALS['myc_messaging_profile_query_throw'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
+		}
+
+		public function test_list_threads_primary_query_failures_use_typed_unavailable_error(): void {
+			$GLOBALS['_test_user_caps'][] = 'manage_options';
+			$GLOBALS['myc_messaging_fail_thread_count'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
+
+			$GLOBALS['myc_messaging_fail_thread_count'] = false;
+			$GLOBALS['myc_messaging_invalid_thread_count'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
+
+			$GLOBALS['myc_messaging_invalid_thread_count'] = false;
+			$GLOBALS['myc_messaging_fail_thread_read'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
+
+			$GLOBALS['myc_messaging_fail_thread_read'] = false;
+			$GLOBALS['myc_messaging_invalid_thread_read'] = true;
+			$this->assertSame( 'not_available', $this->execute( 'fluent-messaging/list-threads', array() )->get_error_code() );
 		}
 
 		public function test_participant_reads_succeed_and_outsider_cannot_enumerate_thread_ids(): void {

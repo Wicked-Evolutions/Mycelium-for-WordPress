@@ -433,6 +433,73 @@ function fluent_abilities_messaging_active_member( $user_id ) {
 }
 
 /**
+ * Batch-resolve active Fluent members to primed WordPress user objects.
+ *
+ * Only the requested user IDs are queried. Inactive profiles and missing
+ * WordPress users are deliberately omitted instead of becoming identity
+ * oracles in participant projections.
+ *
+ * @param int[] $user_ids Candidate WordPress user IDs.
+ * @return array<int,object>|WP_Error Map keyed by WordPress user ID.
+ */
+function fluent_abilities_messaging_active_members( $user_ids ) {
+	$user_ids = array_values( array_unique( array_filter( array_map( 'intval', (array) $user_ids ), static function( $user_id ) {
+		return $user_id > 0;
+	} ) ) );
+	if ( empty( $user_ids ) ) {
+		return array();
+	}
+	if ( ! class_exists( '\FluentCommunity\App\Models\XProfile' ) ) {
+		return fluent_abilities_error( 'not_available', 'Fluent Community member model is not available.' );
+	}
+
+	try {
+		$profiles = \FluentCommunity\App\Models\XProfile::whereIn( 'user_id', $user_ids )
+			->where( 'status', 'active' )
+			->select( array( 'user_id' ) )
+			->get();
+	} catch ( \Throwable $throwable ) {
+		return fluent_abilities_error( 'not_available', 'Fluent Community member lookup is not available.' );
+	}
+	if ( ! is_array( $profiles ) && ! $profiles instanceof \Traversable ) {
+		return fluent_abilities_error( 'not_available', 'Fluent Community member lookup is not available.' );
+	}
+
+	$active = array();
+	foreach ( $profiles as $profile ) {
+		$user_id = (int) ( $profile->user_id ?? 0 );
+		if ( $user_id > 0 && in_array( $user_id, $user_ids, true ) ) {
+			$active[ $user_id ] = true;
+		}
+	}
+	if ( empty( $active ) ) {
+		return array();
+	}
+	if ( ! function_exists( 'cache_users' ) || ! function_exists( 'wp_cache_get' ) ) {
+		return fluent_abilities_error( 'not_available', 'WordPress user cache is not available.' );
+	}
+
+	try {
+		cache_users( array_keys( $active ) );
+		$members = array();
+		foreach ( $user_ids as $user_id ) {
+			$found = false;
+			wp_cache_get( $user_id, 'users', false, $found );
+			if ( isset( $active[ $user_id ] ) && $found ) {
+				$user = get_userdata( $user_id );
+				if ( $user ) {
+					$members[ $user_id ] = $user;
+				}
+			}
+		}
+	} catch ( \Throwable $throwable ) {
+		return fluent_abilities_error( 'not_available', 'WordPress member lookup is not available.' );
+	}
+
+	return $members;
+}
+
+/**
  * Resolve the authenticated principal and optionally require active membership.
  *
  * @param bool $require_member Whether an active XProfile is required.
