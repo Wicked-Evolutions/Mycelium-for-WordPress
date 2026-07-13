@@ -689,9 +689,42 @@ class CockpitChatTest extends TestCase {
 			public function get_results( $query ) {
 				if ( false !== strpos( $query, 'option_name, option_value' ) ) {
 					$out = array();
-					foreach ( $GLOBALS['_wp_options_store'] ?? array() as $name => $value ) {
-						if ( 0 === strpos( (string) $name, 'mycelium_fm_ai_state_' ) ) {
+					$claim_query = false !== strpos( $query, 'mycelium_fm_request_' );
+					if ( $claim_query && ! empty( $GLOBALS['myc_messaging_claim_query_throw'] ) ) {
+						throw new \RuntimeException( 'Simulated claim scan failure.' );
+					}
+					$prefix = $claim_query ? 'mycelium_fm_request_' : 'mycelium_fm_ai_state_';
+					$exact = '';
+					$cursor = '';
+					$through = '';
+					$limit  = PHP_INT_MAX;
+					if ( preg_match( "/BINARY option_name = BINARY '([^']+)'/", $query, $match ) ) {
+						$exact = str_replace( "''", "'", $match[1] );
+					}
+					if ( preg_match( "/option_name > (?:BINARY )?'([^']+)'/", $query, $match ) ) {
+						$cursor = str_replace( "''", "'", $match[1] );
+					}
+					if ( preg_match( "/option_name <= (?:BINARY )?'([^']+)'/", $query, $match ) ) {
+						$through = str_replace( "''", "'", $match[1] );
+					}
+					if ( preg_match( '/LIMIT (\d+)/', $query, $match ) ) {
+						$limit = (int) $match[1];
+					}
+					$options = $GLOBALS['_wp_options_store'] ?? array();
+					ksort( $options, SORT_STRING );
+					foreach ( $options as $name => $value ) {
+						$binary_namespace = false !== strpos( $query, 'BINARY option_name LIKE BINARY' );
+						$matches_prefix = $binary_namespace
+							? 0 === strpos( (string) $name, $prefix )
+							: 0 === stripos( (string) $name, $prefix );
+						if ( $matches_prefix
+							&& ( '' === $exact || (string) $name === $exact )
+							&& ( '' === $cursor || strcmp( (string) $name, $cursor ) > 0 )
+							&& ( '' === $through || strcmp( (string) $name, $through ) <= 0 ) ) {
 							$out[] = (object) array( 'option_name' => $name, 'option_value' => maybe_serialize( $value ) );
+							if ( count( $out ) >= $limit ) {
+								break;
+							}
 						}
 					}
 					return $out;
@@ -761,6 +794,27 @@ class CockpitChatTest extends TestCase {
 			}
 
 				public function query( $query ) {
+					if ( preg_match(
+						"/DELETE FROM '[^']+' WHERE BINARY option_name = BINARY '((?:''|[^'])*)' AND BINARY option_value = BINARY '((?:''|[^'])*)'/",
+						$query,
+						$match
+					) ) {
+						global $_wp_options_store;
+						$name = str_replace( "''", "'", $match[1] );
+						$raw  = str_replace( "''", "'", $match[2] );
+						if ( is_callable( $GLOBALS['myc_messaging_before_claim_cas'] ?? null ) ) {
+							$callback = $GLOBALS['myc_messaging_before_claim_cas'];
+							$GLOBALS['myc_messaging_before_claim_cas'] = null;
+							$callback( $name );
+						}
+						if ( ! empty( $GLOBALS['_wp_test_fail_delete_option'][ $name ] )
+							|| ! array_key_exists( $name, $_wp_options_store )
+							|| maybe_serialize( $_wp_options_store[ $name ] ) !== $raw ) {
+							return 0;
+						}
+						unset( $_wp_options_store[ $name ] );
+						return 1;
+					}
 					return 1;
 				}
 

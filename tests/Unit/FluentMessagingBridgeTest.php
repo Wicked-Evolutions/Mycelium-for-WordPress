@@ -19,11 +19,17 @@ use WickedEvolutions\Mycelium\Settings\FluentMessagingAiSettings;
 final class FluentMessagingBridgeTest extends TestCase {
 
 	protected function setUp(): void {
+		if ( ! function_exists( 'fluent_abilities_messaging_cleanup_completed_requests' ) ) {
+			require_once dirname( __DIR__, 2 ) . '/includes/abilities/fluent/includes/messaging/support.php';
+		}
 		$GLOBALS['_wp_options_store'] = array();
 		$GLOBALS['wp_test_cron']      = array();
 		$GLOBALS['_wp_registered_abilities'] = array();
 		$GLOBALS['_wp_test_action_callbacks'] = array();
 		$GLOBALS['_test_set_current_users'] = array();
+		$GLOBALS['_wp_test_fail_delete_option'] = array();
+		$GLOBALS['myc_messaging_claim_query_throw'] = false;
+		$GLOBALS['myc_messaging_before_claim_cas'] = null;
 		PrincipalRuntime::reset();
 		$held = new ReflectionProperty( ChatSessionLease::class, 'held' );
 		$held->setValue( null, array() );
@@ -96,10 +102,11 @@ final class FluentMessagingBridgeTest extends TestCase {
 	public function test_bridge_options_are_hidden_from_generic_settings_abilities(): void {
 		$source = file_get_contents( dirname( __DIR__, 2 ) . '/includes/abilities/settings-abilities.php' );
 		$this->assertStringContainsString( "'mycelium_fm_ai_config'", $source );
-		$this->assertStringContainsString( "'mycelium_fm_ai_'", $source );
+		$this->assertStringContainsString( "'mycelium_fm_'", $source );
 		if ( function_exists( 'wp_abilities_settings_option_access_policy' ) ) {
 			$this->assertFalse( wp_abilities_settings_option_access_policy( FluentMessagingAiSettings::OPTION )['read'] );
 			$this->assertFalse( wp_abilities_settings_option_access_policy( FluentMessagingAiSettings::STATE_PREFIX . 'anything' )['delete'] );
+			$this->assertFalse( wp_abilities_settings_option_access_policy( 'mycelium_fm_request_' . str_repeat( 'a', 64 ) )['read'] );
 		}
 	}
 
@@ -274,10 +281,213 @@ final class FluentMessagingBridgeTest extends TestCase {
 
 		$fixture['bridge']->recover_and_cleanup();
 		$this->assertNotNull( FluentMessagingBridge::state( 1001 ), 'ambiguous outbound claim must retain its bridge pointer' );
-		update_option( $sent['outbound_claim_option'], array( 'state' => 'complete', 'result' => array( 'message_id' => 2001 ) ), false );
+		$malformed = array( 'state' => 'complete', 'result' => array( 'message_id' => 2001 ) );
+		update_option( $sent['outbound_claim_option'], $malformed, false );
+		$fixture['bridge']->recover_and_cleanup();
+		$this->assertNotNull( FluentMessagingBridge::state( 1001 ), 'malformed complete claim must retain its bridge pointer' );
+		$young = $this->completed_claim( 'send-message', 77, time() - 60, time() - 30 );
+		update_option( $sent['outbound_claim_option'], $young, false );
+		$fixture['bridge']->recover_and_cleanup();
+		$this->assertNotNull( FluentMessagingBridge::state( 1001 ), 'young complete claim must retain its bridge pointer' );
+		$old = time() - FluentMessagingBridge::RETENTION_AGE - 1;
+		update_option( $sent['outbound_claim_option'], $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
 		$fixture['bridge']->recover_and_cleanup();
 		$this->assertNull( FluentMessagingBridge::state( 1001 ) );
 		$this->assertFalse( get_option( $sent['outbound_claim_option'], false ) );
+	}
+
+	public function test_generic_claim_cleanup_deletes_only_expired_canonical_complete_records(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		$young   = $now - FluentMessagingBridge::RETENTION_AGE + 1;
+		$names   = array(
+			'send_old'    => 'mycelium_fm_request_' . str_repeat( '1', 64 ),
+			'create_old'  => 'mycelium_fm_request_' . str_repeat( '2', 64 ),
+			'young'       => 'mycelium_fm_request_' . str_repeat( '3', 64 ),
+			'pending'     => 'mycelium_fm_request_' . str_repeat( '4', 64 ),
+			'missing_time'=> 'mycelium_fm_request_' . str_repeat( '5', 64 ),
+			'future'      => 'mycelium_fm_request_' . str_repeat( '6', 64 ),
+			'malformed'   => 'mycelium_fm_request_' . str_repeat( '7', 64 ),
+			'delete_fail' => 'mycelium_fm_request_' . str_repeat( '8', 64 ),
+			'forged'      => 'mycelium_fm_request_' . str_repeat( '9', 64 ),
+		);
+		update_option( $names['send_old'], $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		update_option( $names['create_old'], $this->completed_claim( 'create-thread', 0, $old - 1, $old ), false );
+		update_option( $names['young'], $this->completed_claim( 'send-message', 77, $young - 1, $young ), false );
+		$pending = $this->completed_claim( 'send-message', 77, $old - 1, $old );
+		$pending['state'] = 'pending';
+		update_option( $names['pending'], $pending, false );
+		$missing = $this->completed_claim( 'send-message', 77, $old - 1, $old );
+		unset( $missing['updated_at'] );
+		update_option( $names['missing_time'], $missing, false );
+		update_option( $names['future'], $this->completed_claim( 'send-message', 77, $now, $now + 60 ), false );
+		update_option( $names['malformed'], array( 'state' => 'complete', 'updated_at' => $old ), false );
+		update_option( $names['delete_fail'], $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		$forged = $this->completed_claim( 'send-message', 77, $old - 1, $old );
+		$forged['result'] = array( 'success' => false, 'forged' => true );
+		update_option( $names['forged'], $forged, false );
+		$GLOBALS['_wp_test_fail_delete_option'][ $names['delete_fail'] ] = true;
+
+		$result = fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 50, $now );
+		$this->assertSame( array( 'scanned' => 9, 'deleted' => 2, 'retained' => 7 ), $result );
+		$this->assertNull( get_option( $names['send_old'], null ) );
+		$this->assertNull( get_option( $names['create_old'], null ) );
+		foreach ( array( 'young', 'pending', 'missing_time', 'future', 'malformed', 'delete_fail', 'forged' ) as $key ) {
+			$this->assertNotNull( get_option( $names[ $key ], null ), $key . ' must be retained.' );
+		}
+	}
+
+	public function test_claim_cleanup_is_bounded_continues_and_fails_closed_on_scan_error(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		for ( $i = 1; $i <= 3; $i++ ) {
+			update_option(
+				'mycelium_fm_request_' . str_repeat( dechex( $i ), 64 ),
+				$this->completed_claim( 'send-message', 77, $old - 1, $old ),
+				false
+			);
+		}
+
+		$first = fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now );
+		$this->assertSame( array( 'scanned' => 2, 'deleted' => 2, 'retained' => 0 ), $first );
+		$this->assertMatchesRegularExpression( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', get_option( 'mycelium_fm_claim_cleanup_cursor', '' ) );
+		$second = fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now );
+		$this->assertSame( array( 'scanned' => 1, 'deleted' => 1, 'retained' => 0 ), $second );
+		$this->assertSame( '', get_option( 'mycelium_fm_claim_cleanup_cursor', '' ) );
+
+		$name = 'mycelium_fm_request_' . str_repeat( 'f', 64 );
+		update_option( $name, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		$GLOBALS['myc_messaging_claim_query_throw'] = true;
+		$this->assertSame(
+			array( 'scanned' => 0, 'deleted' => 0, 'retained' => 0 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertNotNull( get_option( $name, null ) );
+	}
+
+	public function test_malformed_prefixed_rows_cannot_starve_later_canonical_claims(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		$first   = 'mycelium_fm_request_1bad';
+		$second  = 'mycelium_fm_request_2bad';
+		$valid   = 'mycelium_fm_request_' . str_repeat( 'f', 64 );
+		update_option( $first, array( 'state' => 'complete' ), false );
+		update_option( $second, array( 'state' => 'pending' ), false );
+		update_option( $valid, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+
+		$this->assertSame(
+			array( 'scanned' => 2, 'deleted' => 0, 'retained' => 2 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertSame( $second, get_option( 'mycelium_fm_claim_cleanup_cursor', '' ) );
+		$this->assertSame(
+			array( 'scanned' => 2, 'deleted' => 1, 'retained' => 1 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertNotNull( get_option( $first, null ) );
+		$this->assertNotNull( get_option( $second, null ) );
+		$this->assertNull( get_option( $valid, null ) );
+	}
+
+	public function test_failed_cursor_reset_wraps_and_nonterminal_bridge_pointer_protects_claim(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		$cursor  = 'mycelium_fm_request_' . str_repeat( 'e', 64 );
+		$higher  = 'mycelium_fm_request_' . str_repeat( 'f', 64 );
+		$lower   = 'mycelium_fm_request_' . str_repeat( 'a', 64 );
+		update_option( 'mycelium_fm_claim_cleanup_cursor', $cursor, false );
+		$pending = $this->completed_claim( 'send-message', 77, $old - 1, $old );
+		$pending['state'] = 'pending';
+		update_option( $higher, $pending, false );
+		$GLOBALS['_wp_test_fail_delete_option']['mycelium_fm_claim_cleanup_cursor'] = true;
+		$this->assertSame(
+			array( 'scanned' => 1, 'deleted' => 0, 'retained' => 1 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		update_option( $lower, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		$this->assertSame(
+			array( 'scanned' => 2, 'deleted' => 1, 'retained' => 1 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertNull( get_option( $lower, null ), 'A partial retained tail after a stale cursor must wrap to lower keys.' );
+		$this->assertNotNull( get_option( $higher, null ) );
+
+		$protected = 'mycelium_fm_request_' . str_repeat( 'b', 64 );
+		$bridge_old = time() - FluentMessagingBridge::RETENTION_AGE - 1;
+		update_option( $protected, $this->completed_claim( 'send-message', 77, $bridge_old - 1, $bridge_old ), false );
+		$state_key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:9090' );
+		update_option( $state_key, array(
+			'state' => 'reconciliation-required', 'inbound_message_id' => 9090,
+			'outbound_claim_option' => $protected, 'created_at' => $bridge_old, 'updated_at' => $bridge_old,
+		), false );
+		$fixture['bridge']->recover_and_cleanup();
+		$this->assertNotNull( get_option( $protected, null ), 'A nonterminal/reconciliation pointer must retain its replay claim.' );
+	}
+
+	public function test_claim_cleanup_uses_binary_namespace_membership(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		update_option( 'MYCELIUM_FM_REQUEST_1BAD', array( 'state' => 'complete' ), false );
+		update_option( 'Mycelium_Fm_Request_2bad', array( 'state' => 'pending' ), false );
+		$valid = 'mycelium_fm_request_' . str_repeat( 'f', 64 );
+		update_option( $valid, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+
+		$this->assertSame(
+			array( 'scanned' => 1, 'deleted' => 1, 'retained' => 0 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertNull( get_option( $valid, null ) );
+		$this->assertNotNull( get_option( 'MYCELIUM_FM_REQUEST_1BAD', null ) );
+		$this->assertNotNull( get_option( 'Mycelium_Fm_Request_2bad', null ) );
+	}
+
+	public function test_claim_cleanup_compare_and_delete_preserves_aba_replacement(): void {
+		$fixture = $this->worker_fixture();
+		$now     = 2000000000;
+		$old     = $now - FluentMessagingBridge::RETENTION_AGE - 1;
+		$name    = 'mycelium_fm_request_' . str_repeat( 'c', 64 );
+		update_option( $name, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		$pending = $this->completed_claim( 'send-message', 77, $now, $now );
+		$pending['state'] = 'pending';
+		$GLOBALS['myc_messaging_before_claim_cas'] = static function ( $candidate ) use ( $name, $pending ) {
+			if ( $name === $candidate ) {
+				update_option( $name, $pending, false );
+			}
+		};
+
+		$this->assertSame(
+			array( 'scanned' => 1, 'deleted' => 0, 'retained' => 1 ),
+			fluent_abilities_messaging_cleanup_completed_requests( FluentMessagingBridge::RETENTION_AGE, 2, $now )
+		);
+		$this->assertSame( $pending, get_option( $name, null ) );
+	}
+
+	public function test_bridge_pointer_cleanup_compare_and_delete_preserves_aba_replacement(): void {
+		$fixture = $this->worker_fixture();
+		$old     = time() - FluentMessagingBridge::RETENTION_AGE - 1;
+		$name    = 'mycelium_fm_request_' . str_repeat( 'd', 64 );
+		$pending = $this->completed_claim( 'send-message', 77, time(), time() );
+		$pending['state'] = 'pending';
+		update_option( $name, $this->completed_claim( 'send-message', 77, $old - 1, $old ), false );
+		$state_key = FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:9191' );
+		update_option( $state_key, array(
+			'state' => 'sent', 'inbound_message_id' => 9191, 'outbound_claim_option' => $name,
+			'created_at' => $old, 'updated_at' => $old,
+		), false );
+		$GLOBALS['myc_messaging_before_claim_cas'] = static function ( $candidate ) use ( $name, $pending ) {
+			if ( $name === $candidate ) {
+				update_option( $name, $pending, false );
+			}
+		};
+
+		$fixture['bridge']->recover_and_cleanup();
+		$this->assertNotNull( get_option( $state_key, null ) );
+		$this->assertSame( $pending, get_option( $name, null ) );
 	}
 
 	public function test_provider_throw_restores_ambient_identity_and_never_sends(): void {
@@ -415,6 +625,22 @@ final class FluentMessagingBridgeTest extends TestCase {
 			'bridge' => $bridge, 'outbound' => $outbound, 'provider' => $provider,
 			'message' => (object) array( 'id' => 1001, 'thread_id' => 77, 'user_id' => 10, 'text' => 'How am I doing?' ),
 			'sink' => $sink,
+		);
+	}
+
+	private function completed_claim( string $operation, int $scope_id, int $created_at, int $updated_at ): array {
+		$result = 'send-message' === $operation
+			? array( 'success' => true, 'id' => 2001, 'message_id' => 2001, 'thread_id' => $scope_id, 'user_id' => 99 )
+			: array( 'success' => true, 'thread_id' => 88 );
+		return array(
+			'state'        => 'complete',
+			'operation'    => $operation,
+			'user_id'      => 99,
+			'scope_id'     => $scope_id,
+			'payload_hash' => str_repeat( 'a', 64 ),
+			'created_at'   => $created_at,
+			'updated_at'   => $updated_at,
+			'result'       => $result,
 		);
 	}
 }

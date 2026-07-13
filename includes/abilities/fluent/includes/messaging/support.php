@@ -132,6 +132,272 @@ function fluent_abilities_messaging_release_request( $claim ) {
 }
 
 /**
+ * Whether one decoded claim is canonical, successfully complete, and expired.
+ *
+ * Shared by direct bridge-pointer cleanup and the bounded namespace scan so no
+ * path weakens the replay-state retention rules.
+ *
+ * @param string $name              Option name.
+ * @param mixed  $record            Decoded option value.
+ * @param int    $retention_seconds Replay-retention window.
+ * @param int    $now               Current Unix time.
+ * @return bool
+ */
+function fluent_abilities_messaging_request_is_expired_complete( $name, $record, $retention_seconds, $now ) {
+	$valid_name = is_string( $name ) && (bool) preg_match( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', $name );
+	$valid = $valid_name && is_array( $record )
+		&& 'complete' === (string) ( $record['state'] ?? '' )
+		&& in_array( (string) ( $record['operation'] ?? '' ), array( 'send-message', 'create-thread' ), true )
+		&& is_int( $record['user_id'] ?? null ) && $record['user_id'] > 0
+		&& is_int( $record['scope_id'] ?? null ) && $record['scope_id'] >= 0
+		&& ( 'create-thread' !== (string) $record['operation'] || 0 === $record['scope_id'] )
+		&& ( 'send-message' !== (string) $record['operation'] || $record['scope_id'] > 0 )
+		&& is_string( $record['payload_hash'] ?? null )
+		&& (bool) preg_match( '/\A[a-f0-9]{64}\z/', $record['payload_hash'] )
+		&& is_int( $record['created_at'] ?? null ) && $record['created_at'] > 0
+		&& is_int( $record['updated_at'] ?? null ) && $record['updated_at'] >= $record['created_at']
+		&& is_array( $record['result'] ?? null )
+		&& true === ( $record['result']['success'] ?? false );
+	if ( $valid && 'send-message' === (string) $record['operation'] ) {
+		$valid = is_int( $record['result']['id'] ?? null ) && $record['result']['id'] > 0
+			&& is_int( $record['result']['message_id'] ?? null ) && $record['result']['message_id'] === $record['result']['id']
+			&& is_int( $record['result']['thread_id'] ?? null ) && $record['result']['thread_id'] === $record['scope_id']
+			&& is_int( $record['result']['user_id'] ?? null ) && $record['result']['user_id'] === $record['user_id'];
+	} elseif ( $valid && 'create-thread' === (string) $record['operation'] ) {
+		$valid = is_int( $record['result']['thread_id'] ?? null ) && $record['result']['thread_id'] > 0;
+	}
+
+	return $valid && $record['updated_at'] <= (int) $now
+		&& ( (int) $now - $record['updated_at'] ) >= max( 1, (int) $retention_seconds );
+}
+
+/**
+ * Atomically delete the exact raw claim row that was validated.
+ *
+ * Comparing both columns byte-for-byte prevents a stale cleanup worker from
+ * deleting a newly reclaimed pending claim with the same deterministic name.
+ *
+ * @param string $name         Canonical request option name.
+ * @param string $expected_raw Exact serialized option value read from storage.
+ * @return bool True only when that exact row was deleted and remains absent.
+ */
+function fluent_abilities_messaging_delete_request_if_unchanged( $name, $expected_raw ) {
+	global $wpdb;
+
+	if ( ! is_string( $name ) || ! preg_match( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', $name )
+		|| ! is_string( $expected_raw ) || ! is_object( $wpdb ) || ! isset( $wpdb->options )
+		|| ! is_callable( array( $wpdb, 'prepare' ) ) || ! is_callable( array( $wpdb, 'query' ) ) ) {
+		return false;
+	}
+
+	try {
+		$deleted = $wpdb->query(
+			$wpdb->prepare(
+				'DELETE FROM %i WHERE BINARY option_name = BINARY %s AND BINARY option_value = BINARY %s',
+				$wpdb->options,
+				$name,
+				$expected_raw
+			)
+		);
+	} catch ( \Throwable $throwable ) {
+		return false;
+	}
+	if ( 1 !== $deleted ) {
+		return false;
+	}
+
+	if ( function_exists( 'wp_cache_delete' ) ) {
+		wp_cache_delete( $name, 'options' );
+	}
+	try {
+		return null === get_option( $name, null );
+	} catch ( \Throwable $throwable ) {
+		return false;
+	}
+}
+
+/**
+ * Delete one expired claim by pointer without weakening compare-and-delete.
+ *
+ * @param string $name              Canonical request option name.
+ * @param int    $retention_seconds Replay-retention window.
+ * @param int    $now               Current Unix time.
+ * @return bool True when the claim is already absent or safely deleted.
+ */
+function fluent_abilities_messaging_cleanup_completed_request( $name, $retention_seconds, $now ) {
+	global $wpdb;
+
+	if ( ! is_string( $name ) || ! preg_match( '/\Amycelium_fm_request_[a-f0-9]{64}\z/', $name )
+		|| ! is_object( $wpdb ) || ! isset( $wpdb->options )
+		|| ! is_callable( array( $wpdb, 'prepare' ) ) || ! is_callable( array( $wpdb, 'get_results' ) ) ) {
+		return false;
+	}
+
+	try {
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				'SELECT option_name, option_value FROM %i WHERE BINARY option_name = BINARY %s LIMIT 1',
+				$wpdb->options,
+				$name
+			)
+		);
+	} catch ( \Throwable $throwable ) {
+		return false;
+	}
+	if ( ! is_array( $rows ) ) {
+		return false;
+	}
+	if ( array() === $rows ) {
+		return true;
+	}
+
+	$row = reset( $rows );
+	$raw = is_object( $row ) ? ( $row->option_value ?? null ) : null;
+	if ( ! is_string( $raw ) ) {
+		return false;
+	}
+	$decoded = @unserialize( $raw, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- malformed/tampered claim rows are retained.
+	$record  = false !== $decoded || 'b:0;' === $raw ? $decoded : $raw;
+	if ( ! fluent_abilities_messaging_request_is_expired_complete( $name, $record, $retention_seconds, $now ) ) {
+		return false;
+	}
+
+	return fluent_abilities_messaging_delete_request_if_unchanged( $name, $raw );
+}
+
+/**
+ * Delete one bounded page of expired, proven-complete Messaging request claims.
+ *
+ * The cursor advances across retained ambiguous rows so they cannot starve later
+ * complete claims. A completed scan clears the cursor; the next daily run begins
+ * again at the start of the namespace. Only canonical records created by
+ * fluent_abilities_messaging_claim_request() are eligible.
+ *
+ * @param int      $retention_seconds Replay-retention window.
+ * @param int      $limit             Maximum rows inspected in one run.
+ * @param int|null $now               Testable current Unix time.
+ * @param string[] $protected_options Claims still referenced by nonterminal bridge state.
+ * @return array{scanned:int,deleted:int,retained:int}
+ */
+function fluent_abilities_messaging_cleanup_completed_requests( $retention_seconds, $limit = 200, $now = null, $protected_options = array() ) {
+	global $wpdb;
+
+	$retention_seconds = max( 1, (int) $retention_seconds );
+	$limit             = max( 1, min( 500, (int) $limit ) );
+	$now               = null === $now ? time() : (int) $now;
+	$result            = array( 'scanned' => 0, 'deleted' => 0, 'retained' => 0 );
+	$cursor_option     = 'mycelium_fm_claim_cleanup_cursor';
+
+	if ( $now < 1 || ! is_object( $wpdb ) || ! isset( $wpdb->options )
+		|| ! is_callable( array( $wpdb, 'prepare' ) ) || ! is_callable( array( $wpdb, 'get_results' ) ) ) {
+		return $result;
+	}
+
+	try {
+		$cursor = get_option( $cursor_option, '' );
+	} catch ( \Throwable $throwable ) {
+		return $result;
+	}
+	$prefix = 'mycelium_fm_request_';
+	$protected_options = array_fill_keys( array_map( 'strval', is_array( $protected_options ) ? $protected_options : array() ), true );
+	$cursor = is_string( $cursor )
+		&& 0 === strpos( $cursor, $prefix )
+		&& strlen( $cursor ) <= 191
+		&& false === strpos( $cursor, "\0" )
+		? $cursor
+		: '';
+	$like   = is_callable( array( $wpdb, 'esc_like' ) ) ? $wpdb->esc_like( $prefix ) . '%' : $prefix . '%';
+
+	$query_page = static function ( $after, $through, $page_limit ) use ( $wpdb, $like ) {
+		if ( '' === $after ) {
+			if ( '' !== $through ) {
+				return $wpdb->prepare(
+					'SELECT option_name, option_value FROM %i WHERE BINARY option_name LIKE BINARY %s AND BINARY option_name <= BINARY %s ORDER BY BINARY option_name ASC LIMIT %d',
+					$wpdb->options,
+					$like,
+					$through,
+					$page_limit
+				);
+			}
+			return $wpdb->prepare(
+				'SELECT option_name, option_value FROM %i WHERE BINARY option_name LIKE BINARY %s ORDER BY BINARY option_name ASC LIMIT %d',
+				$wpdb->options,
+				$like,
+				$page_limit
+			);
+		}
+		return $wpdb->prepare(
+			'SELECT option_name, option_value FROM %i WHERE BINARY option_name LIKE BINARY %s AND BINARY option_name > BINARY %s ORDER BY BINARY option_name ASC LIMIT %d',
+			$wpdb->options,
+			$like,
+			$after,
+			$page_limit
+		);
+	};
+
+	try {
+		$rows = $wpdb->get_results( $query_page( $cursor, '', $limit ) );
+		// A stale cursor is only an optimization failure. Complete the circular
+		// page from the namespace start, bounded at the original cursor and by the
+		// unspent row budget, so retained tail rows and ABA inserts cannot starve.
+		if ( '' !== $cursor && is_array( $rows ) && count( $rows ) < $limit ) {
+			$remaining = $limit - count( $rows );
+			$wrapped   = $wpdb->get_results( $query_page( '', $cursor, $remaining ) );
+			if ( ! is_array( $wrapped ) ) {
+				return $result;
+			}
+			$rows = array_merge( $rows, $wrapped );
+		}
+	} catch ( \Throwable $throwable ) {
+		return $result;
+	}
+	if ( ! is_array( $rows ) ) {
+		return $result;
+	}
+
+	$last_name = '';
+	foreach ( $rows as $row ) {
+		$name  = is_object( $row ) ? (string) ( $row->option_name ?? '' ) : '';
+		$value = is_object( $row ) ? ( $row->option_value ?? null ) : null;
+		if ( '' === $name ) {
+			continue;
+		}
+		$last_name = $name;
+		++$result['scanned'];
+		$record = $value;
+		if ( is_string( $value ) ) {
+			$decoded = @unserialize( $value, array( 'allowed_classes' => false ) ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- malformed/tampered claim rows are retained.
+			$record  = false !== $decoded || 'b:0;' === $value ? $decoded : $value;
+		}
+		$expired = fluent_abilities_messaging_request_is_expired_complete( $name, $record, $retention_seconds, $now );
+
+		if ( ! $expired || isset( $protected_options[ $name ] ) ) {
+			++$result['retained'];
+			continue;
+		}
+		$deleted = is_string( $value )
+			&& fluent_abilities_messaging_delete_request_if_unchanged( $name, $value );
+		if ( $deleted ) {
+			++$result['deleted'];
+		} else {
+			++$result['retained'];
+		}
+	}
+
+	try {
+		if ( count( $rows ) >= $limit && '' !== $last_name ) {
+			update_option( $cursor_option, $last_name, false );
+		} else {
+			delete_option( $cursor_option );
+		}
+	} catch ( \Throwable $throwable ) {
+		// Cursor persistence is an optimization only. Re-scanning is safe.
+	}
+
+	return $result;
+}
+
+/**
  * Validate target/current identity against WordPress and Fluent Community.
  *
  * All absent/deleted/inactive identities deliberately collapse to the same

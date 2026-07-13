@@ -53,7 +53,7 @@ function wp_abilities_settings_option_access_policy( $option_name, $delete_prote
 		'abilities_mcp_',
 		'abilities_oauth_',
 		'mcp_adapter_',
-		'mycelium_fm_ai_',
+		'mycelium_fm_',
 	);
 
 	if ( in_array( $name, $credential_options, true ) ) {
