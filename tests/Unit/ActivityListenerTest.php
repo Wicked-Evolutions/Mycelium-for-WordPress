@@ -107,6 +107,8 @@ class ActivityListenerTest extends TestCase {
 
 		$event = $this->sink->activity()[0];
 		$this->assertSame( 42, $event['user_id'] );
+		$this->assertSame( 0, $event['member_user_id'] );
+		$this->assertSame( 0, $event['ai_sender_user_id'] );
 		$this->assertSame( 'sess-abc', $event['session_id'] );
 	}
 

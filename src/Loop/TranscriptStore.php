@@ -86,6 +86,13 @@ final class TranscriptStore implements TranscriptSink {
 			// for the abilities this run executed). Bare ints — round-trip safe.
 			'activity_ids' => array_values( array_map( 'intval', $run['activity_ids'] ?? array() ) ),
 		);
+		if ( isset( $run['principals'] ) && is_array( $run['principals'] ) ) {
+			$metadata['principals'] = array(
+				'member_user_id'    => (int) ( $run['principals']['member_user_id'] ?? 0 ),
+				'ai_sender_user_id' => (int) ( $run['principals']['ai_sender_user_id'] ?? 0 ),
+				'self_data_only'    => ! empty( $run['principals']['self_data_only'] ),
+			);
+		}
 
 		$data = array(
 			'doc_type' => self::DOC_TYPE,

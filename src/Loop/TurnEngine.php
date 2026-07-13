@@ -107,8 +107,23 @@ final class TurnEngine {
 				$this->annotations_for_slugs( $resolved_scope )
 			);
 		}
+		if ( $ctx->principals instanceof RunPrincipals && $ctx->principals->self_data_only() ) {
+			$resolved_scope = ( new SelfDataPolicy() )->harden_scope( $resolved_scope );
+		}
 
 		$scope_index = array_fill_keys( $resolved_scope, true );
+
+		// A member-facing run is valid only when both immutable principals exist,
+		// differ, still resolve to WordPress users, and the member is the active WP
+		// execution identity. The AI sender never authorizes a data read.
+		$principal_error = $this->principal_guard_error( $ctx );
+		if ( null !== $principal_error ) {
+			$trace->record_event( 'error', array(
+				'agent_slug' => $agent_slug,
+				'error_code' => $principal_error->get_error_code(),
+			), $this->ms_since( $run_started ) );
+			return $this->finish( $ctx, $trace, $agent_slug, $objective, TurnResult::ERROR, '', array(), array(), $principal_error, array(), null, $is_frontend_surface );
+		}
 
 		// Provider availability is the first gate — typed error, no turns, no fatal.
 		if ( ! $ctx->provider->is_available() ) {
@@ -156,16 +171,21 @@ final class TurnEngine {
 			$turns_taken++;
 			$turn_start = microtime( true );
 
-			$spec = new PromptSpec( $system, $ctx->compactor->compact( $messages ), $resolved_scope, $resolved_model );
-			$execution_error = $this->execution_guard_error( $ctx );
+			$execution_error = $this->principal_guard_error( $ctx );
+			if ( null === $execution_error ) {
+				$execution_error = $this->execution_guard_error( $ctx );
+			}
 			// A run with no resolved model errors BEFORE any model call (never a silent
 			// auto-select) — the same typed-error path a provider error takes, so it
 			// records the turn + returns the error. Otherwise call the model as before.
-			$result = ( null !== $execution_error )
-				? new ProviderResult( '', array(), $execution_error )
-				: ( ( null !== $model_error )
-				? new ProviderResult( '', array(), $model_error )
-				: $ctx->provider->generate( $spec ) );
+			if ( null !== $execution_error ) {
+				$result = new ProviderResult( '', array(), $execution_error );
+			} elseif ( null !== $model_error ) {
+				$result = new ProviderResult( '', array(), $model_error );
+			} else {
+				$spec   = new PromptSpec( $system, $ctx->compactor->compact( $messages ), $resolved_scope, $resolved_model );
+				$result = $ctx->provider->generate( $spec );
+			}
 
 			// A typed provider error ends the run (recorded), never fatals. The
 			// error check comes FIRST, before cost metering (issue #22 F2): an
@@ -437,6 +457,29 @@ final class TurnEngine {
 	 * @return array { executed: bool, reason: string, result: mixed, deferred?: bool, detail?: string }
 	 */
 	private function dispatch( ToolCall $call, array $scope_index, TurnContext $ctx, array $agent, array $session = array() ) {
+		$principal_error = $this->principal_guard_error( $ctx );
+		if ( null !== $principal_error ) {
+			return array(
+				'executed' => false,
+				'reason'   => 'principal_invalid',
+				'result'   => $principal_error,
+				'detail'   => $principal_error->get_error_message(),
+			);
+		}
+
+		if ( $ctx->principals instanceof RunPrincipals && $ctx->principals->self_data_only() ) {
+			$bound_call = ( new SelfDataPolicy() )->bind( $call, $ctx->principals );
+			if ( $bound_call instanceof \WP_Error ) {
+				return array(
+					'executed' => false,
+					'reason'   => 'self_data_policy_denied',
+					'result'   => $bound_call,
+					'detail'   => $bound_call->get_error_message(),
+				);
+			}
+			$call = $bound_call;
+		}
+
 		// 1. Scope. Out-of-scope is a typed denial — never executed.
 		if ( ! isset( $scope_index[ $call->ability ] ) ) {
 			return array( 'executed' => false, 'reason' => 'out_of_scope', 'result' => null );
@@ -502,6 +545,19 @@ final class TurnEngine {
 			);
 		}
 
+		// Permission and approval callbacks are application code and can change the
+		// active WordPress user. Revalidate after every preflight callback and at the
+		// last possible point before the registry execution to close that TOCTOU gap.
+		$principal_error = $this->principal_guard_error( $ctx );
+		if ( null !== $principal_error ) {
+			return array(
+				'executed' => false,
+				'reason'   => 'principal_invalid',
+				'result'   => $principal_error,
+				'detail'   => $principal_error->get_error_message(),
+			);
+		}
+
 		// 6. Execute THROUGH the registry — the only execution path. The kernel
 		// ActivityListener fires inside execute(), capturing the inside door.
 		//
@@ -513,7 +569,11 @@ final class TurnEngine {
 		// RESULT is already fed back — a tool fault is recorded, not a silent
 		// run-killer). The loop continues; it still ends naturally on a final answer
 		// or the budget. The error message is carried back so the model can adapt.
+		$principal_runtime = $ctx->principals instanceof RunPrincipals ? $ctx->principals : null;
 		try {
+			if ( null !== $principal_runtime ) {
+				PrincipalRuntime::enter( $principal_runtime );
+			}
 			$result = $ability->execute( $call->args );
 		} catch ( \Throwable $e ) {
 			return array(
@@ -522,6 +582,10 @@ final class TurnEngine {
 				'result'   => null,
 				'detail'   => $e->getMessage(),
 			);
+		} finally {
+			if ( null !== $principal_runtime ) {
+				PrincipalRuntime::leave();
+			}
 		}
 		if ( $result instanceof \WP_Error ) {
 			return array(
@@ -557,6 +621,22 @@ final class TurnEngine {
 			'The run lost its execution guard and was stopped before further effects.',
 			array( 'status' => 503 )
 		);
+	}
+
+	/** Return a typed error when a member-facing principal pair is not valid now. */
+	private function principal_guard_error( TurnContext $ctx ): ?\WP_Error {
+		if ( ! ( $ctx->principals instanceof RunPrincipals ) ) {
+			return 'member' === $ctx->run_surface
+				? new \WP_Error(
+					'mycelium_member_principal_invalid',
+					'The member-facing run identity could not be validated.',
+					array( 'status' => 403, 'reason' => 'missing' )
+				)
+				: null;
+		}
+
+		$result = $ctx->principals->validate_runtime();
+		return $result instanceof \WP_Error ? $result : null;
 	}
 
 	/**
@@ -910,7 +990,7 @@ final class TurnEngine {
 
 		$transcript_id = null;
 		if ( $this->can_persist_transcript( $ctx, $agent_slug, $outcome, (bool) $is_frontend_surface ) ) {
-			$doc = $ctx->transcripts->persist( array(
+			$run = array(
 				'session_id'   => $ctx->session_id,
 				'agent_slug'   => $agent_slug,
 				'objective'    => $objective,
@@ -919,7 +999,11 @@ final class TurnEngine {
 				'final_text'   => $final_text,
 				'activity_ids' => $activity_ids,
 				'pending'      => $pending,
-			) );
+			);
+			if ( $ctx->principals instanceof RunPrincipals ) {
+				$run['principals'] = $ctx->principals->audit_data();
+			}
+			$doc = $ctx->transcripts->persist( $run );
 			if ( is_object( $doc ) && isset( $doc->id ) ) {
 				$transcript_id = (int) $doc->id;
 			}

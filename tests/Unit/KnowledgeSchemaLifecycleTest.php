@@ -64,6 +64,10 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 		) );
 		$this->assertIsArray( $dbdelta_event );
 		$this->assertSame( 9, substr_count( $dbdelta_event['sql'], 'ENGINE=InnoDB' ) );
+		$this->assertStringContainsString( 'member_user_id bigint(20) unsigned NOT NULL DEFAULT 0', $dbdelta_event['sql'] );
+		$this->assertStringContainsString( 'ai_sender_user_id bigint(20) unsigned NOT NULL DEFAULT 0', $dbdelta_event['sql'] );
+		$this->assertStringContainsString( 'KEY idx_member_user (member_user_id)', $dbdelta_event['sql'] );
+		$this->assertStringContainsString( 'KEY idx_ai_sender_user (ai_sender_user_id)', $dbdelta_event['sql'] );
 		foreach ( self::TABLE_SUFFIXES as $suffix ) {
 			$this->assertMatchesRegularExpression(
 				'/CREATE TABLE wp_' . preg_quote( $suffix, '/' ) . ' \(.+?\) ENGINE=InnoDB DEFAULT CHARACTER SET utf8mb4;/s',
@@ -131,7 +135,11 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 		$integrity_checks = array_filter( $db->events, static function ( $event ) {
 			return in_array( $event['type'], array( 'table_check', 'engine_check', 'index_check', 'revision_index_check' ), true );
 		} );
-		$this->assertCount( 21, $integrity_checks, 'The due path is bounded to 20 integrity probes plus one verified seed-safety table check.' );
+		$principal_checks = array_filter( $db->events, static function ( $event ) {
+			return in_array( $event['type'], array( 'principal_column_check', 'principal_index_check' ), true );
+		} );
+		$this->assertCount( 21, $integrity_checks, 'The due path keeps the existing table, engine, search, revision, and seed probes bounded.' );
+		$this->assertCount( 2, $principal_checks, 'The due path additionally verifies both principal audit columns and indexes.' );
 	}
 
 	public function test_recent_legacy_health_checkpoint_is_upgraded_to_autoload_immediately(): void {
@@ -263,6 +271,17 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 		$this->assertSame( 0, $db->alter_count );
 	}
 
+	public function test_dbdelta_success_without_principal_columns_or_indexes_does_not_mark_schema_current(): void {
+		update_option( Schema::VERSION_KEY, '0.7.2' );
+		$db                                  = $this->install_database();
+		$db->dbdelta_publishes_principals    = false;
+
+		$this->assertFalse( Schema::maybe_migrate() );
+		$this->assertSame( 1, $db->dbdelta_count, 'dbDelta returned normally in this negative migration case.' );
+		$this->assertSame( '0.7.2', get_option( Schema::VERSION_KEY ) );
+		$this->assertSame( 'absent', get_option( 'kl_schema_health', 'absent' ) );
+	}
+
 	public function test_migration_converts_an_existing_myisam_table_and_verifies_it(): void {
 		update_option( Schema::VERSION_KEY, '0.7.1' );
 		$db = $this->install_database();
@@ -277,8 +296,8 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 		$this->assertTrue( Schema::maybe_migrate() );
 		$this->assertSame( array( $myisam_table ), $db->engine_alter_tables );
 		$this->assertSame( 'InnoDB', $db->engines[ $myisam_table ] );
-		$this->assertSame( '0.7.2', get_option( Schema::VERSION_KEY ) );
-		$this->assertSame( '0.7.2', get_option( 'kl_schema_health' )['version'] ?? null );
+		$this->assertSame( Schema::VERSION, get_option( Schema::VERSION_KEY ) );
+		$this->assertSame( Schema::VERSION, get_option( 'kl_schema_health' )['version'] ?? null );
 	}
 
 	public function test_engine_conversion_failure_does_not_persist_version_or_health(): void {
@@ -332,6 +351,8 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 			public array $engines = array();
 			public array $index_rows = array();
 			public array $unique_index_rows = array();
+			public array $principal_column_rows = array();
+			public array $principal_index_rows = array();
 			public array $events = array();
 			public int $dbdelta_count = 0;
 			public int $alter_count = 0;
@@ -342,6 +363,7 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 			public bool $engine_alter_succeeds = true;
 			public bool $engine_alter_publishes = true;
 			public bool $dbdelta_publishes_unique = true;
+			public bool $dbdelta_publishes_principals = true;
 			public $dbdelta_result = array( 'created' );
 			public $version_during_alter = null;
 			public int $tag_count = 1;
@@ -385,6 +407,20 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 			}
 
 			public function get_results( $query ): array {
+				if ( false !== stripos( (string) $query, 'SHOW COLUMNS' ) && false !== strpos( (string) $query, 'kl_activity' ) ) {
+					$this->events[] = array(
+						'type'           => 'principal_column_check',
+						'stored_version' => get_option( Schema::VERSION_KEY, null ),
+					);
+					return $this->principal_column_rows;
+				}
+				if ( false !== strpos( (string) $query, 'idx_member_user' ) || false !== strpos( (string) $query, 'idx_ai_sender_user' ) ) {
+					$this->events[] = array(
+						'type'           => 'principal_index_check',
+						'stored_version' => get_option( Schema::VERSION_KEY, null ),
+					);
+					return $this->principal_index_rows;
+				}
 				$is_revision_index = false !== strpos( (string) $query, 'idx_document_version_unique' );
 				$this->events[] = array(
 					'type'           => $is_revision_index ? 'revision_index_check' : 'index_check',
@@ -473,6 +509,18 @@ final class KnowledgeSchemaLifecycleTest extends TestCase {
 				$db->unique_index_rows = array(
 					(object) array( 'Key_name' => 'idx_document_version_unique', 'Seq_in_index' => 1, 'Column_name' => 'document_id', 'Non_unique' => 0 ),
 					(object) array( 'Key_name' => 'idx_document_version_unique', 'Seq_in_index' => 2, 'Column_name' => 'version', 'Non_unique' => 0 ),
+				);
+			}
+			if ( $db->dbdelta_publishes_principals
+				&& false !== strpos( $sql, 'member_user_id bigint(20) unsigned' )
+				&& false !== strpos( $sql, 'ai_sender_user_id bigint(20) unsigned' ) ) {
+				$db->principal_column_rows = array(
+					(object) array( 'Field' => 'member_user_id' ),
+					(object) array( 'Field' => 'ai_sender_user_id' ),
+				);
+				$db->principal_index_rows = array(
+					(object) array( 'Key_name' => 'idx_member_user', 'Seq_in_index' => 1, 'Column_name' => 'member_user_id' ),
+					(object) array( 'Key_name' => 'idx_ai_sender_user', 'Seq_in_index' => 1, 'Column_name' => 'ai_sender_user_id' ),
 				);
 			}
 			return $db->dbdelta_result;

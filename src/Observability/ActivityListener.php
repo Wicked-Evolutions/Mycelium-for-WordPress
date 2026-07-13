@@ -37,6 +37,8 @@
 
 namespace WickedEvolutions\Mycelium\Observability;
 
+use WickedEvolutions\Mycelium\Loop\PrincipalRuntime;
+
 defined( 'ABSPATH' ) || exit;
 
 class ActivityListener {
@@ -107,6 +109,7 @@ class ActivityListener {
 		$input_hash = null !== $input ? hash( 'xxh128', (string) wp_json_encode( $input ) ) : '';
 
 		$we = $this->namespaced_meta( $ability_name );
+		$principals = PrincipalRuntime::current();
 
 		$this->sink->record_activity(
 			array(
@@ -117,6 +120,8 @@ class ActivityListener {
 				'error_code'   => $error_code,
 				'duration_ms'  => $duration_ms,
 				'user_id'      => $this->current_user_id(),
+				'member_user_id' => $principals ? $principals->member_user_id() : 0,
+				'ai_sender_user_id' => $principals ? $principals->ai_sender_user_id() : 0,
 				'session_id'   => $this->session_id(),
 				// F1: read from the namespaced bucket only.
 				'compiled'     => array_key_exists( 'compiled', $we ) ? (bool) $we['compiled'] : null,
