@@ -272,7 +272,7 @@ add_action( 'wp_abilities_api_init', function() {
 
 	$reg->read( 'fluent-messaging/get-messaging-stats', array(
 		'label'       => 'Get Messaging Stats',
-		'description' => 'Dashboard stats: total threads, total messages, active threads, messages today, messages this week, and top 5 most active threads by message count.',
+		'description' => 'Administrator-only: dashboard stats for total threads, total messages, active threads, messages today, messages this week, and the top five active threads.',
 		'category'    => 'fluent-messaging',
 		'input_schema' => array(
 			'type'       => 'object',
@@ -287,6 +287,9 @@ add_action( 'wp_abilities_api_init', function() {
 		) ),
 		'capability' => 'manage_options',
 		'callback' => function( $input ) {
+			if ( ! current_user_can( 'manage_options' ) ) {
+				return fluent_abilities_error( 'rest_forbidden', 'Only administrators may read Messaging statistics.' );
+			}
 			$private_thread_ids = function( $query ) {
 				$query->select( 'id' )->from( 'fcom_chat_threads' )->whereNull( 'space_id' );
 			};
