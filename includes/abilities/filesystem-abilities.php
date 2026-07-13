@@ -142,19 +142,15 @@ function wp_abilities_filesystem_validate_path( $relative_path, $must_exist = tr
 /**
  * Check whether a file extension is allowed for write operations.
  *
- * @param string $path      File path to check.
- * @param bool   $allow_php Whether deletion of an existing .php file is allowed.
+ * @param string $path File path to check.
  * @return true|WP_Error True if allowed, WP_Error if blocked.
  */
-function wp_abilities_filesystem_check_extension( $path, $allow_php = false ) {
+function wp_abilities_filesystem_check_extension( $path ) {
 	$allowed = array( 'css', 'js', 'json', 'md', 'txt', 'html' );
-	if ( $allow_php ) {
-		$allowed[] = 'php';
-	}
 	$blocked  = array( 'php', 'php3', 'php4', 'php5', 'php7', 'php8', 'phar', 'phps', 'phtml', 'htaccess', 'sh', 'exe', 'bat' );
 	$ext      = strtolower( pathinfo( $path, PATHINFO_EXTENSION ) );
 
-	if ( in_array( $ext, $blocked, true ) && ! ( $allow_php && 'php' === $ext ) ) {
+	if ( in_array( $ext, $blocked, true ) ) {
 		return wp_abilities_error( 'ability_invalid_input', "Writing to .{$ext} files is not allowed." );
 	}
 	if ( ! in_array( $ext, $allowed, true ) ) {

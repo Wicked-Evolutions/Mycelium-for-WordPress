@@ -204,10 +204,6 @@ add_action( 'wp_abilities_api_init', function() {
 			if ( ! in_array( $name, $readable_settings, true ) ) {
 				return wp_abilities_error( 'rest_forbidden', "Option '{$name}' is not in the readable core-settings allowlist.", array( 'status' => 403 ) );
 			}
-			$access = wp_abilities_settings_require_option_access( $name, 'read' );
-			if ( is_wp_error( $access ) ) {
-				return $access;
-			}
 			$value = get_option( $name );
 			if ( $value === false ) {
 				return wp_abilities_error( 'not_found', "Option '{$name}' not found." );

@@ -248,14 +248,14 @@ class ToolsListSchemaExemptionTest extends TestCase {
 			'content'           => array(
 				array(
 					'type' => 'text',
-					'text' => '{"users":[{"id":1,"email":"jacob@willow.se"}]}',
+					'text' => '{"users":[{"id":1,"email":"person@example.com"}]}',
 				),
 			),
 			'structuredContent' => array(
 				'users' => array(
 					array(
 						'id'    => 1,
-						'email' => 'jacob@willow.se',
+						'email' => 'person@example.com',
 					),
 				),
 			),
@@ -270,7 +270,7 @@ class ToolsListSchemaExemptionTest extends TestCase {
 
 		$this->assertSame( '[redacted:bucket_3]', $out['structuredContent']['users'][0]['email'] );
 		$this->assertStringContainsString( '[redacted:bucket_3]', $out['content'][0]['text'], 'Dual-channel text snapshot must be regenerated from redacted structuredContent.' );
-		$this->assertStringNotContainsString( 'jacob@willow.se', $out['content'][0]['text'] );
+		$this->assertStringNotContainsString( 'person@example.com', $out['content'][0]['text'] );
 	}
 
 	public function test_negative_control_other_method_does_not_inherit_exemption(): void {
@@ -282,7 +282,7 @@ class ToolsListSchemaExemptionTest extends TestCase {
 			'resources' => array(
 				array(
 					'name'  => 'user-record',
-					'email' => 'jacob@willow.se',
+					'email' => 'person@example.com',
 				),
 			),
 		);

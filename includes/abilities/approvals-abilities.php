@@ -127,9 +127,6 @@ add_action(
 				'callback'     => static function ( $input ) {
 					$input    = is_array( $input ) ? $input : array();
 					$decision = $input['decision'] ?? null;
-					if ( ! is_string( $decision ) || ! in_array( $decision, array( GrantStore::ALLOW, GrantStore::DENY ), true ) ) {
-						return new \WP_Error( 'mycelium_invalid_approval_decision', 'Decision must be exactly "allow" or "deny".' );
-					}
 					$store = new GrantStore();
 					$doc      = $store->grant(
 						(string) ( $input['agent_slug'] ?? '' ),
@@ -179,9 +176,6 @@ add_action(
 				'callback'     => static function ( $input ) {
 					$input    = is_array( $input ) ? $input : array();
 					$decision = $input['decision'] ?? null;
-					if ( ! is_string( $decision ) || ! in_array( $decision, array( GrantStore::ALLOW, GrantStore::DENY ), true ) ) {
-						return new \WP_Error( 'mycelium_invalid_approval_decision', 'Decision must be exactly "allow" or "deny".' );
-					}
 					$store = new GrantStore();
 					$doc      = $store->grant(
 						(string) ( $input['agent_slug'] ?? '' ),

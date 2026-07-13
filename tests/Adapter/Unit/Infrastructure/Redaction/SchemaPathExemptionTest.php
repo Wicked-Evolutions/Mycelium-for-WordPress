@@ -173,7 +173,7 @@ class SchemaPathExemptionTest extends TestCase {
 				array(
 					'id'         => 1,
 					'user_login' => 'jacob',
-					'email'      => 'jacob@willow.se',
+					'email'      => 'person@example.com',
 				),
 			),
 		);

@@ -34,7 +34,7 @@ class Bucket3EmailFamilyTest extends TestCase {
 		// redact under default settings. The acceptance gate explicitly
 		// names the first four; the rest are anti-regression coverage so
 		// the next email-prefix that ships through abilities can't leak.
-		yield 'plain email'              => array( 'email', 'jacob@willow.se' );
+		yield 'plain email'              => array( 'email', 'person@example.com' );
 		yield 'admin_email'              => array( 'admin_email', 'admin@example.com' );
 		yield 'author_email'             => array( 'author_email', 'author@example.com' );
 		yield 'network_admin_email'      => array( 'network_admin_email', 'super@example.com' );
@@ -196,7 +196,7 @@ class Bucket3EmailFamilyTest extends TestCase {
 				'blog_id'     => 1,
 				'domain'      => 'example.com',
 				'path'        => '/',
-				'admin_email' => 'jacob@willow.se',
+				'admin_email' => 'person@example.com',
 				'public'      => 1,
 			),
 		);
