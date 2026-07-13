@@ -438,7 +438,7 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --prefer-dist --no-progress
 
-      # Register the 35 Mycelium-native management/control-plane abilities
+      # Register the 38 Mycelium-native management/control-plane abilities
       # through the kernel Core\Registrar and dump the emitted registry as a
       # candidate snapshot. This is genuinely-new product surface — OUR authored
       # contracts, separate from the frozen alpha fixtures.

@@ -100,15 +100,15 @@ if ( false === file_put_contents( ABSPATH . ".htaccess", $rules ) ) {
 wp_cli eval --allow-root '
 $abilities = wp_get_abilities();
 $native = array_values( array_filter( array_keys( $abilities ), static fn( $name ) => str_starts_with( $name, "mycelium/" ) ) );
-if ( 35 !== count( $native ) ) {
-	WP_CLI::error( "Expected 35 Mycelium abilities, found " . count( $native ) . ": " . implode( ", ", $native ) );
+if ( 38 !== count( $native ) ) {
+	WP_CLI::error( "Expected 38 Mycelium abilities, found " . count( $native ) . ": " . implode( ", ", $native ) );
 }
 foreach ( $native as $name ) {
 	if ( ! preg_match( "/^[a-z0-9-]+\/[a-z0-9-]+$/", $name ) ) {
 		WP_CLI::error( "Invalid WordPress ability name: {$name}" );
 	}
 }
-WP_CLI::success( "Registered 35 valid Mycelium abilities." );
+WP_CLI::success( "Registered 38 valid Mycelium abilities." );
 '
 
 # PHP variables must reach wp eval literally.
@@ -138,7 +138,7 @@ $index = $wpdb->get_results( "SHOW INDEX FROM `{$wpdb->prefix}kl_documents` WHER
 if ( empty( $index ) ) {
 	WP_CLI::error( "Missing kl_documents FULLTEXT index." );
 }
-if ( "0.7.2" !== get_option( "kl_schema_version" ) ) {
+if ( "0.8.0" !== get_option( "kl_schema_version" ) ) {
 	WP_CLI::error( "Unexpected Knowledge schema version: " . get_option( "kl_schema_version", "missing" ) );
 }
 
@@ -168,12 +168,12 @@ if ( ! \WickedEvolutions\AbilitiesForAI\Knowledge\Schema::maybe_migrate() ) {
 $repaired_index = $wpdb->get_results( "SHOW INDEX FROM `{$wpdb->prefix}kl_documents` WHERE Key_name = \"idx_fulltext\"" );
 $revision_index = $wpdb->get_results( "SHOW INDEX FROM `{$wpdb->prefix}kl_revisions` WHERE Key_name = \"idx_document_version_unique\"" );
 $boundary_table = $wpdb->prefix . "kl_boundary";
-if ( "0.7.2" !== get_option( "kl_schema_version" )
+if ( "0.8.0" !== get_option( "kl_schema_version" )
 	|| empty( $repaired_index )
 	|| empty( $revision_index )
 	|| $wpdb->get_var( $wpdb->prepare( "SHOW TABLES LIKE %s", $boundary_table ) ) !== $boundary_table
 ) {
-	WP_CLI::error( "Knowledge 0.7.0 repair did not restore all 0.7.2 schema components." );
+	WP_CLI::error( "Knowledge 0.7.0 repair did not restore all 0.8.0 schema components." );
 }
 foreach ( $required as $suffix ) {
 	$assert_innodb( $wpdb->prefix . $suffix );
