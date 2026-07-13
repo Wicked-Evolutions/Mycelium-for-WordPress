@@ -437,6 +437,18 @@ if (
 	}
 }
 
+// ── 4c. Authenticated Fluent Messaging member bridge (issue #62) ─────────────
+// The native vendor hook performs ID-only enqueueing; all identity/thread/agent
+// discovery and model work happens in the crash-safe cron worker. Configuration
+// is disabled by default and managed through registered settings abilities.
+if (
+	$mycelium_sibling_guard->should_register()
+	&& class_exists( \WickedEvolutions\Mycelium\Loop\Chat\FluentMessagingBridge::class )
+) {
+	$mycelium_fluent_messaging_bridge = new \WickedEvolutions\Mycelium\Loop\Chat\FluentMessagingBridge();
+	$mycelium_fluent_messaging_bridge->register();
+}
+
 // ── 5. Module / category registration (wp_abilities_api_categories_init) ─────
 // Phase 1 of the two-phase discipline. Categories MUST register before the
 // abilities that reference them (WordPress silently drops abilities whose
@@ -621,6 +633,9 @@ register_deactivation_hook(
 		}
 		if ( class_exists( \WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::class ) ) {
 			\WickedEvolutions\McpAdapter\Auth\OAuth\OAuthCleanup::unschedule();
+		}
+		if ( class_exists( \WickedEvolutions\Mycelium\Loop\Chat\FluentMessagingBridge::class ) ) {
+			\WickedEvolutions\Mycelium\Loop\Chat\FluentMessagingBridge::unschedule();
 		}
 		wp_cache_flush();
 	}

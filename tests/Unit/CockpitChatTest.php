@@ -687,6 +687,15 @@ class CockpitChatTest extends TestCase {
 			}
 
 			public function get_results( $query ) {
+				if ( false !== strpos( $query, 'option_name, option_value' ) ) {
+					$out = array();
+					foreach ( $GLOBALS['_wp_options_store'] ?? array() as $name => $value ) {
+						if ( 0 === strpos( (string) $name, 'mycelium_fm_ai_state_' ) ) {
+							$out[] = (object) array( 'option_name' => $name, 'option_value' => maybe_serialize( $value ) );
+						}
+					}
+					return $out;
+				}
 				$doc_type = null;
 				$status   = null;
 				if ( preg_match( "/doc_type = '([^']*)'/", $query, $m ) ) {

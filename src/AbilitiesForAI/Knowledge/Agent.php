@@ -22,7 +22,7 @@
  *                     metadata fallback.candidates and merged over site policy
  *   budget            placeholder { max_turns, max_cost, max_tool_calls,
  *                     max_wall_seconds } — enforcement is Arc 3
- *   surfaces          admin | frontend | mcp (list)
+ *   surfaces          admin | frontend | member | mcp (list)
  *   wp_user_binding   OPTIONAL WordPress user ID (see docs/ design note)
  *
  * ── resolve_scope() is the acceptance ─────────────────────────────────────────
@@ -57,7 +57,7 @@ class Agent {
 	const APPROVAL_POLICIES = array( 'auto', 'ask-on-write', 'ask-on-destructive', 'read-only' );
 
 	/** Valid surface values (frozen). */
-	const SURFACES = array( 'admin', 'frontend', 'mcp' );
+	const SURFACES = array( 'admin', 'frontend', 'member', 'mcp' );
 
 	/** Valid provenance values (frozen — shared vocabulary with skills). */
 	const PROVENANCE = array( 'bundled', 'user', 'agent-created', 'hub' );
