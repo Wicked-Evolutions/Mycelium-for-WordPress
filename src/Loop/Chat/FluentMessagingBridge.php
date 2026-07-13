@@ -1,0 +1,778 @@
+<?php
+/**
+ * Authenticated Fluent Messaging -> member self-data TurnEngine bridge.
+ *
+ * The native Fluent hook only claims and schedules an inbound message ID. The
+ * worker performs every authoritative reload, runs under the member identity,
+ * and sends only through the registered Fluent Messaging ability under the
+ * configured AI identity.
+ *
+ * @package WickedEvolutions\Mycelium\Loop\Chat
+ */
+
+namespace WickedEvolutions\Mycelium\Loop\Chat;
+
+use WickedEvolutions\AbilitiesForAI\Knowledge\Agent;
+use WickedEvolutions\AbilitiesForAI\Knowledge\Document;
+use WickedEvolutions\Mycelium\Loop\NonInteractiveApprovalGate;
+use WickedEvolutions\Mycelium\Loop\PolicyApprovalGate;
+use WickedEvolutions\Mycelium\Loop\PrincipalRuntime;
+use WickedEvolutions\Mycelium\Loop\ProviderSeam;
+use WickedEvolutions\Mycelium\Loop\RunPrincipals;
+use WickedEvolutions\Mycelium\Loop\SelfDataPolicy;
+use WickedEvolutions\Mycelium\Loop\TurnContext;
+use WickedEvolutions\Mycelium\Loop\TurnEngine;
+use WickedEvolutions\Mycelium\Loop\TurnResult;
+use WickedEvolutions\Mycelium\Loop\WpAiClientProvider;
+use WickedEvolutions\Mycelium\Settings\FluentMessagingAiSettings;
+
+defined( 'ABSPATH' ) || exit;
+
+final class FluentMessagingBridge {
+
+	const CRON_HOOK = 'mycelium_fm_ai_process_message';
+	const CLEANUP_HOOK = 'mycelium_fm_ai_recover_and_cleanup';
+	const MAX_ATTEMPTS = 3;
+	const RETRY_DELAY = 60;
+	const RECOVERY_AGE = 600;
+	const RETENTION_AGE = 7776000; // 90 days; reconciliation records are retained.
+
+	/** @var ProviderSeam|null */
+	private $provider;
+
+	/** @var ChatSessionLease */
+	private $leases;
+
+	public function __construct( $provider = null, $leases = null ) {
+		$this->provider = $provider instanceof ProviderSeam ? $provider : null;
+		$this->leases   = $leases instanceof ChatSessionLease ? $leases : new ChatSessionLease();
+	}
+
+	/** Register the public vendor hook and the ID-only worker. */
+	public function register() {
+		if ( function_exists( 'add_action' ) ) {
+			add_action( 'fluent_messaging/after_add_message', array( $this, 'capture' ), 20, 1 );
+			add_action( self::CRON_HOOK, array( $this, 'process' ), 10, 1 );
+			add_action( self::CLEANUP_HOOK, array( $this, 'recover_and_cleanup' ) );
+			add_action( 'init', array( $this, 'schedule_maintenance' ) );
+		}
+	}
+
+	/** Keep one daily recovery/retention event. */
+	public function schedule_maintenance() {
+		if ( function_exists( 'wp_next_scheduled' ) && function_exists( 'wp_schedule_event' )
+			&& ! wp_next_scheduled( self::CLEANUP_HOOK ) ) {
+			wp_schedule_event( time() + 300, 'daily', self::CLEANUP_HOOK );
+		}
+	}
+
+	/** Clear queued bridge events on plugin deactivation. */
+	public static function unschedule() {
+		if ( function_exists( 'wp_clear_scheduled_hook' ) ) {
+			wp_clear_scheduled_hook( self::CRON_HOOK );
+			wp_clear_scheduled_hook( self::CLEANUP_HOOK );
+		}
+	}
+
+	/**
+	 * Recover stale proven-safe work and bound completed option retention.
+	 * Generated text/key states are replay-safe. Ambiguous running states are
+	 * quarantined only while holding the same connection-owned session lease.
+	 */
+	public function recover_and_cleanup() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! is_callable( array( $wpdb, 'get_results' ) ) ) {
+			return;
+		}
+		try {
+			$like = is_callable( array( $wpdb, 'esc_like' ) ) ? $wpdb->esc_like( FluentMessagingAiSettings::STATE_PREFIX ) . '%' : FluentMessagingAiSettings::STATE_PREFIX . '%';
+			$sql  = $wpdb->prepare( 'SELECT option_name, option_value FROM %i WHERE option_name LIKE %s', $wpdb->options, $like );
+			$rows = $wpdb->get_results( $sql );
+		} catch ( \Throwable $throwable ) {
+			return;
+		}
+		if ( ! is_array( $rows ) ) { return; }
+		$now = time();
+		foreach ( $rows as $row ) {
+			$name  = is_object( $row ) ? (string) ( $row->option_name ?? '' ) : '';
+			$value = is_object( $row ) ? ( $row->option_value ?? null ) : null;
+			$state = function_exists( 'maybe_unserialize' ) ? maybe_unserialize( $value ) : $value;
+			if ( '' === $name || ! is_array( $state ) ) { continue; }
+			$age   = $now - (int) ( $state['updated_at'] ?? $state['created_at'] ?? $now );
+			$phase = (string) ( $state['state'] ?? '' );
+			if ( $age >= self::RETENTION_AGE && in_array( $phase, array( 'sent', 'ignored', 'rejected' ), true ) ) {
+				if ( 'sent' === $phase && ! $this->cleanup_outbound_claim( $state ) ) { continue; }
+				delete_option( $name );
+				continue;
+			}
+			if ( $age < self::RECOVERY_AGE ) { continue; }
+			$message_id = self::raw_id( $state['inbound_message_id'] ?? 0 );
+			if ( $message_id < 1 ) { continue; }
+			if ( in_array( $phase, array( 'generated', 'running' ), true ) ) {
+				$this->recover_message( $message_id );
+			} elseif ( in_array( $phase, array( 'queued', 'failed-retryable' ), true ) && (int) ( $state['retry_count'] ?? 0 ) < self::MAX_ATTEMPTS ) {
+				$this->schedule( $message_id, 1 );
+			}
+		}
+	}
+
+	/** Recover one stale generated/running record while owning its session lease. */
+	public function recover_message( $message_id ) {
+		$message_id = self::raw_id( $message_id );
+		$state = $message_id > 0 ? self::state( $message_id ) : null;
+		if ( ! is_array( $state ) || ! in_array( (string) ( $state['state'] ?? '' ), array( 'generated', 'running' ), true ) ) {
+			return new \WP_Error( 'mycelium_member_messaging_not_recoverable', 'Message is not in a recoverable generated/running state.' );
+		}
+		$session_id = self::raw_id( $state['chat_session_id'] ?? 0 );
+		if ( $session_id < 1 ) {
+			return new \WP_Error( 'mycelium_member_messaging_session_missing', 'Recoverable state has no session lease identity.' );
+		}
+		$lease = $this->leases->acquire( $session_id );
+		if ( is_wp_error( $lease ) ) { return $lease; }
+		$result = null;
+		$schedule_after_release = false;
+		try {
+			$current = self::state( $message_id );
+			if ( ! is_array( $current ) ) {
+				$result = new \WP_Error( 'mycelium_member_messaging_unclaimed', 'Inbound message is not claimed.' );
+			} else {
+				$phase = (string) ( $current['state'] ?? '' );
+				$saved = '' !== (string) ( $current['answer'] ?? '' ) && '' !== (string) ( $current['outbound_request_key'] ?? '' );
+				if ( in_array( $phase, array( 'generated', 'running' ), true ) && $saved ) {
+					$result = $current;
+					$schedule_after_release = true;
+				} elseif ( 'running' === $phase ) {
+					$result = $this->transition( $message_id, $current, 'reconciliation-required', array( 'error_code' => 'stale_running_state' ) );
+				} else {
+					$result = $current;
+				}
+			}
+		} finally {
+			$released = $this->leases->release( $lease );
+		}
+		if ( is_wp_error( $released ) ) {
+			return $this->terminal( $message_id, is_array( $result ) ? $result : $state, 'reconciliation-required', 'recovery_lease_release_unknown' );
+		}
+		if ( $schedule_after_release ) {
+			$scheduled = $this->schedule( $message_id, 1 );
+			if ( is_wp_error( $scheduled ) ) {
+				return $this->transition( $message_id, is_array( $result ) ? $result : $state, 'failed-retryable', array( 'error_code' => 'recovery_schedule_failed' ) );
+			}
+		}
+		return $result;
+	}
+
+	/** Delete only the known-complete #60 outbound idempotency claim. */
+	private function cleanup_outbound_claim( array $state ) {
+		$name = (string) ( $state['outbound_claim_option'] ?? '' );
+		if ( 0 !== strpos( $name, 'mycelium_fm_request_' ) ) { return false; }
+		$claim = get_option( $name, null );
+		if ( null === $claim ) { return true; }
+		if ( ! is_array( $claim ) || 'complete' !== (string) ( $claim['state'] ?? '' ) ) { return false; }
+		delete_option( $name );
+		return null === get_option( $name, null );
+	}
+
+	/** Report current fail-closed readiness without changing live state. */
+	public function readiness( $config = null ) {
+		$config = is_array( $config ) ? $config : FluentMessagingAiSettings::get();
+		$issues = array();
+		$sender = self::raw_id( $config['ai_sender_user_id'] ?? 0 );
+		if ( $sender < 1 || ! $this->active_member( $sender ) ) {
+			$issues[] = 'ai_sender_inactive';
+		}
+		$agent = $this->agent( (string) ( $config['agent_slug'] ?? '' ) );
+		if ( is_wp_error( $agent ) ) {
+			$issues[] = $agent->get_error_code();
+		}
+		$send = function_exists( 'wp_get_ability' ) ? wp_get_ability( 'fluent-messaging/send-message' ) : null;
+		if ( ! is_object( $send ) || ! is_callable( array( $send, 'execute' ) ) ) {
+			$issues[] = 'send_ability_unavailable';
+		}
+		return array(
+			'configured' => $sender > 0 && '' !== (string) ( $config['agent_slug'] ?? '' ),
+			'ready'      => empty( $issues ),
+			'issues'     => array_values( array_unique( $issues ) ),
+		);
+	}
+
+	/** Manually requeue only a state explicitly proven safe to retry. */
+	public function retry( $message_id ) {
+		$message_id = self::raw_id( $message_id );
+		$state      = $message_id > 0 ? self::state( $message_id ) : null;
+		$phase      = is_array( $state ) ? (string) ( $state['state'] ?? '' ) : '';
+		$saved      = is_array( $state ) && '' !== (string) ( $state['answer'] ?? '' ) && '' !== (string) ( $state['outbound_request_key'] ?? '' );
+		if ( ! is_array( $state ) || ( 'failed-retryable' !== $phase && 'generated' !== $phase && ! ( 'running' === $phase && $saved ) )
+			|| ( ! $saved && ( (int) ( $state['retry_count'] ?? 0 ) >= self::MAX_ATTEMPTS || (int) ( $state['attempts'] ?? 0 ) >= self::MAX_ATTEMPTS ) ) ) {
+			return new \WP_Error( 'mycelium_member_messaging_not_retryable', 'Only a failed-retryable inbound state can be requeued.', array( 'status' => 409 ) );
+		}
+		$queued = $this->transition( $message_id, $state, 'queued', array( 'error_code' => '' ) );
+		if ( is_wp_error( $queued ) ) {
+			return $queued;
+		}
+		$scheduled = $this->schedule( $message_id, 1 );
+		return is_wp_error( $scheduled )
+			? $this->transition( $message_id, $queued, 'failed-retryable', array( 'error_code' => 'cron_schedule_failed' ) )
+			: $queued;
+	}
+
+	/**
+	 * Fast, non-throwing capture callback. No model work and no message lookup.
+	 *
+	 * @param mixed $message Native Fluent Message object.
+	 */
+	public function capture( $message ) {
+		try {
+			$config = FluentMessagingAiSettings::get();
+			if ( ! $config['enabled'] || $config['ai_sender_user_id'] < 1 || '' === $config['agent_slug'] || ! is_object( $message ) ) {
+				return;
+			}
+			$message_id = self::raw_id( $message->id ?? null );
+			$thread_id  = self::raw_id( $message->thread_id ?? null );
+			$author_id  = self::raw_id( $message->user_id ?? null );
+			if ( $message_id < 1 || $thread_id < 1 || $author_id < 1 || $author_id === $config['ai_sender_user_id'] ) {
+				return;
+			}
+
+			$record = array(
+				'state'              => 'queued',
+				'inbound_message_id' => $message_id,
+				'thread_id'          => $thread_id,
+				'captured_author_id' => $author_id,
+				'config_fingerprint' => self::config_fingerprint( $config ),
+				'attempts'           => 0,
+				'created_at'         => time(),
+				'updated_at'         => time(),
+			);
+			$option = self::state_option( $message_id );
+			if ( ! function_exists( 'add_option' ) || ! add_option( $option, $record, '', false ) ) {
+				return;
+			}
+
+			$scheduled = $this->schedule( $message_id, 1 );
+			if ( is_wp_error( $scheduled ) ) {
+				$this->transition( $message_id, $record, 'failed-retryable', array(
+					'error_code' => 'cron_schedule_failed',
+				) );
+			}
+		} catch ( \Throwable $throwable ) {
+			// Fluent has already persisted the customer's message. Never make its
+			// lifecycle fail because the optional AI bridge could not enqueue it.
+			return;
+		}
+	}
+
+	/** Process one claimed inbound message. Safe for duplicate cron delivery. */
+	public function process( $message_id ) {
+		$message_id = self::raw_id( $message_id );
+		if ( $message_id < 1 ) {
+			return new \WP_Error( 'mycelium_member_messaging_invalid_message', 'Inbound message ID is invalid.' );
+		}
+		$state = self::state( $message_id );
+		if ( ! is_array( $state ) ) {
+			return new \WP_Error( 'mycelium_member_messaging_unclaimed', 'Inbound message is not claimed.' );
+		}
+		if ( in_array( (string) ( $state['state'] ?? '' ), array( 'sent', 'ignored', 'rejected', 'reconciliation-required' ), true ) ) {
+			return $state;
+		}
+
+		$config = FluentMessagingAiSettings::get();
+		if ( ! $config['enabled'] ) {
+			return $this->terminal( $message_id, $state, 'ignored', 'feature_disabled' );
+		}
+		if ( $config['ai_sender_user_id'] < 1 || '' === $config['agent_slug'] ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'configuration_invalid' );
+		}
+		if ( ! hash_equals( (string) ( $state['config_fingerprint'] ?? '' ), self::config_fingerprint( $config ) ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'capture_config_changed' );
+		}
+		$message = $this->message( $message_id );
+		if ( ! is_object( $message ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'message_not_found' );
+		}
+		$thread_id = self::raw_id( $message->thread_id ?? null );
+		$member_id = self::raw_id( $message->user_id ?? null );
+		if ( $thread_id < 1 || $member_id < 1 || $member_id === $config['ai_sender_user_id'] ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'invalid_inbound_identity' );
+		}
+		if ( $thread_id !== (int) ( $state['thread_id'] ?? 0 ) || $member_id !== (int) ( $state['captured_author_id'] ?? 0 ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'capture_message_mismatch' );
+		}
+		$preflight = $this->validate_invariant( $message_id, $config, $state );
+		if ( is_wp_error( $preflight ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', $preflight->get_error_code() );
+		}
+		if ( is_wp_error( $this->agent( $config['agent_slug'] ) ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'agent_contract_invalid' );
+		}
+
+		$session = $this->session( $thread_id, $member_id, $config );
+		if ( is_wp_error( $session ) ) {
+			return $this->retry_or_reconcile( $message_id, $state, $session );
+		}
+		$lease = $this->leases->acquire( (int) $session->id );
+		if ( is_wp_error( $lease ) ) {
+			if ( 'mycelium_chat_session_busy' === $lease->get_error_code() ) {
+				// A contender never owns authority to mutate the lease owner's state.
+				// duplicate_event means a retry already exists; any other schedule
+				// failure is left for lease-owning maintenance to reconcile safely.
+				$this->schedule( $message_id, self::RETRY_DELAY );
+				return self::state( $message_id ) ?: $state;
+			}
+			return $this->retry_or_reconcile( $message_id, $state, $lease );
+		}
+
+		try {
+			$result = $this->process_locked( $message_id, $state, $session, $lease, $config );
+		} catch ( \Throwable $throwable ) {
+			$result = $this->retry_or_reconcile(
+				$message_id,
+				self::state( $message_id ) ?: $state,
+				new \WP_Error( 'mycelium_member_messaging_worker_exception', 'The bridge worker failed before persistence was confirmed.' )
+			);
+		} finally {
+			$released = $this->leases->release( $lease );
+		}
+
+		if ( is_wp_error( $released ) ) {
+			$current = self::state( $message_id ) ?: $state;
+			return $this->terminal( $message_id, $current, 'reconciliation-required', 'session_lease_release_unknown' );
+		}
+		return $result;
+	}
+
+	/** Run/generate/deliver while the deterministic thread session is leased. */
+	private function process_locked( $message_id, array $state, $session, array $lease, array $config ) {
+		$state = self::state( $message_id ) ?: $state;
+		if ( in_array( (string) ( $state['state'] ?? '' ), array( 'sent', 'ignored', 'rejected', 'reconciliation-required' ), true ) ) {
+			return $state;
+		}
+		$saved_answer = '' !== (string) ( $state['answer'] ?? '' ) && '' !== (string) ( $state['outbound_request_key'] ?? '' );
+		if ( ! $saved_answer ) {
+			$state['attempts'] = (int) ( $state['attempts'] ?? 0 ) + 1;
+			if ( $state['attempts'] > self::MAX_ATTEMPTS ) {
+				return $this->terminal( $message_id, $state, 'reconciliation-required', 'retry_limit_reached' );
+			}
+		}
+		$state = $this->transition( $message_id, $state, 'running', array(
+			'chat_session_id'   => (int) $session->id,
+			'member_user_id'    => (int) ( $session->metadata['member_user_id'] ?? 0 ),
+			'ai_sender_user_id' => (int) $config['ai_sender_user_id'],
+			'agent_slug'        => (string) $config['agent_slug'],
+		) );
+		if ( is_wp_error( $state ) ) {
+			return $state;
+		}
+		$validated = $this->validate_invariant( $message_id, $config, $state );
+		if ( is_wp_error( $validated ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', $validated->get_error_code() );
+		}
+		$member_id = $validated['member_user_id'];
+		$agent_doc = $this->agent( $config['agent_slug'] );
+		if ( is_wp_error( $agent_doc ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', $agent_doc->get_error_code() );
+		}
+		$agent = $agent_doc->metadata;
+
+		if ( '' === (string) ( $state['answer'] ?? '' ) || '' === (string) ( $state['outbound_request_key'] ?? '' ) ) {
+			$principals = new RunPrincipals( $member_id, $config['ai_sender_user_id'], true );
+			$budget = is_array( $agent['budget'] ?? null ) ? $agent['budget'] : array();
+			$meta   = (array) $session->metadata;
+			$ctx    = new TurnContext( $this->provider( $agent ), array(
+				'approval_gate'    => new NonInteractiveApprovalGate( new PolicyApprovalGate() ),
+				'session_id'       => (string) ( $meta['engine_session'] ?? '' ),
+				'run_surface'      => 'member',
+				'session_key'      => 'fluent-messaging:' . (int) $session->id,
+				'memory_context'   => array(),
+				'principals'       => $principals,
+				'max_turns'        => $budget['max_turns'] ?? null,
+				'max_cost'         => $budget['max_cost'] ?? null,
+				'max_tool_calls'   => $budget['max_tool_calls'] ?? null,
+				'max_wall_seconds' => $budget['max_wall_seconds'] ?? null,
+				'execution_guard'  => function () use ( $lease ) {
+					return $this->leases->verify( $lease );
+				},
+			) );
+
+			$previous = (int) get_current_user_id();
+			try {
+				wp_set_current_user( $member_id );
+				if ( $member_id !== (int) get_current_user_id() ) {
+					return $this->terminal( $message_id, $state, 'rejected', 'member_switch_failed' );
+				}
+				$run = ( new TurnEngine() )->run( $agent, (string) $validated['message']->text, $ctx );
+			} finally {
+				wp_set_current_user( $previous );
+			}
+
+			$answer_length = function_exists( 'mb_strlen' ) ? mb_strlen( (string) $run->final_text, 'UTF-8' ) : strlen( (string) $run->final_text );
+			if ( TurnResult::COMPLETED !== $run->outcome || '' === trim( (string) $run->final_text ) || $answer_length > 5000 ) {
+				$code = $run->is_error() ? $run->error->get_error_code() : 'turn_' . $run->outcome;
+				if ( $answer_length > 5000 ) { $code = 'answer_out_of_bounds'; }
+				return $this->retry_or_reconcile( $message_id, $state, new \WP_Error( $code, 'The member turn did not produce a deliverable answer.' ) );
+			}
+
+			$state = $this->transition( $message_id, $state, 'generated', array(
+				'thread_id'          => $validated['thread_id'],
+				'member_user_id'     => $member_id,
+				'ai_sender_user_id'  => $config['ai_sender_user_id'],
+				'agent_slug'         => $config['agent_slug'],
+				'chat_session_id'    => (int) $session->id,
+				'transcript_id'      => $run->transcript_id,
+				'answer'             => (string) $run->final_text,
+				'outbound_request_key' => 'mycelium-ai-reply:' . $message_id,
+				'outbound_claim_option' => self::outbound_claim_option( $config['ai_sender_user_id'], $validated['thread_id'], 'mycelium-ai-reply:' . $message_id ),
+			) );
+			if ( is_wp_error( $state ) ) {
+				return $state;
+			}
+		}
+
+		// Fluent membership can change during the model call; close that TOCTOU
+		// immediately before posting into the native thread.
+		$current_config = FluentMessagingAiSettings::get();
+		if ( ! $current_config['enabled'] || $current_config !== $config ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'pre_send_config_changed' );
+		}
+		if ( is_wp_error( $this->agent( $config['agent_slug'] ) ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'pre_send_agent_changed' );
+		}
+		$validated = $this->validate_invariant( $message_id, $config, $state );
+		if ( is_wp_error( $validated ) ) {
+			return $this->terminal( $message_id, $state, 'rejected', 'pre_send_' . $validated->get_error_code() );
+		}
+		return $this->deliver( $message_id, $state, $validated, $config );
+	}
+
+	/** Execute the one registered outbound write under the AI principal. */
+	private function deliver( $message_id, array $state, array $validated, array $config ) {
+		$ability = function_exists( 'wp_get_ability' ) ? wp_get_ability( 'fluent-messaging/send-message' ) : null;
+		if ( ! is_object( $ability ) || ! is_callable( array( $ability, 'execute' ) ) ) {
+			return $this->terminal( $message_id, $state, 'reconciliation-required', 'send_ability_unavailable' );
+		}
+		$principals = new RunPrincipals( $validated['member_user_id'], $config['ai_sender_user_id'], true );
+		$previous   = (int) get_current_user_id();
+		try {
+			wp_set_current_user( $config['ai_sender_user_id'] );
+			if ( $config['ai_sender_user_id'] !== (int) get_current_user_id() ) {
+				return $this->terminal( $message_id, $state, 'rejected', 'sender_switch_failed' );
+			}
+			$current_config = FluentMessagingAiSettings::get();
+			if ( ! $current_config['enabled'] || $current_config !== $config || is_wp_error( $this->agent( $config['agent_slug'] ) ) ) {
+				return $this->terminal( $message_id, $state, 'rejected', 'final_config_or_agent_changed' );
+			}
+			$final_invariant = $this->validate_invariant( $message_id, $config, $state );
+			if ( is_wp_error( $final_invariant ) ) {
+				return $this->terminal( $message_id, $state, 'rejected', 'final_' . $final_invariant->get_error_code() );
+			}
+			$validated = $final_invariant;
+			PrincipalRuntime::enter( $principals );
+			try {
+				$sent = $ability->execute( array(
+					'thread_id'  => $validated['thread_id'],
+					'text'       => (string) $state['answer'],
+					'request_key'=> (string) $state['outbound_request_key'],
+				) );
+			} finally {
+				PrincipalRuntime::leave();
+			}
+		} finally {
+			wp_set_current_user( $previous );
+		}
+
+		if ( is_wp_error( $sent ) ) {
+			$unsafe = in_array( $sent->get_error_code(), array( 'message_state_unknown', 'request_in_progress', 'idempotency_conflict' ), true );
+			return $unsafe
+				? $this->terminal( $message_id, $state, 'reconciliation-required', $sent->get_error_code() )
+				: $this->retry_or_reconcile( $message_id, $state, $sent );
+		}
+		if ( ! is_array( $sent ) || self::raw_id( $sent['message_id'] ?? 0 ) < 1 ) {
+			return $this->terminal( $message_id, $state, 'reconciliation-required', 'outbound_result_unknown' );
+		}
+
+		$completed = $this->transition( $message_id, $state, 'sent', array(
+			'answer'              => '',
+			'outbound_message_id' => (int) $sent['message_id'],
+			'delivery_state'      => (string) ( $sent['delivery_state'] ?? '' ),
+			'warnings'            => array_values( array_map( 'strval', is_array( $sent['warnings'] ?? null ) ? $sent['warnings'] : array() ) ),
+			'completed_at'        => time(),
+		) );
+		if ( is_wp_error( $completed ) ) {
+			return $completed;
+		}
+		$this->record_session_result( $completed );
+		return $completed;
+	}
+
+	/** Keep the deterministic session handle correlated without storing message text. */
+	private function record_session_result( array $state ) {
+		$session_id = self::raw_id( $state['chat_session_id'] ?? 0 );
+		if ( $session_id < 1 ) {
+			return;
+		}
+		$session = Document::find( $session_id );
+		if ( ! is_object( $session ) || ChatSession::DOC_TYPE !== (string) ( $session->doc_type ?? '' ) ) {
+			return;
+		}
+		$meta = (array) ( $session->metadata ?? array() );
+		$meta['last_inbound_message_id']  = (int) ( $state['inbound_message_id'] ?? 0 );
+		$meta['last_outbound_message_id'] = (int) ( $state['outbound_message_id'] ?? 0 );
+		$meta['last_transcript_id']       = isset( $state['transcript_id'] ) ? (int) $state['transcript_id'] : null;
+		$meta['turn_count']               = (int) ( $meta['turn_count'] ?? 0 ) + 1;
+		Document::update(
+			$session_id,
+			array( 'metadata' => $meta, 'change_summary' => 'Recorded authenticated Fluent Messaging turn.' ),
+			false,
+			(int) $session->version
+		);
+	}
+
+	/** Reload and prove the exact private 1:1 member/AI invariant. */
+	private function validate_invariant( $message_id, array $config, array $expected = array() ) {
+		$message = $this->message( $message_id );
+		if ( ! is_object( $message ) ) {
+			return new \WP_Error( 'message_not_found', 'Message not found.' );
+		}
+		$thread_id = self::raw_id( $message->thread_id ?? null );
+		$member_id = self::raw_id( $message->user_id ?? null );
+		if ( $thread_id < 1 || $member_id < 1 || $member_id === $config['ai_sender_user_id'] ) {
+			return new \WP_Error( 'invalid_inbound_identity', 'Inbound identity is invalid.' );
+		}
+		if ( ! empty( $expected ) && ( $thread_id !== (int) ( $expected['thread_id'] ?? 0 )
+			|| $member_id !== (int) ( $expected['captured_author_id'] ?? $expected['member_user_id'] ?? 0 ) ) ) {
+			return new \WP_Error( 'message_binding_changed', 'Inbound message no longer matches its immutable captured member/thread binding.' );
+		}
+		$text   = $message->text ?? null;
+		$length = is_string( $text ) ? ( function_exists( 'mb_strlen' ) ? mb_strlen( $text, 'UTF-8' ) : strlen( $text ) ) : 0;
+		if ( ! is_string( $text ) || '' === trim( $text ) || $length > 5000 ) {
+			return new \WP_Error( 'message_text_invalid', 'Inbound message text is outside the supported bounds.' );
+		}
+		try {
+			$thread = wpFluent()->table( 'fcom_chat_threads' )->where( 'id', $thread_id )->first();
+			$pivots = wpFluent()->table( 'fcom_chat_thread_users' )->where( 'thread_id', $thread_id )->where( 'status', 'active' )->get();
+		} catch ( \Throwable $throwable ) {
+			return new \WP_Error( 'messaging_lookup_failed', 'Fluent Messaging lookup failed.' );
+		}
+		if ( ! is_object( $thread ) || $thread_id !== self::raw_id( $thread->id ?? null )
+			|| 'active' !== (string) ( $thread->status ?? '' ) || null !== ( $thread->space_id ?? null ) ) {
+			return new \WP_Error( 'thread_not_private', 'Thread is not an active private thread.' );
+		}
+		$pivots = is_array( $pivots ) ? $pivots : ( $pivots instanceof \Traversable ? iterator_to_array( $pivots ) : array() );
+		$ids = array_map( static function ( $pivot ) { return self::raw_id( is_object( $pivot ) ? ( $pivot->user_id ?? null ) : null ); }, $pivots );
+		$unique = array_values( array_unique( $ids ) );
+		sort( $unique );
+		$expected = array( $member_id, $config['ai_sender_user_id'] );
+		sort( $expected );
+		if ( 2 !== count( $pivots ) || $ids !== array_filter( $ids ) || $unique !== $expected ) {
+			return new \WP_Error( 'thread_participants_invalid', 'Thread participants are not the exact configured member and AI sender.' );
+		}
+		if ( ! $this->active_member( $member_id ) || ! $this->active_member( $config['ai_sender_user_id'] ) ) {
+			return new \WP_Error( 'participant_inactive', 'A thread participant is inactive.' );
+		}
+		return array( 'message' => $message, 'thread_id' => $thread_id, 'member_user_id' => $member_id );
+	}
+
+	/** Load and strictly validate the dedicated active member agent. */
+	private function agent( $slug ) {
+		if ( '' === (string) $slug || ! isset( $GLOBALS['wpdb'] ) || ! is_object( $GLOBALS['wpdb'] ) ) {
+			return new \WP_Error( 'agent_not_active', 'Configured member agent is not active.' );
+		}
+		try {
+			$doc = Document::find_by_slug( Agent::DOC_TYPE, (string) $slug );
+		} catch ( \Throwable $throwable ) {
+			return new \WP_Error( 'agent_not_active', 'Configured member agent is not active.' );
+		}
+		if ( ! is_object( $doc ) || 'active' !== (string) ( $doc->status ?? '' ) || ! is_array( $doc->metadata ?? null ) ) {
+			return new \WP_Error( 'agent_not_active', 'Configured member agent is not active.' );
+		}
+		$meta = $doc->metadata;
+		$expected = array_keys( SelfDataPolicy::ABILITIES );
+		$allowed  = is_array( $meta['allowed_abilities'] ?? null ) ? array_values( array_map( 'strval', $meta['allowed_abilities'] ) ) : array();
+		$resolved = is_array( $meta['resolved_scope'] ?? null ) ? array_values( array_map( 'strval', $meta['resolved_scope'] ) ) : array();
+		sort( $expected ); sort( $allowed ); sort( $resolved );
+		$valid = (string) ( $meta['name'] ?? '' ) === (string) $slug
+			&& array( 'member' ) === array_values( $meta['surfaces'] ?? array() )
+			&& 'read-only' === (string) ( $meta['approval_policy'] ?? '' )
+			&& empty( $meta['denied_abilities'] ?? array() )
+			&& empty( $meta['unknown_abilities'] ?? array() )
+			&& $this->member_agent_budget_valid( $meta['budget'] ?? null )
+			&& $allowed === $expected && $resolved === $expected;
+		return $valid ? $doc : new \WP_Error( 'agent_contract_invalid', 'Configured member agent does not have the exact member/read-only/self-data contract.' );
+	}
+
+	/** Require an explicit, proportionate non-interactive member-run budget. */
+	private function member_agent_budget_valid( $budget ) {
+		if ( ! is_array( $budget ) ) { return false; }
+		$turns = $budget['max_turns'] ?? null;
+		$tools = $budget['max_tool_calls'] ?? null;
+		$wall  = $budget['max_wall_seconds'] ?? null;
+		return is_int( $turns ) && $turns >= 1 && $turns <= 10
+			&& is_int( $tools ) && $tools >= 0 && $tools <= 20
+			&& ( is_int( $wall ) || is_float( $wall ) ) && $wall >= 1 && $wall <= 300;
+	}
+
+	/** Create or resume one deterministic bridge session for the Fluent thread. */
+	private function session( $thread_id, $member_id, array $config ) {
+		$slug = 'fluent-messaging-thread-' . (int) $thread_id;
+		$doc  = Document::find_by_slug( ChatSession::DOC_TYPE, $slug );
+		if ( ! $doc ) {
+			$doc = Document::create( array(
+				'doc_type' => ChatSession::DOC_TYPE,
+				'slug'     => $slug,
+				'title'    => 'Fluent Messaging member session ' . (int) $thread_id,
+				'excerpt'  => 'Authenticated member-to-AI Fluent Messaging session.',
+				'content'  => "# Fluent Messaging member session\n",
+				'status'   => 'active',
+				'source'   => 'system',
+				'metadata' => array(
+					'surface'           => 'member',
+					'thread_id'         => (int) $thread_id,
+					'member_user_id'    => (int) $member_id,
+					'ai_sender_user_id' => (int) $config['ai_sender_user_id'],
+					'agent_slug'        => (string) $config['agent_slug'],
+					'engine_session'    => 'fm_' . substr( hash( 'sha256', (string) $thread_id ), 0, 60 ),
+					'status'            => ChatSession::STATUS_OPEN,
+					'turn_count'        => 0,
+				),
+			) );
+			if ( is_wp_error( $doc ) ) {
+				$winner = Document::find_by_slug( ChatSession::DOC_TYPE, $slug );
+				if ( ! $winner ) {
+					return $doc;
+				}
+				$doc = $winner;
+			}
+		}
+		$meta = (array) ( $doc->metadata ?? array() );
+		$valid = 'active' === (string) ( $doc->status ?? '' )
+			&& 'member' === (string) ( $meta['surface'] ?? '' )
+			&& (int) $thread_id === (int) ( $meta['thread_id'] ?? 0 )
+			&& (int) $member_id === (int) ( $meta['member_user_id'] ?? 0 )
+			&& (int) $config['ai_sender_user_id'] === (int) ( $meta['ai_sender_user_id'] ?? 0 )
+			&& (string) $config['agent_slug'] === (string) ( $meta['agent_slug'] ?? '' );
+		return $valid ? $doc : new \WP_Error( 'bridge_session_mismatch', 'Existing bridge session does not match the current principals and agent.' );
+	}
+
+	/** @return object|null */
+	private function message( $message_id ) {
+		try {
+			$message = function_exists( 'wpFluent' ) ? wpFluent()->table( 'fcom_chat_messages' )->where( 'id', (int) $message_id )->first() : null;
+			return is_object( $message ) && (int) $message_id === self::raw_id( $message->id ?? null ) ? $message : null;
+		} catch ( \Throwable $throwable ) {
+			return null;
+		}
+	}
+
+	/** @return bool */
+	private function active_member( $user_id ) {
+		$user = function_exists( 'get_userdata' ) ? get_userdata( $user_id ) : null;
+		if ( ! is_object( $user ) || (int) $user_id !== self::raw_id( $user->ID ?? null ) || ! class_exists( '\\FluentCommunity\\App\\Models\\XProfile' ) ) {
+			return false;
+		}
+		try {
+			$profile = \FluentCommunity\App\Models\XProfile::where( 'user_id', (int) $user_id )->first();
+			return is_object( $profile )
+				&& (int) $user_id === self::raw_id( $profile->user_id ?? null )
+				&& 'active' === (string) ( $profile->status ?? '' );
+		} catch ( \Throwable $throwable ) {
+			return false;
+		}
+	}
+
+	/** Persist a safe failure and schedule the same message ID again when bounded. */
+	private function retry_or_reconcile( $message_id, array $state, \WP_Error $error ) {
+		$current = self::state( $message_id );
+		if ( is_array( $current ) ) {
+			if ( in_array( (string) ( $current['state'] ?? '' ), array( 'sent', 'ignored', 'rejected', 'reconciliation-required' ), true ) ) {
+				return $current;
+			}
+			$state = $current;
+		}
+		$state['retry_count'] = (int) ( $state['retry_count'] ?? 0 ) + 1;
+		$unsafe = in_array( $error->get_error_code(), array(
+			'message_state_unknown', 'request_in_progress', 'idempotency_conflict',
+			'mycelium_chat_lease_release_error', 'document_transaction_commit_failed',
+		), true );
+		if ( $unsafe || $state['retry_count'] >= self::MAX_ATTEMPTS ) {
+			return $this->terminal( $message_id, $state, 'reconciliation-required', $error->get_error_code() );
+		}
+		$next = $this->transition( $message_id, $state, 'failed-retryable', array( 'error_code' => $error->get_error_code() ) );
+		if ( is_wp_error( $next ) ) {
+			return $next;
+		}
+		$scheduled = $this->schedule( $message_id, self::RETRY_DELAY );
+		return is_wp_error( $scheduled )
+			? $this->terminal( $message_id, $next, 'reconciliation-required', 'retry_schedule_failed' )
+			: $next;
+	}
+
+	private function terminal( $message_id, array $state, $target, $reason ) {
+		return $this->transition( $message_id, $state, $target, array( 'error_code' => (string) $reason, 'answer' => '' ) );
+	}
+
+	/** Durable transition with read-back verification. */
+	private function transition( $message_id, array $state, $target, array $extra = array() ) {
+		$current  = self::state( $message_id );
+		$terminal = array( 'sent', 'ignored', 'rejected', 'reconciliation-required' );
+		if ( is_array( $current ) && in_array( (string) ( $current['state'] ?? '' ), $terminal, true )
+			&& (string) ( $current['state'] ?? '' ) !== (string) $target ) {
+			return $current;
+		}
+		$base = is_array( $current ) ? array_merge( $state, $current ) : $state;
+		$next = array_merge( $base, $extra, array( 'state' => (string) $target, 'updated_at' => time() ) );
+		$option = self::state_option( $message_id );
+		if ( ! function_exists( 'update_option' ) || ! update_option( $option, $next, false ) ) {
+			$stored = self::state( $message_id );
+			if ( $stored !== $next ) {
+				return new \WP_Error( 'mycelium_member_messaging_state_unknown', 'Bridge state persistence could not be confirmed.', array( 'operation_may_have_completed' => true ) );
+			}
+		}
+		return $next;
+	}
+
+	/** @return true|\WP_Error */
+	private function schedule( $message_id, $delay ) {
+		if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+			return new \WP_Error( 'cron_unavailable', 'Single-event scheduling is unavailable.' );
+		}
+		$result = wp_schedule_single_event( time() + max( 1, (int) $delay ), self::CRON_HOOK, array( (int) $message_id ), true );
+		return is_wp_error( $result ) || false === $result ? ( is_wp_error( $result ) ? $result : new \WP_Error( 'cron_schedule_failed', 'Bridge event could not be scheduled.' ) ) : true;
+	}
+
+	/** @return ProviderSeam */
+	private function provider( array $agent ) {
+		return $this->provider instanceof ProviderSeam ? $this->provider : WpAiClientProvider::from_site_settings( 'wp-ai-client', $agent );
+	}
+
+	/** @param mixed $value @return int */
+	private static function raw_id( $value ) {
+		if ( is_int( $value ) ) { return $value > 0 ? $value : 0; }
+		if ( is_string( $value ) && preg_match( '/\A[1-9][0-9]*\z/', $value ) ) {
+			$id = (int) $value;
+			return $id > 0 && (string) $id === $value ? $id : 0;
+		}
+		return 0;
+	}
+
+	/** @return string */
+	private static function state_option( $message_id ) {
+		return FluentMessagingAiSettings::STATE_PREFIX . hash( 'sha256', 'message:' . (int) $message_id );
+	}
+
+	/** Config identity captured with the inbound event; no secrets are present. */
+	private static function config_fingerprint( array $config ) {
+		return hash( 'sha256', (int) ( $config['ai_sender_user_id'] ?? 0 ) . '|' . (string) ( $config['agent_slug'] ?? '' ) );
+	}
+
+	/** Mirror #60's documented request-claim naming so completed claims can age out. */
+	private static function outbound_claim_option( $sender_id, $thread_id, $request_key ) {
+		$fingerprint = hash( 'sha256', 'send-message|' . (int) $sender_id . '|' . (int) $thread_id . '|' . (string) $request_key );
+		return 'mycelium_fm_request_' . $fingerprint;
+	}
+
+	/** @return array|null */
+	public static function state( $message_id ) {
+		$value = function_exists( 'get_option' ) ? get_option( self::state_option( $message_id ), null ) : null;
+		return is_array( $value ) ? $value : null;
+	}
+}

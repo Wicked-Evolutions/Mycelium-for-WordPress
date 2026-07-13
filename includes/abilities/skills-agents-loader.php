@@ -65,5 +65,8 @@ if ( ! function_exists( 'mycelium_load_skills_agents_abilities' ) ) {
 		// `settings` module/category; requires agents-abilities.php's
 		// mycelium_agent_find() to already be defined (required above).
 		require_once $dir . 'model-settings-abilities.php';
+		// Issue #62 — disabled-by-default authenticated Fluent Messaging bridge
+		// configuration and safe manual retry, in the existing settings category.
+		require_once $dir . 'member-messaging-settings-abilities.php';
 	}
 }

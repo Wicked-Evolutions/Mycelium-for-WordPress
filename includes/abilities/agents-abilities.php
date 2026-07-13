@@ -185,7 +185,7 @@ add_action(
 						'surfaces'          => array(
 							'type'        => 'array',
 							'items'       => array( 'type' => 'string' ),
-							'description' => 'admin | frontend | mcp.',
+							'description' => 'admin | frontend | member | mcp.',
 						),
 						'max_turns'         => array( 'type' => 'integer', 'description' => 'Budget placeholder — max turns (enforcement is Arc 3).' ),
 						'max_cost'          => array( 'type' => 'number', 'description' => 'Budget placeholder — max cost (enforcement is Arc 3).' ),

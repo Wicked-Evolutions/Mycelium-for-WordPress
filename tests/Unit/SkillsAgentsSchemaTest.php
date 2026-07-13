@@ -29,7 +29,7 @@ class SkillsAgentsSchemaTest extends TestCase {
 		return 0 === $rc && ! empty( $out );
 	}
 
-	public function test_thirty_five_native_abilities_emit() {
+	public function test_thirty_eight_native_abilities_emit() {
 		$json = shell_exec( 'php ' . escapeshellarg( $this->repo_root() . '/tests/tools/dump-skills-agents.php' ) );
 		$data = json_decode( (string) $json, true );
 
@@ -38,8 +38,9 @@ class SkillsAgentsSchemaTest extends TestCase {
 		// the Stage B2 stitch adds 3 more settings/* (get-models,
 		// set-default-model, set-agent-model):
 		// Stage C7 adds abilities/* (2):
-		// 8 skills/* + 6 agents/* + 2 abilities/* + 4 approvals/* + 6 jobs/* + 4 chat/* + 5 settings/* = 35.
-		$this->assertCount( 35, $data['abilities'] ?? array(), '8 skills + 6 agents + 2 abilities + 4 approvals + 6 jobs + 4 chat + 5 settings = 35.' );
+		// Issue #62 adds 3 authenticated member-messaging settings abilities.
+		// 8 skills + 6 agents + 2 abilities + 4 approvals + 6 jobs + 4 chat + 8 settings = 38.
+		$this->assertCount( 38, $data['abilities'] ?? array() );
 
 		$slugs = array_map( static fn( $a ) => $a['slug'], $data['abilities'] );
 		foreach ( $slugs as $slug ) {
@@ -58,8 +59,10 @@ class SkillsAgentsSchemaTest extends TestCase {
 				'mycelium/approvals-grant', 'mycelium/approvals-list', 'mycelium/approvals-respond', 'mycelium/approvals-revoke',
 				'mycelium/chat-close-session', 'mycelium/chat-get-transcript', 'mycelium/chat-send-turn', 'mycelium/chat-start-session',
 				'mycelium/jobs-create', 'mycelium/jobs-delete', 'mycelium/jobs-get', 'mycelium/jobs-list', 'mycelium/jobs-run-now', 'mycelium/jobs-update',
-				'mycelium/settings-get-models', 'mycelium/settings-get-provider-config',
-				'mycelium/settings-set-agent-model', 'mycelium/settings-set-default-model', 'mycelium/settings-set-provider-key',
+				'mycelium/settings-get-member-messaging', 'mycelium/settings-get-models', 'mycelium/settings-get-provider-config',
+				'mycelium/settings-retry-member-message',
+				'mycelium/settings-set-agent-model', 'mycelium/settings-set-default-model',
+				'mycelium/settings-set-member-messaging', 'mycelium/settings-set-provider-key',
 				'mycelium/skills-archive', 'mycelium/skills-create', 'mycelium/skills-export', 'mycelium/skills-get',
 				'mycelium/skills-import', 'mycelium/skills-list', 'mycelium/skills-resolve', 'mycelium/skills-update',
 			),
@@ -147,8 +150,9 @@ class SkillsAgentsSchemaTest extends TestCase {
 		// each ALSO born enriched with full input AND output schemas: +3 inputs
 		// +3 outputs = +6. 43 + 6 = 49. Stage C7 adds abilities/search and
 		// abilities/call, both born enriched with input AND output schemas: +4.
-		// 49 + 4 = 53.
-		$this->assertStringContainsString( 'schemas found: 53', $joined );
+		// 49 + 4 = 53. Issue #62 adds three settings abilities, each born with
+		// input and output schemas: +6 = 59 schemas across 38 abilities.
+		$this->assertStringContainsString( 'schemas found: 59', $joined );
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {

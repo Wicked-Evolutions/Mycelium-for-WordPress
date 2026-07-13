@@ -46,12 +46,14 @@ function wp_abilities_settings_option_access_policy( $option_name, $delete_prote
 		'mcp_adapter_ability_settings',
 		'mcp_adapter_settings',
 		'mycelium_mcp_connection_enabled',
+		'mycelium_fm_ai_config',
 	);
 
 	$control_plane_prefixes = array(
 		'abilities_mcp_',
 		'abilities_oauth_',
 		'mcp_adapter_',
+		'mycelium_fm_ai_',
 	);
 
 	if ( in_array( $name, $credential_options, true ) ) {

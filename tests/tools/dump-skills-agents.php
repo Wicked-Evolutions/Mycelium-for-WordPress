@@ -3,7 +3,8 @@
  * Dump the emitted Mycelium-native ability registrations to a snapshot.
  *
  * Boots the Mycelium-native ability files (skills, agents, abilities, approvals,
- * jobs, chat, provider settings, and model settings) through the kernel
+ * jobs, chat, provider settings, model settings, and member messaging settings)
+ * through the kernel
  * Core\Registrar (no sibling guard, no permission store — the Registrar's
  * allow-all fake applies), then projects the registered abilities into the
  * contracts-harness snapshot shape:
@@ -75,6 +76,8 @@ require_once MYCELIUM_PATH . 'includes/abilities/provider-settings-abilities.php
 // set-agent-model. Requires agents-abilities.php's mycelium_agent_find() to
 // already be defined (required above).
 require_once MYCELIUM_PATH . 'includes/abilities/model-settings-abilities.php';
+// Issue #62 — the authenticated member messaging configuration/retry surface.
+require_once MYCELIUM_PATH . 'includes/abilities/member-messaging-settings-abilities.php';
 
 do_action( 'wp_abilities_api_init' );
 

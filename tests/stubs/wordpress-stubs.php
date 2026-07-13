@@ -80,6 +80,14 @@ if ( ! function_exists( 'wp_parse_args' ) ) {
 // In-memory option store.
 $_wp_options_store = array();
 
+if ( ! function_exists( 'maybe_unserialize' ) ) {
+	function maybe_unserialize( $value ) {
+		if ( ! is_string( $value ) ) { return $value; }
+		$decoded = @unserialize( $value, array( 'allowed_classes' => false ) );
+		return false !== $decoded || 'b:0;' === $value ? $decoded : $value;
+	}
+}
+
 if ( ! function_exists( 'get_option' ) ) {
 	function get_option( $option, $default = false ) {
 		global $_wp_options_store;
@@ -298,6 +306,9 @@ if ( ! function_exists( 'wp_set_current_user' ) ) {
 		$id = (int) $id;
 		$GLOBALS['_test_current_user_id'] = $id;
 		$GLOBALS['_test_set_current_users'][] = $id;
+		if ( function_exists( 'do_action' ) ) {
+			do_action( 'set_current_user' );
+		}
 		return $GLOBALS['wp_test_users'][ $id ] ?? (object) array( 'ID' => 0 );
 	}
 }
@@ -663,6 +674,23 @@ if ( ! function_exists( 'wp_schedule_event' ) ) {
 		$GLOBALS['wp_test_cron'][ $hook . ':' . md5( serialize( $args ) ) ] = array(
 			'timestamp'  => (int) $timestamp,
 			'recurrence' => (string) $recurrence,
+			'hook'       => (string) $hook,
+			'args'       => $args,
+		);
+		return true;
+	}
+}
+
+if ( ! function_exists( 'wp_schedule_single_event' ) ) {
+	function wp_schedule_single_event( $timestamp, $hook, $args = array(), $wp_error = false ) {
+		$GLOBALS['wp_test_cron'] = $GLOBALS['wp_test_cron'] ?? array();
+		$key = $hook . ':' . md5( serialize( $args ) );
+		if ( isset( $GLOBALS['wp_test_cron'][ $key ] ) ) {
+			return $wp_error ? new WP_Error( 'duplicate_event', 'An identical event is already scheduled.' ) : false;
+		}
+		$GLOBALS['wp_test_cron'][ $key ] = array(
+			'timestamp'  => (int) $timestamp,
+			'recurrence' => false,
 			'hook'       => (string) $hook,
 			'args'       => $args,
 		);
