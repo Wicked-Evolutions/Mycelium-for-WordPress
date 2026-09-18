@@ -44,6 +44,13 @@ J directs product strategy, resolves material choices, and controls merge and re
 
 The main session is the Principal Development Orchestrator. It retains accountability for founder-intent synthesis, scope, architecture, delegation, integration, evidence quality, independent-review gates, repository/Obsidian coherence, and final accuracy.
 
+The project default is `gpt-6-astra` with `high` effort for the principal. Use
+`xhigh` only for a named unresolved architecture or security/contract decision;
+do not default to `ultra`. The independent reviewer uses Astra/high, scoped
+implementation and testing use Terra/high, and bounded research/exploration use
+Luna/medium. Explicit session settings may override project defaults; a config
+edit does not prove that an existing session changed model or effort.
+
 Delegate bounded work to project roles in `.codex/agents/`:
 
 - `mycelium_wp_product_researcher`: read-only product, WordPress, Fluent, and source synthesis.
@@ -53,6 +60,14 @@ Delegate bounded work to project roles in `.codex/agents/`:
 - `mycelium_wp_adversarial_reviewer`: independent alignment, correctness, security, and compatibility review.
 
 Delegate only concrete tasks with explicit inputs, ownership, output, and verification expectations. Parallelize independent read-only work. Parallel writers require disjoint ownership or separate worktrees. The principal reviews every worker result against primary evidence.
+
+Use only the roles a task needs. Ordinary work normally needs one implementer
+and one independent review pass; add a separate test engineer when test design
+or verification is substantial. At most two implementation lanes should run
+concurrently in the admin sprint, and only with disjoint files. Do not create a
+second research, reviewer, or coordination layer without a concrete unanswered
+question. A short canary applies to a newly selected or previously failing
+required lane, not to every repeated task in a working lane.
 
 Presence of a TOML file proves configuration intent only. Report configured, installed, available, invoked, effective, degraded, and substituted states separately.
 
@@ -122,15 +137,22 @@ python3 contracts/bin/run-all.py
 python3 contracts/tests/redgreen.py
 ```
 
-When frontend or dependency integrity is affected:
+When frontend behavior or assets are affected:
 
 ```bash
-bin/validate-composer.sh
-composer audit --locked
 pnpm --dir kl-admin test
 pnpm --dir kl-admin notices:verify
 pnpm --dir kl-admin verify:build
 ```
+
+Run `bin/validate-composer.sh` and `composer audit --locked` when Composer
+dependencies or PHP packaging integrity are affected, not for CSS-only changes.
+Docs/model-mapping-only work needs config parsing, diff checks and relevant
+worker verification, not the plugin's full runtime suites. Every behavioral PR
+still receives independent review; deeper adversarial analysis is required for
+permissions, persisted data, APIs, security and preserved contracts. Run full
+integration/contract/package gates on the combined product candidate and repeat
+them only after a relevant change or a discovered failure.
 
 When package or release behavior is affected:
 
