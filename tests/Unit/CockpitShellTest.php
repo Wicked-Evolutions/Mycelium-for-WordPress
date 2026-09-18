@@ -17,18 +17,244 @@
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\Mycelium\Admin\CockpitShell;
 use WickedEvolutions\Mycelium\Admin\LegacyMenuRedirector;
+use WickedEvolutions\Mycelium\Admin\NoticeIsolation;
+use WickedEvolutions\Mycelium\Core\SiblingGuard;
 
 class CockpitShellTest extends TestCase {
 
 	protected function setUp(): void {
 		$_GET                                 = array();
+		$GLOBALS['_wp_options_store']          = array();
 		$GLOBALS['wp_test_menu_pages']        = array();
 		$GLOBALS['wp_test_submenu_pages']     = array();
 		$GLOBALS['wp_test_redirect']          = null;
 		$GLOBALS['wp_test_is_network_admin']  = false;
 		$GLOBALS['wp_test_admin_url']         = 'https://example.com/wp-admin/';
 		$GLOBALS['wp_test_network_admin_url'] = 'https://example.com/wp-admin/network/';
+		$GLOBALS['wp_test_current_screen']    = null;
 		unset( $GLOBALS['_test_user_caps'] );
+	}
+
+	// ── Notice isolation (#77) ───────────────────────────────────────────
+
+	/** @dataProvider owned_screen_slugs */
+	public function test_owned_screen_predicate_accepts_registered_cockpit_screens( string $slug ): void {
+		CockpitShell::add_menu();
+		$_GET = array( 'page' => $slug );
+		$this->set_current_screen_for_slug( $slug );
+		$this->assertTrue( NoticeIsolation::is_owned_screen() );
+	}
+
+	/** @return array<string,array{string}> */
+	public static function owned_screen_slugs(): array {
+		return array(
+			'abilities' => array( 'mycelium' ),
+			'knowledge' => array( 'mycelium-knowledge' ),
+			'adapter'   => array( 'mcp-adapter' ),
+		);
+	}
+
+	/** @dataProvider unrelated_screen_requests */
+	public function test_owned_screen_predicate_rejects_unrelated_or_malformed_requests( array $request ): void {
+		CockpitShell::add_menu();
+		$_GET = $request;
+		$this->set_current_screen_for_slug( CockpitShell::PAGE_SLUG );
+		$this->assertFalse( NoticeIsolation::is_owned_screen() );
+	}
+
+	/** @return array<string,array{array<string,mixed>}> */
+	public static function unrelated_screen_requests(): array {
+		return array(
+			'other-admin-page' => array( array( 'page' => 'plugins' ) ),
+			'prefix-lookalike' => array( array( 'page' => 'mycelium-tools' ) ),
+			'punctuated-lookalike' => array( array( 'page' => 'mycelium!' ) ),
+			'case-lookalike' => array( array( 'page' => 'MYCELIUM' ) ),
+			'knowledge-lookalike' => array( array( 'page' => 'mycelium-knowledge!' ) ),
+			'no-page'          => array( array() ),
+			'array-page'       => array( array( 'page' => array( 'mycelium' ) ) ),
+		);
+	}
+
+	public function test_owned_screen_predicate_rejects_registered_lookalike_page(): void {
+		CockpitShell::add_menu();
+		$lookalike_hook = add_menu_page( 'Lookalike', 'Lookalike', 'manage_options', 'my.celium' );
+		$_GET           = array( 'page' => 'my.celium' );
+		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => $lookalike_hook );
+
+		$this->assertFalse( NoticeIsolation::is_owned_screen() );
+	}
+
+	public function test_owned_screen_predicate_rejects_missing_or_mismatched_resolved_screen(): void {
+		CockpitShell::add_menu();
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+
+		$this->assertFalse( NoticeIsolation::is_owned_screen(), 'A page query alone is not ownership.' );
+
+		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => $this->registered_hook_for_slug( CockpitShell::SUBPAGE_ADAPTER ) );
+		$this->assertFalse( NoticeIsolation::is_owned_screen(), 'The resolved screen must match the requested registered page.' );
+	}
+
+	public function test_owned_screen_predicate_accepts_all_registered_pages_in_site_and_network_admin(): void {
+		foreach ( array( false, true ) as $network_admin ) {
+			$GLOBALS['wp_test_is_network_admin'] = $network_admin;
+			$GLOBALS['wp_test_menu_pages']       = array();
+			$GLOBALS['wp_test_submenu_pages']    = array();
+			CockpitShell::add_menu();
+
+			foreach ( CockpitShell::subpage_slugs() as $slug ) {
+				$_GET = array( 'page' => $slug );
+				$this->set_current_screen_for_slug( $slug );
+				$this->assertTrue( NoticeIsolation::is_owned_screen(), sprintf( '%s should be owned in %s admin.', $slug, $network_admin ? 'network' : 'site' ) );
+			}
+		}
+	}
+
+	public function test_regular_admin_suppresses_all_and_regular_notices_before_output(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+		$hostile = '<script>external-notice</script>' . str_repeat( 'x', 20000 );
+		add_action( 'all_admin_notices', static function () use ( $hostile ): void { echo $hostile; } );
+		add_action( 'admin_notices', static function () use ( $hostile ): void { echo $hostile; } );
+		add_action( 'network_admin_notices', static function (): void { echo 'network-hook-remains-contextual'; } );
+
+		CockpitShell::register();
+		CockpitShell::add_menu();
+		$this->set_current_screen_for_slug( CockpitShell::PAGE_SLUG );
+		do_action( 'in_admin_header' );
+		ob_start();
+		do_action( 'all_admin_notices' );
+		do_action( 'admin_notices' );
+		$output = (string) ob_get_clean();
+
+		$this->assertSame( '', $output );
+		ob_start();
+		do_action( 'network_admin_notices' );
+		$this->assertSame( 'network-hook-remains-contextual', (string) ob_get_clean() );
+	}
+
+	public function test_network_admin_suppresses_all_and_network_notices_before_output(): void {
+		$GLOBALS['wp_test_is_network_admin'] = true;
+		$_GET = array( 'page' => CockpitShell::SUBPAGE_ADAPTER );
+		$hostile = '<img src=x onerror=alert(1)>' . str_repeat( 'x', 20000 );
+		add_action( 'all_admin_notices', static function () use ( $hostile ): void { echo $hostile; } );
+		add_action( 'network_admin_notices', static function () use ( $hostile ): void { echo $hostile; } );
+		add_action( 'admin_notices', static function (): void { echo 'admin-hook-remains-contextual'; } );
+
+		CockpitShell::register();
+		CockpitShell::add_menu();
+		$this->set_current_screen_for_slug( CockpitShell::SUBPAGE_ADAPTER );
+		do_action( 'in_admin_header' );
+		ob_start();
+		do_action( 'all_admin_notices' );
+		do_action( 'network_admin_notices' );
+		$output = (string) ob_get_clean();
+
+		$this->assertSame( '', $output );
+		ob_start();
+		do_action( 'admin_notices' );
+		$this->assertSame( 'admin-hook-remains-contextual', (string) ob_get_clean() );
+	}
+
+	public function test_unrelated_admin_page_keeps_existing_notices(): void {
+		$_GET = array( 'page' => 'plugins' );
+		add_action( 'all_admin_notices', static function (): void { echo 'external-all-notice'; } );
+		add_action( 'admin_notices', static function (): void { echo 'external-admin-notice'; } );
+
+		CockpitShell::register();
+		do_action( 'in_admin_header' );
+		ob_start();
+		do_action( 'all_admin_notices' );
+		do_action( 'admin_notices' );
+		$output = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'external-all-notice', $output );
+		$this->assertStringContainsString( 'external-admin-notice', $output );
+	}
+
+	public function test_owned_feedback_is_escaped_in_an_accessible_in_shell_region(): void {
+		NoticeIsolation::add_notice( 'Validation failed: <hostile-markup>', 'error' );
+
+		ob_start();
+		NoticeIsolation::render_owned_notice_region();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'class="mycelium-admin-notices"', $html );
+		$this->assertStringContainsString( 'role="status"', $html );
+		$this->assertStringContainsString( 'aria-live="polite"', $html );
+		$this->assertStringContainsString( 'notice-error inline', $html );
+		$this->assertStringContainsString( 'Validation failed: &lt;hostile-markup&gt;', $html );
+		$this->assertStringNotContainsString( '<hostile-markup>', $html );
+	}
+
+	public function test_existing_owned_settings_feedback_is_retained_in_the_controlled_region(): void {
+		ob_start();
+		NoticeIsolation::render_owned_notice_region(
+			static function (): void {
+				echo '<div class="notice notice-success"><p>License activated.</p></div>';
+			}
+		);
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'class="mycelium-admin-notices"', $html );
+		$this->assertStringContainsString( 'notice notice-success inline', $html );
+		$this->assertStringContainsString( 'License activated.', $html );
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_booted_sibling_guard_notice_is_preserved_inside_owned_region_and_outside_it(): void {
+		require_once dirname( __DIR__ ) . '/stubs/wordpress-stubs.php';
+		define( 'ABILITIES_FOR_AI_VERSION', '1.9.5' );
+
+		$guard = new SiblingGuard();
+		$guard->boot();
+		$this->assertFalse( $guard->should_register() );
+
+		// Simulate a Mycelium compatibility constant loaded after the real guard
+		// booted. The existing guard snapshot must remain the source of truth.
+		define( 'FLUENT_ABILITIES_VERSION', '1.2.0' );
+		$this->assertSame( array( 'Abilities for AI' ), $guard->active_siblings() );
+
+		CockpitShell::register( $guard );
+		CockpitShell::add_menu();
+
+		$_GET = array( 'page' => 'plugins' );
+		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => 'plugins' );
+		do_action( 'in_admin_header' );
+		ob_start();
+		do_action( 'admin_notices' );
+		$this->assertStringContainsString( 'Abilities for AI', (string) ob_get_clean() );
+
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+		$this->set_current_screen_for_slug( CockpitShell::PAGE_SLUG );
+		do_action( 'in_admin_header' );
+		ob_start();
+		do_action( 'admin_notices' );
+		$this->assertSame( '', (string) ob_get_clean() );
+
+		ob_start();
+		NoticeIsolation::render_owned_notice_region();
+		$owned_html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Abilities for AI', $owned_html );
+		$this->assertStringNotContainsString( 'Abilities for Fluent Plugins', $owned_html );
+		$this->assertStringContainsString( 'notice-warning inline', $owned_html );
+		$this->assertFalse( $guard->should_register() );
+	}
+
+	private function set_current_screen_for_slug( string $slug ): void {
+		$context_suffix = is_network_admin() ? '-network' : '';
+		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => $this->registered_hook_for_slug( $slug ) . $context_suffix );
+	}
+
+	private function registered_hook_for_slug( string $slug ): string {
+		foreach ( array_merge( $GLOBALS['wp_test_menu_pages'], $GLOBALS['wp_test_submenu_pages'] ) as $entry ) {
+			if ( $slug === $entry['menu_slug'] ) {
+				return $entry['hook_suffix'];
+			}
+		}
+
+		$this->fail( sprintf( 'No registered hook for %s.', $slug ) );
 	}
 
 	/** @return string[] submenu slugs currently registered. */
