@@ -9,10 +9,13 @@
 
 <script setup>
 import { ref, watch, onMounted } from 'vue'
+import { useRoute } from 'vue-router'
 import AppNav from './components/AppNav.vue'
 
 const STORAGE_KEY = 'abilities-kl-theme'
-const theme = ref(localStorage.getItem(STORAGE_KEY) || 'dark')
+const shellTheme = window.MyceliumAdminShellTheme
+const theme = ref(shellTheme?.read() || localStorage.getItem(STORAGE_KEY) || 'dark')
+const route = useRoute()
 
 function toggleTheme() {
   theme.value = theme.value === 'dark' ? 'light' : 'dark'
@@ -23,11 +26,42 @@ function applyTheme(val) {
   if (el) {
     el.classList.toggle('light-theme', val === 'light')
   }
-  localStorage.setItem(STORAGE_KEY, val)
+  const shell = el?.closest('.mycelium-admin-shell')
+  if (shellTheme) {
+    shellTheme.apply(shell, val)
+  } else {
+    if (shell) shell.dataset.theme = val
+    localStorage.setItem(STORAGE_KEY, val)
+  }
+}
+
+function primaryAreaForRoute(current) {
+  if (current.name === 'dashboard') return 'overview'
+  if (current.name === 'activity') return 'activity'
+  if (current.name === 'sessions' || current.name === 'observations') return 'activity'
+  return 'knowledge'
+}
+
+function applyPrimaryArea(current) {
+  const shell = document.getElementById('abilities-kl-app')?.closest('.mycelium-admin-shell')
+  if (!shell) return
+
+  const area = primaryAreaForRoute(current)
+  shell.querySelectorAll('[data-mycelium-area]').forEach((link) => {
+    if (link.dataset.myceliumArea === area) {
+      link.setAttribute('aria-current', 'page')
+    } else {
+      link.removeAttribute('aria-current')
+    }
+  })
 }
 
 watch(theme, applyTheme)
-onMounted(() => applyTheme(theme.value))
+watch(() => route.name, () => applyPrimaryArea(route))
+onMounted(() => {
+  applyTheme(theme.value)
+  applyPrimaryArea(route)
+})
 </script>
 
 <style>
@@ -120,105 +154,65 @@ onMounted(() => applyTheme(theme.value))
 
 /* ── Shell Layout ── */
 .kl-shell {
-  display: flex;
   min-height: 100vh;
 }
 
-/* ── Left Sidebar ── */
-.kl-sidebar {
-  width: var(--sidebar-width);
-  flex-shrink: 0;
+/* ── Knowledge contextual navigation ── */
+.kl-context-nav {
+  align-items: center;
   background: var(--bg-surface);
-  border-right: 1px solid var(--border-subtle);
-  position: fixed;
-  top: 32px; bottom: 0; left: 160px; /* WP admin bar (32px) + admin menu (160px) */
-  z-index: 50;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-}
-.kl-sidebar::-webkit-scrollbar { width: 3px; }
-.kl-sidebar::-webkit-scrollbar-track { background: transparent; }
-.kl-sidebar::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 2px; }
-
-.kl-sidebar-brand {
-  padding: 16px 16px 12px;
   border-bottom: 1px solid var(--border-subtle);
-}
-.kl-sidebar-brand h2 {
-  font-family: var(--font-display);
-  font-size: .75rem;
-  font-weight: 700;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-  margin-bottom: 2px;
-}
-.kl-sidebar-brand h1 {
-  font-family: var(--font-display);
-  font-size: 1rem;
-  font-weight: 800;
-  color: var(--text-primary);
-  letter-spacing: -0.01em;
-}
-.kl-sidebar-brand .dot {
-  display: inline-block;
-  width: 6px; height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  margin-right: 6px;
-  position: relative;
-  top: -1px;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  min-height: 48px;
+  padding: 0 var(--content-pad);
+  position: sticky;
+  top: 32px;
+  z-index: 40;
 }
 
-.kl-nav {
-  padding: 12px 8px;
-  flex: 1;
+.kl-context-nav-links,
+.kl-context-nav-tools {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
-.kl-nav-item {
+
+.kl-context-nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: var(--radius-md);
+  border-bottom: 2px solid transparent;
+  padding: 14px 10px 12px;
   font-family: var(--font-display);
   font-size: .8125rem;
   font-weight: 600;
   color: var(--text-secondary);
-  transition: color .15s, background .15s;
+  transition: color .15s, background .15s, border-color .15s;
   text-decoration: none;
-  margin-bottom: 2px;
 }
-.kl-nav-item:hover {
+
+.kl-context-nav-item:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
   opacity: 1;
 }
-.kl-nav-item.active {
-  color: var(--accent);
-  background: var(--accent-dim);
+
+.kl-context-nav-item[aria-current="page"] {
+  border-bottom-color: var(--accent);
+  color: var(--text-primary);
   opacity: 1;
 }
-.kl-nav-icon {
-  font-size: 1rem;
-  width: 20px;
-  text-align: center;
-  flex-shrink: 0;
-  opacity: .7;
-}
-.kl-nav-item.active .kl-nav-icon { opacity: 1; }
 
-.kl-sidebar-footer {
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-subtle);
-  font-family: var(--font-mono);
-  font-size: .6875rem;
-  color: var(--text-muted);
+.kl-context-nav-item:focus-visible,
+.kl-theme-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* ── Main Area ── */
 .kl-main {
-  margin-left: var(--sidebar-width);
   flex: 1;
   min-width: 0;
   display: flex;
@@ -234,8 +228,8 @@ onMounted(() => applyTheme(theme.value))
   gap: 16px;
   background: var(--bg-surface);
   position: sticky;
-  top: 32px; /* below WP admin bar */
-  z-index: 40;
+  top: 80px; /* below the WP bar and Knowledge contextual navigation */
+  z-index: 30;
 }
 .kl-page-title {
   font-family: var(--font-display);
@@ -367,7 +361,7 @@ onMounted(() => applyTheme(theme.value))
 #abilities-kl-app.light-theme .kl-publish-sidebar { box-shadow: -8px 0 32px rgba(0,0,0,.1); }
 
 /* Theme transition */
-#abilities-kl-app .kl-sidebar,
+#abilities-kl-app .kl-context-nav,
 #abilities-kl-app .kl-page-header,
 #abilities-kl-app .kl-stat-card,
 #abilities-kl-app .kl-feed-item,
@@ -991,9 +985,18 @@ table.kl-table .col-check input[type="checkbox"] {
   .kl-dashboard-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 768px) {
-  .kl-sidebar { display: none; }
-  .kl-main { margin-left: 0; }
+  .kl-context-nav { align-items: flex-start; padding: 8px var(--content-pad); }
+  .kl-context-nav-links { flex: 1; }
+  .kl-context-nav-item { padding: 9px 8px 7px; }
   .kl-publish-sidebar { width: 100%; }
   .kl-stats-grid { grid-template-columns: 1fr; }
+}
+
+/* A wrapping contextual nav has no stable height. Keep narrow headers in flow. */
+@media (max-width: 960px) {
+  .kl-context-nav,
+  .kl-page-header {
+    position: static;
+  }
 }
 </style>

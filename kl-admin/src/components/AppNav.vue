@@ -1,37 +1,30 @@
 <template>
-  <aside class="kl-sidebar">
-    <div class="kl-sidebar-brand">
-      <h2>Abilities for AI</h2>
-      <h1><span class="dot"></span>Knowledge Layer</h1>
-    </div>
-    <nav class="kl-nav">
+  <nav class="kl-context-nav" :aria-label="isActivity ? 'Activity navigation' : 'Knowledge navigation'">
+    <div class="kl-context-nav-links">
       <router-link
         v-for="item in navItems"
-        :key="item.to"
+        :key="item.label"
         :to="item.to"
-        class="kl-nav-item"
-        :class="{ active: isActive(item) }"
+        class="kl-context-nav-item"
+        :aria-current="isActive(item) ? 'page' : undefined"
       >
-        <span class="kl-nav-icon">{{ item.icon }}</span>
         {{ item.label }}
       </router-link>
-    </nav>
-    <div class="kl-theme-toggle">
+    </div>
+    <div class="kl-context-nav-tools">
       <button
         class="kl-theme-btn"
-        :class="{ active: theme === 'dark' }"
+        type="button"
         @click="$emit('toggle-theme')"
       >
         {{ theme === 'dark' ? '☀ Light' : '🌙 Dark' }}
       </button>
     </div>
-    <div class="kl-sidebar-footer">
-      v{{ version }}
-    </div>
-  </aside>
+  </nav>
 </template>
 
 <script setup>
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 
 defineProps({
@@ -41,18 +34,24 @@ defineProps({
 defineEmits(['toggle-theme'])
 
 const route = useRoute()
-const version = window.abilitiesKL?.version || '0.1.0'
-
-const navItems = [
-  { to: '/documents', label: 'Documents', icon: '◧', match: '/documents' },
-  { to: '/sessions', label: 'Sessions', icon: '▤', match: '/sessions' },
-  { to: '/activity', label: 'Activity', icon: '◷', match: '/activity' },
-  { to: '/observations', label: 'Observations', icon: '◉', match: '/observations' },
-  { to: '/tags', label: 'Tags', icon: '⬡', match: '/tags' },
-  { to: '/dashboard', label: 'Dashboard', icon: '◫', match: '/dashboard' },
+const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
+const knowledgeItems = [
+  { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && current.query.record_scope !== 'all') || current.name === 'document-detail' },
+  { to: { name: 'dashboard' }, label: 'About this site', active: (current) => current.name === 'dashboard' },
+  { to: { name: 'tags' }, label: 'Tags', active: (current) => current.name === 'tags' },
+  // Package C owns the records view. Until then this is the existing Documents
+  // view with an explicit, preserved query handoff rather than a fake screen.
+  { to: { name: 'documents', query: { record_scope: 'all' } }, label: 'All records', active: (current) => current.name === 'documents' && current.query.record_scope === 'all' },
 ]
 
+const activityItems = [
+  { to: { name: 'sessions' }, label: 'Sessions', active: (current) => current.name === 'sessions' },
+  { to: { name: 'observations' }, label: 'Findings', active: (current) => current.name === 'observations' },
+  { to: { name: 'activity' }, label: 'Events', active: (current) => current.name === 'activity' },
+]
+const navItems = computed(() => isActivity.value ? activityItems : knowledgeItems)
+
 function isActive(item) {
-  return route.path.startsWith(item.match)
+  return item.active(route)
 }
 </script>
