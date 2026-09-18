@@ -349,16 +349,17 @@ class CockpitShellTest extends TestCase {
 		$this->assertStringContainsString( 'data-theme="dark"', $html );
 	}
 
-	public function test_abilities_surface_renders_only_a_dashboard_mount_point(): void {
+	public function test_abilities_surface_preserves_legacy_mounts_while_delegating_to_the_scoped_renderer(): void {
 		ob_start();
 		CockpitShell::render_abilities_dashboard();
 		$html = (string) ob_get_clean();
 
+		$this->assertStringContainsString( 'Ability services are unavailable in this request.', $html );
 		$this->assertStringContainsString( 'id="mycelium-abilities-app"', $html );
 		$this->assertStringContainsString( 'data-surface="abilities-permissions"', $html );
-		// Stage 7c — the cockpit chat door's IA mount slot lives in this area.
 		$this->assertStringContainsString( 'id="mycelium-chat-app"', $html );
-		$this->assertStringContainsString( 'data-surface="cockpit-chat"', $html );
+		$this->assertStringContainsString( 'data-surface="cockpit-chat" hidden', $html );
+		$this->assertStringNotContainsString( '<textarea', $html );
 	}
 
 	// ── Adapter re-parenting ──────────────────────────────────────────────
