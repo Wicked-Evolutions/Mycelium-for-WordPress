@@ -1,8 +1,8 @@
 # Sprint plan: unified Mycelium administration foundation
 
-Status: proposed for J's review, 18 September 2026. Planning, team configuration and reference packaging only; product implementation has not begun.
+Status: execution authorized by J on 18 September 2026, including implementation, tests, independent review, PR merges and a verified founder test ZIP. J will upload the ZIP to wickedevolutions.com. Live-site testing and publication remain at that later gate; the team must not install on a live site, tag or publish now.
 
-Tracking: [sprint issue #78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78), [milestone](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/milestone/1), and [planning verification](admin-ui-foundation-verification.md).
+Tracking: [sprint issue #78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78), [milestone](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/milestone/1), and [planning verification](admin-ui-foundation-verification.md), and [execution evidence](admin-ui-foundation-execution.md).
 
 ## Outcome
 
@@ -41,7 +41,7 @@ Each package gets an issue with the links, exact paths, acceptance criteria and 
 
 | Wave | Package | Primary owner | Depends on |
 |---|---|---|---|
-| 0 | Baseline and team/reference handoff | Principal; Terra for focused verification | J reviews this plan before product writers start |
+| 0 | Baseline and team/reference handoff | Principal; Terra for focused verification | Authorized by J; baseline recorded before implementation |
 | 1 | Existing #77: notice isolation | Terra implementer | Existing acceptance criteria; coordinate `CockpitShell` ownership |
 | 1 | A: shared navigation and shell | Terra implementer | #77 lands first; reuse its screen boundary |
 | 2 | B: abilities and permission administration | Terra implementer | A's stable shell/navigation contract |
@@ -145,16 +145,16 @@ Browser journeys include: one shell per owned page, notices unchanged elsewhere,
 
 ## Rollout and rollback
 
-Keep existing page slugs/routes and services working during each slice. Develop in isolated worktrees; use disposable WordPress for mutation tests. Merge only after J's explicit authorization and independent review. No schema/data conversion means a focused commit can be reverted, dependent slices reverted in reverse order and committed assets rebuilt from the matching source. Reversion does not undo operator changes; avoid data-changing migrations and maintain a pre-install backup for any later staging test.
+Keep existing page slugs/routes and services working during each slice. Develop in isolated worktrees; use disposable WordPress for mutation tests. J has authorized sprint PR merges; merge each slice after passing its verification and independent review. No schema/data conversion means a focused commit can be reverted, dependent slices reverted in reverse order and committed assets rebuilt from the matching source. Reversion does not undo operator changes; avoid data-changing migrations and maintain a pre-install backup for any later staging test.
 
-A failed request may have partially completed: read back state before retrying. Never replay uncertain publish/revoke/bulk writes blindly. Do not change helenawillow.com, distribute/install a ZIP, deploy, tag, or release as part of planning or implementation authority. Before any later approved staging install, record the actual deployed build hash; the shared `0.2.0-dev.6` label is insufficient.
+A failed request may have partially completed: read back state before retrying. Never replay uncertain publish/revoke/bulk writes blindly. Deliver the verified ZIP to J only. Do not change helenawillow.com or wickedevolutions.com, install on a live site, publicly distribute the ZIP, deploy, tag, or release under the current sprint authority. Before any later approved staging install, record the actual deployed build hash; the shared `0.2.0-dev.6` label is insufficient.
 
 ## Done means
 
 - All existing working views/actions/metadata have a mapped, usable destination and evidence; identified fixes have passing regressions or explicit agreed deferral.
 - Admin foundation and permission/MCP flows are usable without shell/MCP access to configure the UI itself.
 - No unreviewed contract, security, data or navigation regression; all applicable checks and review findings are accounted for.
-- J receives the integrated design/behavior demo, exact commit, local gate results, package evidence and known limitations before deciding merge/deployment.
+- J receives the integrated design/behavior demo, exact commit, local gate results, package evidence and known limitations for their manual ZIP upload and live-test gate before any publication.
 - Chat's future placement is supported by the shell without claiming a live conversational product.
 
 ## Deferred to a separate Chat phase

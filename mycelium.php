@@ -549,7 +549,7 @@ if ( is_admin() ) {
 	// mount point, MCP Adapter) + legacy slug redirects. IA only; the adapter
 	// page is re-parented as a submenu (its `mcp-adapter` slug preserved), so
 	// this is purely additive and touches no adapter code.
-	\WickedEvolutions\Mycelium\Admin\CockpitShell::register();
+	\WickedEvolutions\Mycelium\Admin\CockpitShell::register( $mycelium_sibling_guard );
 	\WickedEvolutions\Mycelium\Admin\LegacyMenuRedirector::register();
 
 	/**

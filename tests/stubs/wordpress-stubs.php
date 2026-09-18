@@ -585,6 +585,13 @@ if ( ! function_exists( 'remove_action' ) ) {
 		return true;
 	}
 }
+if ( ! function_exists( 'remove_all_actions' ) ) {
+	function remove_all_actions( $hook, $priority = false ) {
+		global $_wp_test_action_callbacks;
+		unset( $_wp_test_action_callbacks[ $hook ] );
+		return true;
+	}
+}
 if ( ! function_exists( 'apply_filters' ) ) {
 	function apply_filters( $hook, $value, ...$args ) {
 		return $value;
@@ -596,14 +603,16 @@ if ( ! function_exists( 'apply_filters' ) ) {
 // ['wp_test_submenu_pages']; remove_menu_page drops a top-level entry by slug.
 if ( ! function_exists( 'add_menu_page' ) ) {
 	function add_menu_page( $page_title, $menu_title, $capability, $menu_slug, $callback = '', $icon = '', $position = null ) {
-		$GLOBALS['wp_test_menu_pages'][] = compact( 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'icon', 'position' );
-		return $menu_slug;
+		$hook_suffix = 'toplevel_page_' . $menu_slug;
+		$GLOBALS['wp_test_menu_pages'][] = compact( 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'icon', 'position', 'hook_suffix' );
+		return $hook_suffix;
 	}
 }
 if ( ! function_exists( 'add_submenu_page' ) ) {
 	function add_submenu_page( $parent_slug, $page_title, $menu_title, $capability, $menu_slug, $callback = '', $position = null ) {
-		$GLOBALS['wp_test_submenu_pages'][] = compact( 'parent_slug', 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'position' );
-		return $menu_slug;
+		$hook_suffix = $parent_slug . '_page_' . $menu_slug;
+		$GLOBALS['wp_test_submenu_pages'][] = compact( 'parent_slug', 'page_title', 'menu_title', 'capability', 'menu_slug', 'callback', 'position', 'hook_suffix' );
+		return $hook_suffix;
 	}
 }
 if ( ! function_exists( 'remove_menu_page' ) ) {
@@ -625,6 +634,81 @@ if ( ! function_exists( 'remove_menu_page' ) ) {
 if ( ! function_exists( 'is_network_admin' ) ) {
 	function is_network_admin() {
 		return ! empty( $GLOBALS['wp_test_is_network_admin'] );
+	}
+}
+if ( ! function_exists( 'get_current_screen' ) ) {
+	function get_current_screen() {
+		return $GLOBALS['wp_test_current_screen'] ?? null;
+	}
+}
+
+// Minimal structured HTML processor for unit tests. Production requires
+// WordPress 6.9, whose WP_HTML_Tag_Processor performs this work.
+if ( ! class_exists( 'WP_HTML_Tag_Processor' ) ) {
+	class WP_HTML_Tag_Processor {
+
+		private string $html;
+		private int $cursor = 0;
+		/** @var array{start:int,length:int,tag:string}|null */
+		private ?array $current_tag = null;
+
+		public function __construct( string $html ) {
+			$this->html = $html;
+		}
+
+		public function next_tag( $query = null ): bool {
+			while ( preg_match( '/<([a-zA-Z][^\\s\\/>]*)(?:\\s[^>]*)?>/', $this->html, $match, PREG_OFFSET_CAPTURE, $this->cursor ) ) {
+				$tag   = $match[0][0];
+				$start = $match[0][1];
+				$this->cursor = $start + strlen( $tag );
+
+				if ( is_array( $query ) && isset( $query['class_name'] ) && ! $this->has_class( $tag, (string) $query['class_name'] ) ) {
+					continue;
+				}
+
+				$this->current_tag = array(
+					'start'  => $start,
+					'length' => strlen( $tag ),
+					'tag'    => $tag,
+				);
+				return true;
+			}
+
+			$this->current_tag = null;
+			return false;
+		}
+
+		public function add_class( string $class_name ): void {
+			if ( null === $this->current_tag || $this->has_class( $this->current_tag['tag'], $class_name ) ) {
+				return;
+			}
+
+			$tag = $this->current_tag['tag'];
+			if ( preg_match( '/\\bclass=([' . "\"'" . '])([^' . "\"'" . ']*)\\1/i', $tag, $class_match, PREG_OFFSET_CAPTURE ) ) {
+				$replacement = 'class=' . $class_match[1][0] . $class_match[2][0] . ' ' . $class_name . $class_match[1][0];
+				$tag = substr_replace( $tag, $replacement, $class_match[0][1], strlen( $class_match[0][0] ) );
+			} else {
+				$tag = substr_replace( $tag, ' class="' . $class_name . '"', -1, 0 );
+			}
+
+			$delta = strlen( $tag ) - $this->current_tag['length'];
+			$this->html = substr_replace( $this->html, $tag, $this->current_tag['start'], $this->current_tag['length'] );
+			$this->cursor += $delta;
+			$this->current_tag['length'] = strlen( $tag );
+			$this->current_tag['tag']    = $tag;
+		}
+
+		public function get_updated_html(): string {
+			return $this->html;
+		}
+
+		private function has_class( string $tag, string $class_name ): bool {
+			if ( ! preg_match( '/\\bclass=([' . "\"'" . '])([^' . "\"'" . ']*)\\1/i', $tag, $class_match ) ) {
+				return false;
+			}
+
+			return in_array( $class_name, preg_split( '/\\s+/', trim( $class_match[2] ) ), true );
+		}
 	}
 }
 if ( ! function_exists( 'admin_url' ) ) {

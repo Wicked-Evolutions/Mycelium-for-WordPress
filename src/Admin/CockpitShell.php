@@ -34,6 +34,8 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\Mycelium\Admin;
 
+use WickedEvolutions\Mycelium\Core\SiblingGuard;
+
 /**
  * The consolidated Mycelium admin shell (information architecture v1).
  */
@@ -65,12 +67,15 @@ final class CockpitShell {
 	/**
 	 * Register the shell. Mounted on the `mycelium_boot_admin` seam under
 	 * `is_admin()`.
+	 *
+	 * @param SiblingGuard|null $sibling_guard The already-booted plugin guard.
 	 */
-	public static function register(): void {
+	public static function register( ?SiblingGuard $sibling_guard = null ): void {
 		// Priority 11: after the adapter's own top-level `add_menu_page` (default
 		// priority 10) so the re-parent can remove + re-add it as a submenu.
 		add_action( 'admin_menu', array( self::class, 'add_menu' ), 11 );
 		add_action( 'network_admin_menu', array( self::class, 'add_menu' ), 11 );
+		NoticeIsolation::register( $sibling_guard );
 	}
 
 	/**
@@ -87,8 +92,9 @@ final class CockpitShell {
 	 */
 	public static function add_menu(): void {
 		$capability = self::capability();
+		NoticeIsolation::begin_screen_registration();
 
-		add_menu_page(
+		$top_level_hook = add_menu_page(
 			__( 'Mycelium', 'mycelium' ),
 			__( 'Mycelium', 'mycelium' ),
 			$capability,
@@ -97,10 +103,13 @@ final class CockpitShell {
 			'dashicons-networking',
 			80
 		);
+		if ( is_string( $top_level_hook ) ) {
+			NoticeIsolation::record_owned_screen( self::PAGE_SLUG, $top_level_hook );
+		}
 
 		// Submenu 1 — Abilities & Permissions (the default submenu shares the
 		// parent slug so the top-level click lands here).
-		add_submenu_page(
+		$abilities_hook = add_submenu_page(
 			self::PAGE_SLUG,
 			__( 'Abilities & Permissions', 'mycelium' ),
 			__( 'Abilities & Permissions', 'mycelium' ),
@@ -108,9 +117,12 @@ final class CockpitShell {
 			self::SUBPAGE_ABILITIES,
 			array( self::class, 'render_abilities_dashboard' )
 		);
+		if ( is_string( $abilities_hook ) ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_ABILITIES, $abilities_hook );
+		}
 
 		// Submenu 2 — Knowledge Layer SPA mount point.
-		add_submenu_page(
+		$knowledge_hook = add_submenu_page(
 			self::PAGE_SLUG,
 			__( 'Knowledge Layer', 'mycelium' ),
 			__( 'Knowledge Layer', 'mycelium' ),
@@ -118,8 +130,14 @@ final class CockpitShell {
 			self::SUBPAGE_KNOWLEDGE,
 			array( self::class, 'render_knowledge_mount' )
 		);
+		if ( is_string( $knowledge_hook ) ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_KNOWLEDGE, $knowledge_hook );
+		}
 
-		self::reparent_adapter( $capability );
+		$adapter_hook = self::reparent_adapter( $capability );
+		if ( null !== $adapter_hook ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_ADAPTER, $adapter_hook );
+		}
 	}
 
 	/**
@@ -136,10 +154,10 @@ final class CockpitShell {
 	 *
 	 * @param string $capability Required capability for the current context.
 	 */
-	private static function reparent_adapter( string $capability ): void {
+	private static function reparent_adapter( string $capability ): ?string {
 		$adapter = self::ADAPTER_PAGE_CLASS;
 		if ( ! class_exists( $adapter ) ) {
-			return;
+			return null;
 		}
 
 		// Drop the adapter's standalone top-level menu (idempotent if absent).
@@ -147,7 +165,7 @@ final class CockpitShell {
 			remove_menu_page( self::SUBPAGE_ADAPTER );
 		}
 
-		add_submenu_page(
+		$hook = add_submenu_page(
 			self::PAGE_SLUG,
 			__( 'MCP Adapter', 'mycelium' ),
 			__( 'MCP Adapter', 'mycelium' ),
@@ -155,6 +173,8 @@ final class CockpitShell {
 			self::SUBPAGE_ADAPTER,
 			array( $adapter, 'render_page' )
 		);
+
+		return is_string( $hook ) ? $hook : null;
 	}
 
 	/**
@@ -174,6 +194,7 @@ final class CockpitShell {
 		}
 		echo '<div class="wrap">';
 		echo '<h1>' . esc_html__( 'Abilities &amp; Permissions', 'mycelium' ) . '</h1>';
+		NoticeIsolation::render_owned_notice_region();
 		echo '<div id="mycelium-abilities-app" class="mycelium-mount" data-surface="abilities-permissions">';
 		echo '<p>' . esc_html__( 'The abilities and permissions dashboard mounts here.', 'mycelium' ) . '</p>';
 		echo '</div>';
@@ -201,6 +222,7 @@ final class CockpitShell {
 		}
 		echo '<div class="wrap">';
 		echo '<h1>' . esc_html__( 'Knowledge Layer', 'mycelium' ) . '</h1>';
+		NoticeIsolation::render_owned_notice_region();
 		echo '<div id="mycelium-knowledge-app" class="mycelium-mount" data-surface="knowledge-layer">';
 		// The moved Vue SPA mounts onto #abilities-kl-app (its built bundle's
 		// hard-coded mount target). Kept as the alpha id so the byte-identical
