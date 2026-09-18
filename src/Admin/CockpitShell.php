@@ -84,6 +84,7 @@ final class CockpitShell {
 	 */
 	public static function register( ?SiblingGuard $sibling_guard = null ): void {
 		self::$sibling_guard = $sibling_guard;
+		AbilityExplorer::register();
 		// Priority 11: after the adapter's own top-level `add_menu_page` (default
 		// priority 10) so the re-parent can remove + re-add it as a submenu.
 		add_action( 'admin_menu', array( self::class, 'add_menu' ), 11 );
@@ -115,6 +116,7 @@ final class CockpitShell {
 			defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : false,
 			false
 		);
+		AbilityExplorer::enqueue_assets();
 	}
 
 	/**
@@ -232,7 +234,7 @@ final class CockpitShell {
 	 * Source classes are deliberately autoloadable even while the connection
 	 * layer is disabled, so class existence alone is not availability evidence.
 	 */
-	private static function adapter_is_available(): bool {
+	public static function adapter_is_available(): bool {
 		if ( null !== self::$sibling_guard && ! self::$sibling_guard->should_register() ) {
 			return false;
 		}
@@ -263,15 +265,14 @@ final class CockpitShell {
 			return;
 		}
 		self::render_shell_start();
-		echo '<h1>' . esc_html__( 'Abilities &amp; Permissions', 'mycelium' ) . '</h1>';
 		NoticeIsolation::render_owned_notice_region();
+		// Preserve established mount IDs while replacing their placeholder content
+		// with the native explorer. The companion stays hidden until it has a
+		// governed chat implementation; this is not a dummy composer.
 		echo '<div id="mycelium-abilities-app" class="mycelium-mount" data-surface="abilities-permissions">';
-		echo '<p>' . esc_html__( 'The abilities and permissions dashboard mounts here.', 'mycelium' ) . '</p>';
+		AbilityExplorer::render_runtime();
 		echo '</div>';
-		// The chat mount remains an honest future seam, not a non-functional UI.
-		echo '<div id="mycelium-chat-app" class="mycelium-mount" data-surface="cockpit-chat">';
-		echo '<p>' . esc_html__( 'Chat is planned. Its governed interface will mount here in a later phase.', 'mycelium' ) . '</p>';
-		echo '</div>';
+		echo '<div id="mycelium-chat-app" class="mycelium-mount" data-surface="cockpit-chat" hidden></div>';
 		self::render_shell_end();
 	}
 

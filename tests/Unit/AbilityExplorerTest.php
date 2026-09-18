@@ -1,0 +1,344 @@
+<?php
+/** @package WickedEvolutions\Mycelium\Tests\Unit */
+
+use PHPUnit\Framework\TestCase;
+use WickedEvolutions\Mycelium\Admin\AbilityExplorer;
+use WickedEvolutions\Mycelium\Core\Module;
+use WickedEvolutions\Mycelium\Core\ModuleRegistry;
+use WickedEvolutions\Mycelium\Core\PermissionStore;
+
+if ( ! function_exists( 'mycelium_mcp_adapter_enabled' ) ) {
+	/** Test seam for the shell's MCP availability predicate. */
+	function mycelium_mcp_adapter_enabled(): bool {
+		return $GLOBALS['wp_test_mcp_adapter_enabled'] ?? true;
+	}
+}
+
+if ( ! function_exists( 'network_home_url' ) ) {
+	function network_home_url( $path = '' ): string {
+		return rtrim( $GLOBALS['wp_test_network_home_url'] ?? 'https://network.example.test', '/' ) . '/' . ltrim( (string) $path, '/' );
+	}
+}
+
+if ( ! function_exists( 'get_current_network_id' ) ) {
+	function get_current_network_id(): int {
+		return (int) ( $GLOBALS['wp_test_current_network_id'] ?? 1 );
+	}
+}
+
+class AbilityExplorerTest extends TestCase {
+
+	protected function setUp(): void {
+		global $_wp_options_store, $_wp_registered_abilities;
+		$_wp_options_store = array();
+		$_wp_registered_abilities = array();
+		$_GET = array();
+		unset( $GLOBALS['_wp_test_is_multisite'], $GLOBALS['wp_test_is_network_admin'], $GLOBALS['_test_user_caps'], $GLOBALS['_wp_test_fail_update_option'], $GLOBALS['wp_test_home_url'], $GLOBALS['wp_test_network_home_url'], $GLOBALS['wp_test_current_network_id'], $GLOBALS['_test_current_user_id'] );
+		$GLOBALS['wp_test_mcp_adapter_enabled'] = true;
+		$this->register_ability( 'content/get-post', 'content', 'read' );
+		$this->register_ability( 'content/update-post', 'content', 'write' );
+		$this->register_ability( 'content/create-post', 'content', 'write' );
+		$this->register_ability( 'crm/send-mail', 'fluent-crm', 'write' );
+	}
+
+	private function register_ability( string $name, string $category, string $operation ): void {
+		wp_register_ability( $name, array(
+			'label' => $name,
+			'description' => 'Test ability ' . $name,
+			'category' => $category,
+			'input_schema' => array( 'type' => 'object' ),
+			'execute_callback' => static function () {},
+			'permission_callback' => static function () { return true; },
+			'meta' => array( 'annotations' => array( 'permission' => $operation ) ),
+		) );
+	}
+
+	private function explorer(): AbilityExplorer {
+		$registry = new ModuleRegistry();
+		$registry->register( new Module( 'content', array( 'label' => 'Content', 'categories' => array( 'content' ), 'detection' => null ) ) );
+		$registry->register( new Module( 'crm', array( 'label' => 'CRM', 'categories' => array( 'fluent-crm' ), 'detection' => null ) ) );
+		$registry->register( new Module( 'missing-vendor', array( 'categories' => array( 'missing-vendor' ), 'detection' => 'MYCELIUM_TEST_MISSING_VENDOR' ) ) );
+		return new AbilityExplorer( $registry, new PermissionStore( $registry ) );
+	}
+
+	private function changes( array $modules = array(), array $overrides = array() ): string {
+		return wp_json_encode( array( 'modules' => $modules, 'overrides' => $overrides ) );
+	}
+
+	public function test_catalog_projects_only_published_detected_registry_abilities(): void {
+		$catalog = $this->explorer()->catalog();
+		$this->assertCount( 4, $catalog );
+		$this->assertSame( 'content', $catalog[0]['module'] );
+		$this->assertNotContains( 'missing-vendor', array_column( $catalog, 'module' ) );
+	}
+
+	public function test_renderer_distinguishes_registry_site_mcp_and_scope_boundaries(): void {
+		ob_start();
+		$this->explorer()->render();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Explorer', $html );
+		$this->assertStringContainsString( 'Permissions', $html );
+		$this->assertStringContainsString( 'MCP data protection', $html );
+		$this->assertStringContainsString( 'Registry: published', $html );
+		$this->assertStringContainsString( 'MCP execution access: separately managed', $html );
+		$this->assertStringContainsString( 'OAuth / agent scope: additional restriction', $html );
+		$this->assertStringContainsString( '<details>', $html );
+	}
+
+	public function test_same_module_hidden_blocked_sibling_is_preserved_when_flag_changes(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'_overrides' => array( 'content/update-post' => false, 'content/create-post' => false ),
+		) );
+		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+		$this->assertTrue( $result['ok'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/update-post'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/create-post'] );
+	}
+
+	public function test_legacy_and_unregistered_blocks_survive_an_unrelated_explicit_change(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'_overrides' => array(
+				'mycelium/skills/create' => '0',
+				'unregistered/hidden-operation' => '0',
+			),
+		) );
+
+		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+		$this->assertTrue( $result['ok'] );
+		$saved = get_option( PermissionStore::OPTION );
+		$this->assertFalse( $saved['_overrides']['mycelium/skills-create'] );
+		$this->assertFalse( $saved['_overrides']['unregistered/hidden-operation'] );
+	}
+
+	public function test_blocks_survive_turning_the_last_module_flag_off_then_back_on(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => false, 'write' => true, 'delete' => false ),
+			'_overrides' => array( 'content/create-post' => false ),
+		) );
+
+		$this->assertTrue( $explorer->save( $this->changes( array( 'content' => array( 'write' => '0' ) ) ), true, true )['ok'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/create-post'] );
+		$this->assertTrue( $explorer->save( $this->changes( array( 'content' => array( 'write' => '1' ) ) ), true, true )['ok'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/create-post'] );
+	}
+
+	public function test_explicit_change_preserves_other_operations_and_untouched_modules(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => false, 'delete' => true ),
+			'crm' => array( 'read' => true, 'write' => false, 'delete' => false ),
+		) );
+		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+		$this->assertTrue( $result['ok'] );
+		$saved = get_option( PermissionStore::OPTION );
+		$this->assertSame( array( 'read' => false, 'write' => false, 'delete' => true ), $saved['content'] );
+		$this->assertSame( array( 'read' => true, 'write' => false, 'delete' => false ), $saved['crm'] );
+	}
+
+	public function test_block_and_inherit_transition_affect_only_the_named_ability(): void {
+		$explorer = $this->explorer();
+		$blocked = $explorer->save( $this->changes( array(), array( 'content/update-post' => 'block' ) ), true, true );
+		$this->assertTrue( $blocked['ok'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/update-post'] );
+		$inherited = $explorer->save( $this->changes( array(), array( 'content/update-post' => 'inherit' ) ), true, true );
+		$this->assertTrue( $inherited['ok'] );
+		$this->assertArrayNotHasKey( 'content/update-post', get_option( PermissionStore::OPTION )['_overrides'] ?? array() );
+	}
+
+	public function test_paged_or_filtered_change_is_explicit_and_preserves_unseen_settings(): void {
+		$explorer = $this->explorer();
+		for ( $i = 0; $i < 21; $i++ ) {
+			$this->register_ability( sprintf( 'content/paged-%02d', $i ), 'content', 'write' );
+		}
+		$this->register_ability( 'content/zz-target', 'content', 'write' );
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'crm' => array( 'read' => false, 'write' => false, 'delete' => false ),
+			'_overrides' => array( 'content/create-post' => false ),
+		) );
+		$_GET = array( 'abilities_view' => 'permissions', 'ability_page' => '2' );
+		ob_start();
+		$explorer->render();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Page 2 of 2', $html );
+		$this->assertStringContainsString( 'content/zz-target', $html );
+		$result = $explorer->save( $this->changes( array(), array( 'content/zz-target' => 'block' ) ), true, true );
+		$this->assertTrue( $result['ok'] );
+		$saved = get_option( PermissionStore::OPTION );
+		$this->assertFalse( $saved['_overrides']['content/create-post'] );
+		$this->assertFalse( $saved['_overrides']['content/zz-target'] );
+		$this->assertSame( array( 'read' => false, 'write' => false, 'delete' => false ), $saved['crm'] );
+	}
+
+	public function test_nonce_and_capability_denials_do_not_write(): void {
+		$explorer = $this->explorer();
+		$change = $this->changes( array( 'content' => array( 'read' => '0' ) ) );
+		$this->assertSame( 'invalid_nonce', $explorer->save( $change, false, true )['code'] );
+		$this->assertSame( 'forbidden', $explorer->save( $change, true, false )['code'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION, false ) );
+	}
+
+	public function test_invalid_or_forged_payload_is_rejected_without_force_allow(): void {
+		$explorer = $this->explorer();
+		$this->assertSame( 'invalid_payload', $explorer->save( $this->changes( array( 'unknown' => array( 'read' => '1' ) ) ), true, true )['code'] );
+		$this->assertSame( 'invalid_payload', $explorer->save( $this->changes( array(), array( 'unknown/not-registered' => 'block' ) ), true, true )['code'] );
+		$this->assertSame( 'invalid_payload', $explorer->save( $this->changes( array(), array( 'content/update-post' => 'allow' ) ), true, true )['code'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION, false ) );
+	}
+
+	public function test_catalog_includes_published_abilities_outside_the_managed_site_policy(): void {
+		wp_register_ability( 'external/no-annotation', array(
+			'label' => 'External no annotation',
+			'category' => 'external',
+			'execute_callback' => static function () {},
+			'permission_callback' => static function () { return true; },
+		) );
+		$catalog = array_column( $this->explorer()->catalog(), null, 'name' );
+		$this->assertArrayHasKey( 'external/no-annotation', $catalog );
+		$this->assertFalse( $catalog['external/no-annotation']['managed'] );
+		$this->assertNull( $catalog['external/no-annotation']['module'] );
+		$this->assertNull( $catalog['external/no-annotation']['operation'] );
+
+		$this->assertSame(
+			'invalid_payload',
+			$this->explorer()->save( $this->changes( array(), array( 'external/no-annotation' => 'block' ) ), true, true )['code']
+		);
+	}
+
+	public function test_network_form_uses_network_edit_endpoint_and_registers_network_hook(): void {
+		$GLOBALS['_wp_test_is_multisite'] = true;
+		$GLOBALS['wp_test_is_network_admin'] = true;
+		$GLOBALS['_test_user_caps'] = array( 'manage_network_options' );
+		$_GET = array( 'abilities_view' => 'permissions' );
+		AbilityExplorer::register();
+		ob_start();
+		$this->explorer()->render();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'action="https://example.com/wp-admin/network/edit.php?action=mycelium_save_permission_changes"', $html );
+		$this->assertContains(
+			array( AbilityExplorer::class, 'handle_save' ),
+			$GLOBALS['_wp_test_action_callbacks']['network_admin_edit_' . AbilityExplorer::SAVE_ACTION] ?? array()
+		);
+	}
+
+	public function test_draft_scope_isolated_by_installation_network_and_user(): void {
+		$_GET = array( 'abilities_view' => 'permissions' );
+		$GLOBALS['wp_test_home_url'] = 'https://example.test/installation-a';
+		$GLOBALS['_test_current_user_id'] = 7;
+		ob_start();
+		$this->explorer()->render();
+		$html_a = (string) ob_get_clean();
+		preg_match( '/data-mycelium-draft-scope="([^"]+)"/', $html_a, $match_a );
+
+		$GLOBALS['wp_test_home_url'] = 'https://example.test/installation-b';
+		ob_start();
+		$this->explorer()->render();
+		$html_b = (string) ob_get_clean();
+		preg_match( '/data-mycelium-draft-scope="([^"]+)"/', $html_b, $match_b );
+
+		$GLOBALS['_test_current_user_id'] = 8;
+		ob_start();
+		$this->explorer()->render();
+		$html_other_user = (string) ob_get_clean();
+		preg_match( '/data-mycelium-draft-scope="([^"]+)"/', $html_other_user, $match_other_user );
+
+		$GLOBALS['_wp_test_is_multisite'] = true;
+		$GLOBALS['wp_test_network_home_url'] = 'https://example.test/network-a';
+		$GLOBALS['wp_test_current_network_id'] = 1;
+		$GLOBALS['_test_current_user_id'] = 7;
+		ob_start();
+		$this->explorer()->render();
+		$html_network_a = (string) ob_get_clean();
+		preg_match( '/data-mycelium-draft-scope="([^"]+)"/', $html_network_a, $match_network_a );
+
+		$GLOBALS['wp_test_current_network_id'] = 2;
+		ob_start();
+		$this->explorer()->render();
+		$html_network_b = (string) ob_get_clean();
+		preg_match( '/data-mycelium-draft-scope="([^"]+)"/', $html_network_b, $match_network_b );
+
+		$this->assertMatchesRegularExpression( '/^[a-f0-9]{64}$/', $match_a[1] ?? '' );
+		$this->assertNotSame( $match_a[1] ?? '', $match_b[1] ?? '' );
+		$this->assertNotSame( $match_b[1] ?? '', $match_other_user[1] ?? '' );
+		$this->assertNotSame( $match_network_a[1] ?? '', $match_network_b[1] ?? '' );
+	}
+
+	public function test_mcp_data_protection_link_follows_shell_adapter_availability(): void {
+		$GLOBALS['wp_test_mcp_adapter_enabled'] = false;
+		ob_start();
+		$this->explorer()->render();
+		$html = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'MCP data protection', $html );
+	}
+
+	public function test_save_failure_is_reported_without_claiming_persistence(): void {
+		$explorer = $this->explorer();
+		$explorer->save( $this->changes( array( 'content' => array( 'read' => '1' ) ) ), true, true );
+		$before = get_option( PermissionStore::OPTION );
+		$GLOBALS['_wp_test_fail_update_option'][ PermissionStore::OPTION ] = true;
+		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+		$this->assertSame( 'save_failed', $result['code'] );
+		$this->assertSame( $before, get_option( PermissionStore::OPTION ) );
+	}
+
+	public function test_readback_failure_is_reported_when_storage_changes_after_write(): void {
+		$registry = new ModuleRegistry();
+		$registry->register( new Module( 'content', array( 'categories' => array( 'content' ), 'detection' => null ) ) );
+		$registry->register( new Module( 'crm', array( 'categories' => array( 'fluent-crm' ), 'detection' => null ) ) );
+		$store = new class( $registry ) extends PermissionStore {
+			public function update_option( array $value ) {
+				parent::update_option( $value );
+				update_option( self::OPTION, array( 'content' => array( 'read' => true, 'write' => false, 'delete' => false ) ) );
+				return true;
+			}
+		};
+		$result = ( new AbilityExplorer( $registry, $store ) )->save(
+			$this->changes( array( 'content' => array( 'read' => '0' ) ) ),
+			true,
+			true
+		);
+		$this->assertSame( 'readback_failed', $result['code'] );
+	}
+
+	public function test_readback_compares_normalized_legacy_boolean_values(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => '1', 'write' => '1', 'delete' => '0' ),
+			'crm'     => array( 'read' => 1, 'write' => '0', 'delete' => 0 ),
+		) );
+
+		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+
+		$this->assertTrue( $result['ok'] );
+		$this->assertSame( array( 'read' => true, 'write' => false, 'delete' => false ), get_option( PermissionStore::OPTION )['crm'] );
+	}
+
+	public function test_site_and_network_contexts_do_not_widen_each_other(): void {
+		$GLOBALS['_test_user_caps'] = array( 'manage_options' );
+		$this->assertTrue( AbilityExplorer::can_mutate_context() );
+		$GLOBALS['_wp_test_is_multisite'] = true;
+		$this->assertFalse( AbilityExplorer::can_mutate_context() );
+		$GLOBALS['wp_test_is_network_admin'] = true;
+		$this->assertFalse( AbilityExplorer::can_mutate_context() );
+		$GLOBALS['_test_user_caps'] = array( 'manage_network_options' );
+		$this->assertTrue( AbilityExplorer::can_mutate_context() );
+	}
+
+	public function test_inherit_cannot_force_allow_when_module_is_disabled(): void {
+		$explorer = $this->explorer();
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => false, 'delete' => false ),
+			'_overrides' => array( 'content/update-post' => false ),
+		) );
+		$result = $explorer->save( $this->changes( array(), array( 'content/update-post' => 'inherit' ) ), true, true );
+		$this->assertTrue( $result['ok'] );
+		$store = new PermissionStore( ( function (): ModuleRegistry { $r = new ModuleRegistry(); $r->register( new Module( 'content', array( 'categories' => array( 'content' ), 'detection' => null ) ) ); return $r; } )() );
+		$this->assertFalse( $store->is_ability_enabled( 'content/update-post', 'content', 'write' ) );
+	}
+}
