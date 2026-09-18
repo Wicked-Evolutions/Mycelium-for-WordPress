@@ -80,7 +80,7 @@ onMounted(() => {
 
   --text-primary:   rgba(224,221,213,0.87);
   --text-secondary: rgba(224,221,213,0.65);
-  --text-muted:     rgba(224,221,213,0.38);
+  --text-muted:     rgba(224,221,213,0.52);
 
   --accent:         #FFEE58;
   --accent-dim:     rgba(255,238,88,0.10);
@@ -381,7 +381,7 @@ onMounted(() => {
   flex-wrap: wrap;
   border-bottom: 1px solid var(--border-subtle);
 }
-.kl-search {
+#abilities-kl-app .kl-search {
   background: var(--bg-raised);
   border: 1px solid var(--border-default);
   color: var(--text-primary);
@@ -393,10 +393,10 @@ onMounted(() => {
   outline: none;
   transition: border-color .2s;
 }
-.kl-search::placeholder { color: var(--text-muted); }
-.kl-search:focus { border-color: var(--accent); }
+#abilities-kl-app .kl-search::placeholder { color: var(--text-muted); opacity: 1; }
+#abilities-kl-app .kl-search:focus { border-color: var(--accent); }
 
-.kl-filter {
+#abilities-kl-app .kl-filter {
   background: var(--bg-raised);
   border: 1px solid var(--border-default);
   color: var(--text-secondary);
@@ -408,13 +408,13 @@ onMounted(() => {
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='rgba(224,221,213,0.38)' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='rgba(224,221,213,0.65)' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
   padding-right: 28px;
   transition: border-color .2s;
 }
-.kl-filter:hover { border-color: var(--border-strong); }
+#abilities-kl-app .kl-filter:hover { border-color: var(--border-strong); }
 
 /* ── Buttons ── */
 .kl-btn {
@@ -849,7 +849,7 @@ table.kl-table .col-check input[type="checkbox"] {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-family: var(--font-mono);
   font-size: .6875rem;
   cursor: pointer;

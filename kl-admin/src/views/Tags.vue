@@ -16,6 +16,7 @@
       <input type="text" class="kl-input" v-model="newDescription" placeholder="Description (optional)…" style="flex:1;" @keyup.enter="createTag" />
       <button class="kl-btn kl-btn-primary" @click="createTag" :disabled="!newName.trim()">+ Create Tag</button>
     </div>
+    <p v-if="actionError" class="kl-cell-muted" role="alert">{{ actionError }}</p>
 
     <div class="kl-table-wrap" v-loading="store.loading">
       <table class="kl-table">
@@ -33,7 +34,7 @@
         <tbody>
           <tr v-for="tag in store.items" :key="tag.id">
             <td><span class="kl-color-dot" :style="{ background: tag.color || '#9E9E9E' }"></span></td>
-            <td class="kl-cell-title">{{ tag.name }}</td>
+            <td class="kl-cell-title">{{ tag.title }}</td>
             <td class="kl-cell-mono kl-cell-muted">{{ tag.slug }}</td>
             <td class="kl-cell-muted">{{ tag.description || '' }}</td>
             <td class="kl-cell-mono">{{ tag.usage_count || 0 }}</td>
@@ -52,10 +53,12 @@
       </table>
     </div>
 
-    <div class="kl-pagination">
-      <span class="kl-pagination-info">{{ store.total }} tags</span>
-      <div class="kl-pagination-pages"></div>
-    </div>
+    <Pagination
+      :page="store.page"
+      :per-page="store.perPage"
+      :total="store.total"
+      @update:page="changePage"
+    />
 
     <!-- Edit Dialog -->
     <el-dialog v-model="showEdit" title="Edit Tag" width="420px">
@@ -74,7 +77,7 @@
 
     <!-- Delete Confirmation -->
     <el-dialog v-model="showDelete" title="Delete Tag" width="400px">
-      <p>Are you sure you want to delete <strong>{{ deleteTarget?.name }}</strong>?</p>
+      <p>Are you sure you want to delete <strong>{{ deleteTarget?.title }}</strong>?</p>
       <p v-if="deleteTarget?.usage_count" style="margin-top:8px; color:var(--sev-attention);">
         This tag is used on {{ deleteTarget.usage_count }} items. Deleting it will remove all assignments.
       </p>
@@ -89,6 +92,7 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { useTagsStore } from '../stores/index.js'
+import Pagination from '../components/Pagination.vue'
 
 const store = useTagsStore()
 
@@ -113,34 +117,45 @@ const editDescription = ref('')
 // Delete dialog
 const showDelete = ref(false)
 const deleteTarget = ref(null)
+const actionError = ref('')
 
 async function createTag() {
   if (!newName.value.trim()) return
-  await store.createTag({
-    name: newName.value.trim(),
-    color: newColor.value,
-    description: newDescription.value.trim() || undefined,
-  })
-  newName.value = ''
-  newDescription.value = ''
-  newColor.value = '#66BB6A'
+  actionError.value = ''
+  try {
+    await store.createTag({
+      name: newName.value.trim(),
+      color: newColor.value,
+      description: newDescription.value.trim() || undefined,
+    })
+    newName.value = ''
+    newDescription.value = ''
+    newColor.value = '#66BB6A'
+  } catch (error) {
+    actionError.value = `Tag could not be created: ${error?.message || 'Request failed.'}`
+  }
 }
 
 function openEdit(tag) {
   editTarget.value = tag
-  editName.value = tag.name
+  editName.value = tag.title
   editColor.value = tag.color || '#9E9E9E'
   editDescription.value = tag.description || ''
   showEdit.value = true
 }
 
 async function confirmEdit() {
-  await store.updateTag(editTarget.value.id, {
-    name: editName.value.trim(),
-    color: editColor.value,
-    description: editDescription.value.trim() || undefined,
-  })
-  showEdit.value = false
+  actionError.value = ''
+  try {
+    await store.updateTag(editTarget.value.id, {
+      name: editName.value.trim(),
+      color: editColor.value,
+      description: editDescription.value.trim() || undefined,
+    })
+    showEdit.value = false
+  } catch (error) {
+    actionError.value = `Tag could not be updated: ${error?.message || 'Request failed.'}`
+  }
 }
 
 function openDelete(tag) {
@@ -149,14 +164,23 @@ function openDelete(tag) {
 }
 
 async function confirmDelete() {
-  await store.deleteTag(deleteTarget.value.id)
-  showDelete.value = false
+  actionError.value = ''
+  try {
+    await store.deleteTag(deleteTarget.value.id)
+    showDelete.value = false
+  } catch (error) {
+    actionError.value = `Tag could not be deleted: ${error?.message || 'Request failed.'}`
+  }
 }
 
 function formatDate(dateStr) {
   if (!dateStr) return '—'
   const d = new Date(dateStr)
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+function changePage(page) {
+  store.fetchTags(true, page)
 }
 
 onMounted(() => store.fetchTags(true))
