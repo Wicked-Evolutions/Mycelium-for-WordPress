@@ -197,7 +197,9 @@ if ( ! function_exists( 'mycelium_enqueue_knowledge_spa' ) ) {
 					'url'   => rest_url( 'abilities-kl/v1' ),
 					'nonce' => wp_create_nonce( 'wp_rest' ),
 				),
-				'admin_url' => admin_url( 'admin.php?page=' . \WickedEvolutions\Mycelium\Admin\CockpitShell::SUBPAGE_KNOWLEDGE . '#/' ),
+				// Keep the PHP shell's primary state on Knowledge when a future
+				// Knowledge view uses this canonical hash-route base.
+				'admin_url' => admin_url( 'admin.php?page=' . \WickedEvolutions\Mycelium\Admin\CockpitShell::SUBPAGE_KNOWLEDGE . '&mycelium_area=knowledge#/' ),
 				'auth'      => array(
 					'user_id'  => get_current_user_id(),
 					'can_edit' => current_user_can( 'manage_options' ),

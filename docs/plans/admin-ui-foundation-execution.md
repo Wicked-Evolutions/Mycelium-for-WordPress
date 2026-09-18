@@ -55,3 +55,28 @@ Independent Astra/high review found two P2 issues in the first candidate (lost s
 | Browser on WordPress Dashboard | Both synthetic external notices and WordPress update notice remain visible |
 
 The reviewer's read-only sandbox blocked PHPUnit's temporary file for one isolated guard test; it passed in a fresh PHP invocation there and in the parent's full suite. This is an environment limit, not an omitted regression. The real network hook check uses a simulated network screen on the disposable installation; it is not a full multisite browser certification. MCP's two callbacks are the baseline #79 defect, still pending the next slice. No live site changed.
+
+### #77 follow-up: actual multisite browser verification
+
+After merge #85 (`cbef22d`, source `8f24490`), a second disposable WordPress 6.9.4 installation was converted to a real subdirectory multisite at `localhost:8786`, with Mycelium network-activated. Browser checks of all three network-admin pages found zero external fixture notices and the owned feedback inside its accessible region. The network Dashboard still showed the network/all-admin fixture notices and the WordPress update notice. This adds actual multisite browser evidence to the earlier simulated-context hook checks; it does not certify the remaining redesign or a live site.
+
+## Package A — shared shell (#79)
+
+Implemented on `codex/admin-shared-shell` from reviewed `cbef22d`. One PHP-rendered primary row now wraps the native and Vue surfaces. Knowledge uses a contextual row instead of a second sidebar; Activity retains Sessions, Findings and Events while package E prepares their full presentation. Original slugs and hash routes remain. Package C will replace the interim About-this-site destination with underlying records.
+
+Adapter reparenting removes the original callback using its exact class-string identity. Availability honors the original sibling guard and the connection setting, rather than autoloadable source alone. The existing light/dark preference initializes the shared header on all pages. Native content keeps its readable WordPress light surface pending B/D; Vue retains its own theme.
+
+The hidden production Chat seam has no composer or provider calls. Its development-only fixture exercises hidden, floating, pinned, expanded and compact states, a return-to-panel control and close-focus restoration. Pinned desktop measurement: 320px companion with 878px center in a 1200px shell; collapsed-sidebar fixture: 320px companion and 578px center. At 320px, page width remains 320px and the interactive pinned request falls back to floating. CSS also constrains a retained pinned mode below the minimum width.
+
+Verification on the final reviewed source diff:
+
+- `vendor/bin/phpunit --do-not-cache-result --filter 'CockpitShellTest|AdapterAdminPageTest'`: 39 Unit tests / 85 assertions (the adapter suite uses its separate configuration).
+- Separate `AdapterAdminPageTest` invocation with `phpunit-adapter.xml.dist`: 11 tests / 24 assertions, passed.
+- `pnpm --dir kl-admin test`: 17 passed, zero failures/skips. Saved-theme and narrow-mode helpers receive behavioral coverage.
+- `pnpm --dir kl-admin build`, `notices:verify` (48 packages), and `verify:build` (2 assets): passed. Existing Rollup annotation and chunk-size warnings remain.
+- Touched PHP lint, shell JavaScript syntax and `git diff --check`: passed.
+- Real WordPress 6.9.4 / PHP 8.2 single-site and actual multisite: one MCP callback and one rendered heading; all three registered surfaces suppress external notices and retain owned feedback. Browser requests with disposable MCP-disabled and sibling-active fixtures expose zero MCP links; the sibling warning stays visible.
+- Browser at 320px: native and Knowledge shells remain within the viewport; wrapped contextual headings are non-sticky. Theme persists when navigating Knowledge to Connections; dark Knowledge headings remain readable. Sessions/Events navigation and back/forward preserve Activity as the active primary area.
+- Astra/high independent review found five issues; all were corrected and focused re-review reported no unresolved findings. Browser checks additionally caught a content-box overflow, corrected before the final review. The review label "ready for founder review" is not a new merge gate: J's sprint authority includes these tested merges.
+
+Full integration, contract and package checks remain the final combined-candidate gate. No live-site deployment, tag or release was performed.

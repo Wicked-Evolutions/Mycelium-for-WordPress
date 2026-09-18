@@ -23,6 +23,7 @@ declare( strict_types=1 );
 namespace WickedEvolutions\McpAdapter\Admin;
 
 use WickedEvolutions\Mycelium\Admin\NoticeIsolation;
+use WickedEvolutions\Mycelium\Admin\CockpitShell;
 use WickedEvolutions\McpAdapter\Admin\Tabs\AbilitiesTab;
 use WickedEvolutions\McpAdapter\Admin\Tabs\ConnectedBridgesTab;
 use WickedEvolutions\McpAdapter\Admin\Tabs\SafetyTab;
@@ -178,8 +179,8 @@ final class AdapterAdminPage {
 		$active_tab = self::active_tab();
 		$version    = defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? ABILITIES_MCP_ADAPTER_VERSION : '';
 
+		CockpitShell::render_shell_start();
 		?>
-		<div class="wrap">
 			<h1><?php esc_html_e( 'Abilities MCP Adapter', 'mcp-adapter' ); ?></h1>
 			<?php NoticeIsolation::render_owned_notice_region( static function (): void { settings_errors( 'mcp_adapter_license' ); } ); ?>
 			<p class="wp-mcp-adapter-subtitle">
@@ -217,8 +218,8 @@ final class AdapterAdminPage {
 					break;
 			}
 			?>
-		</div>
 		<?php
+		CockpitShell::render_shell_end();
 	}
 
 	/**

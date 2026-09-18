@@ -62,7 +62,19 @@ final class CockpitShell {
 	 * depend on the adapter subsystem being present (it is gated by the sibling
 	 * guard + connection-layer setting). Re-parenting is skipped when absent.
 	 */
-	private const ADAPTER_PAGE_CLASS = '\WickedEvolutions\McpAdapter\Admin\AdapterAdminPage';
+	private const ADAPTER_PAGE_CLASS = 'WickedEvolutions\McpAdapter\Admin\AdapterAdminPage';
+
+	/** Style handle for the small shared administration shell stylesheet. */
+	private const STYLE_HANDLE = 'mycelium-admin-shell';
+
+	/** Script handle for the saved shell-theme initializer. */
+	private const SCRIPT_HANDLE = 'mycelium-admin-shell';
+
+	/** Query key used only to keep the server-rendered primary navigation active. */
+	private const AREA_QUERY = 'mycelium_area';
+
+	/** Original boot decision, captured before compatibility constants exist. */
+	private static ?SiblingGuard $sibling_guard = null;
 
 	/**
 	 * Register the shell. Mounted on the `mycelium_boot_admin` seam under
@@ -71,11 +83,38 @@ final class CockpitShell {
 	 * @param SiblingGuard|null $sibling_guard The already-booted plugin guard.
 	 */
 	public static function register( ?SiblingGuard $sibling_guard = null ): void {
+		self::$sibling_guard = $sibling_guard;
 		// Priority 11: after the adapter's own top-level `add_menu_page` (default
 		// priority 10) so the re-parent can remove + re-add it as a submenu.
 		add_action( 'admin_menu', array( self::class, 'add_menu' ), 11 );
 		add_action( 'network_admin_menu', array( self::class, 'add_menu' ), 11 );
+		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue_assets' ) );
 		NoticeIsolation::register( $sibling_guard );
+	}
+
+	/**
+	 * Load shell-only presentation on a registered Mycelium screen.
+	 *
+	 * @param string $hook_suffix Current WordPress admin hook suffix.
+	 */
+	public static function enqueue_assets( $hook_suffix ): void {
+		if ( ! is_string( $hook_suffix ) || ! NoticeIsolation::is_owned_screen() || ! defined( 'MYCELIUM_URL' ) ) {
+			return;
+		}
+
+		wp_enqueue_style(
+			self::STYLE_HANDLE,
+			MYCELIUM_URL . 'src/Admin/assets/cockpit-shell.css',
+			array(),
+			defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : false
+		);
+		wp_enqueue_script(
+			self::SCRIPT_HANDLE,
+			MYCELIUM_URL . 'src/Admin/assets/cockpit-shell.js',
+			array(),
+			defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : false,
+			false
+		);
 	}
 
 	/**
@@ -155,15 +194,25 @@ final class CockpitShell {
 	 * @param string $capability Required capability for the current context.
 	 */
 	private static function reparent_adapter( string $capability ): ?string {
-		$adapter = self::ADAPTER_PAGE_CLASS;
-		if ( ! class_exists( $adapter ) ) {
+		if ( ! self::adapter_is_available() ) {
 			return null;
 		}
+
+		$adapter = self::ADAPTER_PAGE_CLASS;
 
 		// Drop the adapter's standalone top-level menu (idempotent if absent).
 		if ( function_exists( 'remove_menu_page' ) ) {
 			remove_menu_page( self::SUBPAGE_ADAPTER );
 		}
+
+		// add_menu_page() also registers render_page() on this old top-level
+		// hook. Removing the menu entry alone leaves that callback live. The
+		// Adapter registers its callback using AdapterAdminPage::class (without
+		// a leading slash), so use that exact class-string identity here.
+		remove_action(
+			'toplevel_page_' . self::SUBPAGE_ADAPTER,
+			array( $adapter, 'render_page' )
+		);
 
 		$hook = add_submenu_page(
 			self::PAGE_SLUG,
@@ -175,6 +224,27 @@ final class CockpitShell {
 		);
 
 		return is_string( $hook ) ? $hook : null;
+	}
+
+	/**
+	 * Whether this request has an active adapter projection and its handlers.
+	 *
+	 * Source classes are deliberately autoloadable even while the connection
+	 * layer is disabled, so class existence alone is not availability evidence.
+	 */
+	private static function adapter_is_available(): bool {
+		if ( null !== self::$sibling_guard && ! self::$sibling_guard->should_register() ) {
+			return false;
+		}
+		// The adapter source may be autoloadable even when its boot gate stood the
+		// connection layer down. A class being present is not permission to expose
+		// its settings forms: only the subsystem's enabled predicate proves that
+		// their handlers were registered for this request.
+		if ( ! function_exists( 'mycelium_mcp_adapter_enabled' ) || ! mycelium_mcp_adapter_enabled() ) {
+			return false;
+		}
+
+		return class_exists( self::ADAPTER_PAGE_CLASS );
 	}
 
 	/**
@@ -192,17 +262,17 @@ final class CockpitShell {
 		if ( ! current_user_can( self::capability() ) ) {
 			return;
 		}
-		echo '<div class="wrap">';
+		self::render_shell_start();
 		echo '<h1>' . esc_html__( 'Abilities &amp; Permissions', 'mycelium' ) . '</h1>';
 		NoticeIsolation::render_owned_notice_region();
 		echo '<div id="mycelium-abilities-app" class="mycelium-mount" data-surface="abilities-permissions">';
 		echo '<p>' . esc_html__( 'The abilities and permissions dashboard mounts here.', 'mycelium' ) . '</p>';
 		echo '</div>';
-		// Stage 7c — the cockpit chat door (IA slot only; the visual UI is later).
+		// The chat mount remains an honest future seam, not a non-functional UI.
 		echo '<div id="mycelium-chat-app" class="mycelium-mount" data-surface="cockpit-chat">';
-		echo '<p>' . esc_html__( 'The cockpit chat surface mounts here (driven by the chat/* abilities).', 'mycelium' ) . '</p>';
+		echo '<p>' . esc_html__( 'Chat is planned. Its governed interface will mount here in a later phase.', 'mycelium' ) . '</p>';
 		echo '</div>';
-		echo '</div>';
+		self::render_shell_end();
 	}
 
 	/**
@@ -220,8 +290,7 @@ final class CockpitShell {
 		if ( ! current_user_can( self::capability() ) ) {
 			return;
 		}
-		echo '<div class="wrap">';
-		echo '<h1>' . esc_html__( 'Knowledge Layer', 'mycelium' ) . '</h1>';
+		self::render_shell_start();
 		NoticeIsolation::render_owned_notice_region();
 		echo '<div id="mycelium-knowledge-app" class="mycelium-mount" data-surface="knowledge-layer">';
 		// The moved Vue SPA mounts onto #abilities-kl-app (its built bundle's
@@ -231,7 +300,107 @@ final class CockpitShell {
 		echo '<p>' . esc_html__( 'The Knowledge Layer interface mounts here.', 'mycelium' ) . '</p>';
 		echo '</div>';
 		echo '</div>';
-		echo '</div>';
+		self::render_shell_end();
+	}
+
+	/**
+	 * Open the shared Mycelium shell. AdapterAdminPage uses this same renderer so
+	 * PHP and Vue-administered surfaces have one primary navigation.
+	 */
+	public static function render_shell_start(): void {
+		echo '<div class="wrap mycelium-admin-shell" data-chat-mode="hidden" data-theme="dark">';
+		echo '<header class="mycelium-shell-header">';
+		echo '<a class="mycelium-shell-brand" href="' . esc_url( self::area_url( 'overview' ) ) . '">' . esc_html__( 'Mycelium', 'mycelium' ) . '</a>';
+		echo '<nav class="mycelium-shell-primary" aria-label="' . esc_attr__( 'Mycelium work areas', 'mycelium' ) . '">';
+		foreach ( self::primary_navigation() as $area => $label ) {
+			$current = self::current_area() === $area ? ' aria-current="page"' : '';
+			echo '<a data-mycelium-area="' . esc_attr( $area ) . '" href="' . esc_url( self::area_url( $area ) ) . '"' . $current . '>' . esc_html( $label ) . '</a>';
+		}
+		echo '</nav>';
+		echo '<div class="mycelium-shell-utilities">';
+		if ( self::adapter_is_available() ) {
+			$current = self::current_area() === 'settings' ? ' aria-current="page"' : '';
+			echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '"' . $current . '>' . esc_html__( 'Settings', 'mycelium' ) . '</a>';
+		}
+		echo '<span class="mycelium-shell-chat-status" role="status">' . esc_html__( 'Chat planned', 'mycelium' ) . '</span>';
+		echo '</div></header>';
+		echo '<div class="mycelium-shell-workspace" data-chat-mode="hidden"><main class="mycelium-shell-center">';
+	}
+
+	/** Close the shared shell opened by render_shell_start(). */
+	public static function render_shell_end(): void {
+		echo '</main>';
+		// This remains hidden in production. The Chat phase owns state changes
+		// between the pinned, floating, compact and hidden layout modes.
+		echo '<aside id="mycelium-chat-companion" class="mycelium-chat-companion" aria-label="' . esc_attr__( 'Chat', 'mycelium' ) . '" hidden>';
+		echo '<p>' . esc_html__( 'Chat is planned and is not available in this build.', 'mycelium' ) . '</p>';
+		echo '</aside></div></div>';
+	}
+
+	/** @return array<string,string> Ordered labels for the shared primary navigation. */
+	private static function primary_navigation(): array {
+		$navigation = array(
+			'overview'   => __( 'Overview', 'mycelium' ),
+			'knowledge'  => __( 'Knowledge', 'mycelium' ),
+			'abilities'  => __( 'Abilities', 'mycelium' ),
+		);
+		if ( self::adapter_is_available() ) {
+			$navigation['connections'] = __( 'Connections', 'mycelium' );
+		}
+		$navigation['activity'] = __( 'Activity', 'mycelium' );
+
+		return $navigation;
+	}
+
+	/**
+	 * Build an existing, capability-gated destination for a shell area.
+	 *
+	 * The query key controls only the shell's active visual state. Hash routes
+	 * remain client-side Knowledge routes, preserving deep links and history
+	 * without changing REST, permission, or adapter form contracts.
+	 */
+	private static function area_url( string $area ): string {
+		$base = function_exists( 'is_network_admin' ) && is_network_admin()
+			? network_admin_url( 'admin.php' )
+			: admin_url( 'admin.php' );
+
+		switch ( $area ) {
+			case 'overview':
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'overview' ), $base ) . '#/dashboard';
+			case 'knowledge':
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'knowledge' ), $base ) . '#/documents';
+			case 'connections':
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'bridges', self::AREA_QUERY => 'connections' ), $base );
+			case 'activity':
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/activity';
+			case 'settings':
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'abilities', 'subtab' => 'license', self::AREA_QUERY => 'settings' ), $base );
+			case 'abilities':
+			default:
+				return add_query_arg( array( 'page' => self::SUBPAGE_ABILITIES, self::AREA_QUERY => 'abilities' ), $base );
+		}
+	}
+
+	/** Resolve the active primary area from a whitelisted shell query value. */
+	private static function current_area(): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation state.
+		$area = isset( $_GET[ self::AREA_QUERY ] ) ? sanitize_key( wp_unslash( (string) $_GET[ self::AREA_QUERY ] ) ) : '';
+		if ( array_key_exists( $area, self::primary_navigation() ) || 'settings' === $area ) {
+			return $area;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only page selection.
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : '';
+		if ( self::SUBPAGE_ADAPTER === $page ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only tab selection.
+			$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';
+			// The existing adapter's Safety tab is MCP data protection, which is
+			// an Abilities concern. Only Connected Bridges maps to Connections;
+			// Settings is selected explicitly by its preserved license URL above.
+			return 'bridges' === $tab ? 'connections' : 'abilities';
+		}
+
+		return self::SUBPAGE_KNOWLEDGE === $page ? 'knowledge' : 'abilities';
 	}
 
 	/**

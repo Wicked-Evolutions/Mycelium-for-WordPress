@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import vm from 'node:vm'
 import { createPinia, setActivePinia } from 'pinia'
 
 globalThis.window = {
@@ -239,6 +240,60 @@ test('tag creation translates the frontend name to PHP title', async () => {
   assert.equal(created.name, 'Security')
   assert.equal(store.items[0].name, 'Security')
   assert.equal(store.total, 1)
+})
+
+test('shared shell follows Knowledge hash history and uses the shared selected-theme helper', async () => {
+  const source = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
+  const shellStyles = await readFile(new URL('../../src/Admin/assets/cockpit-shell.css', import.meta.url), 'utf8')
+  const router = await readFile(new URL('../src/router.js', import.meta.url), 'utf8')
+  const fixture = await readFile(new URL('../../tests/fixtures/admin-shell-layout.html', import.meta.url), 'utf8')
+
+  assert.match(source, /watch\(\(\) => route\.name, \(\) => applyPrimaryArea\(route\)\)/)
+  assert.match(source, /current\.name === 'dashboard'\) return 'overview'/)
+  assert.match(source, /current\.name === 'activity'\) return 'activity'/)
+  assert.match(source, /window\.MyceliumAdminShellTheme/)
+  assert.match(source, /shellTheme\.apply\(shell, val\)/)
+  assert.match(source, /link\.setAttribute\('aria-current', 'page'\)/)
+  assert.match(shellStyles, /\.mycelium-admin-shell\[data-theme="light"\]/)
+  assert.match(shellStyles, /\[data-chat-mode="pinned"\][\s\S]*minmax\(440px, 1fr\) var\(--mycelium-shell-chat-width\)/)
+  assert.match(shellStyles, /@container \(max-width: 780px\)/)
+  assert.match(router, /#\/documents\?record_scope=all/)
+  assert.match(router, /#\/sessions\?document_id=<id>/)
+  assert.match(router, /#\/observations\?document_id=<id>/)
+  assert.match(fixture, /data-fixture-chat-mode="hidden"/)
+  assert.match(fixture, /data-fixture-chat-mode="floating"/)
+  assert.match(fixture, /data-fixture-chat-mode="pinned"/)
+  assert.match(fixture, /data-fixture-chat-mode="expanded"/)
+  assert.match(fixture, /data-fixture-chat-mode="compact"/)
+  assert.match(fixture, /data-fixture-chat-close/)
+  assert.match(fixture, /Focusable center control/)
+  assert.doesNotMatch(fixture, /textarea|contenteditable|Send message/i)
+})
+
+test('shared shell helper restores the saved native theme and selects a safe narrow fixture mode', async () => {
+  const helper = await readFile(new URL('../../src/Admin/assets/cockpit-shell.js', import.meta.url), 'utf8')
+  const root = { dataset: {} }
+  const storage = new Map([['abilities-kl-theme', 'light']])
+  const window = {
+    localStorage: {
+      getItem: (key) => storage.get(key) || null,
+      setItem: (key, value) => storage.set(key, value),
+    },
+  }
+  const document = {
+    readyState: 'complete',
+    querySelectorAll: (selector) => selector === '.mycelium-admin-shell' ? [root] : [],
+  }
+
+  vm.runInNewContext(helper, { window, document })
+
+  assert.equal(root.dataset.theme, 'light')
+  window.MyceliumAdminShellTheme.apply(root, 'dark')
+  assert.equal(root.dataset.theme, 'dark')
+  assert.equal(storage.get('abilities-kl-theme'), 'dark')
+  assert.equal(window.MyceliumAdminShellLayout.modeForWidth('pinned', 760), 'pinned')
+  assert.equal(window.MyceliumAdminShellLayout.modeForWidth('pinned', 320), 'floating')
+  assert.equal(window.MyceliumAdminShellLayout.modeForWidth('expanded', 320), 'expanded')
 })
 
 test('document detail sends numeric tag_ids for add and remove operations', async () => {

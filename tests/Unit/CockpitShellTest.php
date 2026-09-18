@@ -20,6 +20,13 @@ use WickedEvolutions\Mycelium\Admin\LegacyMenuRedirector;
 use WickedEvolutions\Mycelium\Admin\NoticeIsolation;
 use WickedEvolutions\Mycelium\Core\SiblingGuard;
 
+if ( ! function_exists( 'mycelium_mcp_adapter_enabled' ) ) {
+	/** Test seam for the subsystem boot predicate used by CockpitShell. */
+	function mycelium_mcp_adapter_enabled(): bool {
+		return $GLOBALS['wp_test_mcp_adapter_enabled'] ?? true;
+	}
+}
+
 class CockpitShellTest extends TestCase {
 
 	protected function setUp(): void {
@@ -32,6 +39,8 @@ class CockpitShellTest extends TestCase {
 		$GLOBALS['wp_test_admin_url']         = 'https://example.com/wp-admin/';
 		$GLOBALS['wp_test_network_admin_url'] = 'https://example.com/wp-admin/network/';
 		$GLOBALS['wp_test_current_screen']    = null;
+		$GLOBALS['wp_test_mcp_adapter_enabled'] = true;
+		$GLOBALS['_wp_test_action_callbacks'] = array();
 		unset( $GLOBALS['_test_user_caps'] );
 	}
 
@@ -218,6 +227,12 @@ class CockpitShellTest extends TestCase {
 
 		CockpitShell::register( $guard );
 		CockpitShell::add_menu();
+		$this->assertNotContains( CockpitShell::SUBPAGE_ADAPTER, $this->submenu_slugs(), 'The sibling boot gate must also hide inactive adapter forms.' );
+		ob_start();
+		CockpitShell::render_shell_start();
+		$shell = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $shell );
+		$this->assertStringNotContainsString( 'data-mycelium-area="settings"', $shell );
 
 		$_GET = array( 'page' => 'plugins' );
 		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => 'plugins' );
@@ -330,6 +345,8 @@ class CockpitShellTest extends TestCase {
 
 		$this->assertStringContainsString( 'id="mycelium-knowledge-app"', $html );
 		$this->assertStringContainsString( 'data-surface="knowledge-layer"', $html );
+		$this->assertStringContainsString( 'data-mycelium-area="knowledge"', $html );
+		$this->assertStringContainsString( 'data-theme="dark"', $html );
 	}
 
 	public function test_abilities_surface_renders_only_a_dashboard_mount_point(): void {
@@ -387,9 +404,52 @@ class CockpitShellTest extends TestCase {
 		}
 		$this->assertNotNull( $adapter_entry );
 		$this->assertSame(
-			array( '\WickedEvolutions\McpAdapter\Admin\AdapterAdminPage', 'render_page' ),
+			array( 'WickedEvolutions\McpAdapter\Admin\AdapterAdminPage', 'render_page' ),
 			$adapter_entry['callback'],
 			'The re-parented submenu must render through the adapter page, not a kernel re-implementation.'
+		);
+	}
+
+	public function test_direct_adapter_safety_tab_remains_in_the_abilities_primary_area(): void {
+		$_GET = array( 'page' => CockpitShell::SUBPAGE_ADAPTER, 'tab' => 'safety' );
+
+		ob_start();
+		CockpitShell::render_shell_start();
+		$html = (string) ob_get_clean();
+
+		$this->assertMatchesRegularExpression(
+			'/data-mycelium-area="abilities"[^>]*aria-current="page"/',
+			$html
+		);
+		$this->assertDoesNotMatchRegularExpression(
+			'/data-mycelium-area="settings"[^>]*aria-current="page"/',
+			$html
+		);
+	}
+
+	public function test_inactive_mcp_subsystem_does_not_expose_autoloadable_adapter_forms(): void {
+		$GLOBALS['wp_test_mcp_adapter_enabled'] = false;
+		CockpitShell::add_menu();
+
+		$this->assertNotContains( CockpitShell::SUBPAGE_ADAPTER, $this->submenu_slugs() );
+
+		ob_start();
+		CockpitShell::render_shell_start();
+		$html = (string) ob_get_clean();
+		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $html );
+		$this->assertStringNotContainsString( 'data-mycelium-area="settings"', $html );
+	}
+
+	public function test_reparent_removes_the_old_top_level_render_callback_before_registering_the_submenu(): void {
+		$callback = array( 'WickedEvolutions\\McpAdapter\\Admin\\AdapterAdminPage', 'render_page' );
+		add_action( 'toplevel_page_' . CockpitShell::SUBPAGE_ADAPTER, $callback );
+
+		CockpitShell::add_menu();
+
+		$this->assertNotContains(
+			$callback,
+			$GLOBALS['_wp_test_action_callbacks']['toplevel_page_' . CockpitShell::SUBPAGE_ADAPTER] ?? array(),
+			'The retired top-level hook must not retain a second adapter renderer.'
 		);
 	}
 
