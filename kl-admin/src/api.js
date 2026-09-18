@@ -40,9 +40,29 @@ async function fetchResponse(endpoint, options = {}) {
   const response = await fetch(url, { ...options, method, headers })
   if (!response.ok) {
     const text = await response.text()
-    throw new Error(text)
+    throw responseError(response, text)
   }
   return response
+}
+
+export function responseError(response, text) {
+  const fallback = text.trim() || `Request failed (${response.status}).`
+  let payload = null
+
+  try {
+    payload = JSON.parse(text)
+  } catch {
+    // Non-JSON failures (proxies and WordPress fatal-error pages) remain plain text.
+  }
+
+  const message = typeof payload?.message === 'string' && payload.message.trim()
+    ? payload.message.trim()
+    : fallback
+  const error = new Error(message)
+  error.status = response.status
+  if (typeof payload?.code === 'string') error.code = payload.code
+  if (payload?.data !== undefined) error.data = payload.data
+  return error
 }
 
 async function request(endpoint, options = {}) {

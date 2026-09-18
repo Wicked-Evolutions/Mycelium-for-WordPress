@@ -3,12 +3,12 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 // Shared shell handoff for packages C and E. These are ordinary hash-query
 // contracts, not new REST parameters or finished views:
 //   #/documents                         default document library
-//   #/dashboard                         About this site (existing overview)
+//   #/documents?record_scope=site       About this site's stored records
 //   #/documents?record_scope=all        complete records browser
 //   #/sessions?document_id=<id>         a document's related sessions
 //   #/observations?document_id=<id>     a document's related findings
-// Views that do not yet consume a later query remain usable and must not claim
-// that the filtered relationship has already been implemented.
+// Package E consumes the relationship queries in its own slice. They are kept
+// explicit here so a document view never claims a generic activity page is filtered.
 const routes = [
   { path: '/', redirect: '/documents' },
   { path: '/dashboard', name: 'dashboard', component: () => import('./views/Dashboard.vue') },

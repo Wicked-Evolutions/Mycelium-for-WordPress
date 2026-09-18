@@ -11,6 +11,8 @@
             class="kl-filter"
             style="margin-left:auto; width:120px;"
             :value="doc.status"
+            :disabled="doc.locked"
+            :title="doc.locked ? 'Locked plugin-managed sources cannot be changed. Fork to edit.' : ''"
             @change="changeStatus($event.target.value)"
           >
             <option value="active">Active</option>
@@ -30,16 +32,17 @@
           <TagChip
             v-for="tag in (doc.tags || [])"
             :key="tag.id || tag.slug"
-            :label="tag.name || tag.slug"
+            :label="tag.title || tag.name || tag.slug"
             :color="tag.color || ''"
             :removable="!doc.locked"
             @remove="removeTag(tag)"
           />
           <span v-if="!doc.locked" class="kl-tag-add" title="Add tag" @click="showTagPicker = true">+</span>
+          <span v-else class="kl-cell-muted" title="Locked plugin-managed sources cannot be retagged. Fork to edit.">Tags locked</span>
         </div>
         <div style="margin-top:14px; display:flex; gap:10px;">
-          <button class="kl-btn kl-btn-secondary kl-btn-sm" @click="openPublish">{{ doc.wp_post_id ? '📤 Update Post' : '📤 Publish to Blog' }}</button>
-          <button class="kl-btn kl-btn-secondary kl-btn-sm">📋 Export</button>
+          <button class="kl-btn kl-btn-secondary kl-btn-sm" :disabled="doc.locked" :title="doc.locked ? 'Locked plugin-managed sources cannot be published. Fork to edit.' : ''" @click="openPublish">{{ doc.wp_post_id ? '📤 Update Post' : '📤 Publish to Blog' }}</button>
+          <button class="kl-btn kl-btn-secondary kl-btn-sm" disabled title="Export is not available yet.">📋 Export unavailable</button>
         </div>
       </div>
 
@@ -54,6 +57,7 @@
           <button class="kl-btn kl-btn-sm kl-btn-primary" style="margin-left:auto;" @click="forkDoc">Fork</button>
         </div>
       </div>
+      <p v-if="mutationError" style="padding: 0 28px; color:var(--sev-action);" role="alert">{{ mutationError }}</p>
 
       <!-- Tabs -->
       <div class="kl-tabs">
@@ -82,6 +86,7 @@
             :style="{ opacity: editing ? 1 : .5 }"
             @click="editing = true"
           >Edit Source</button>
+          <span v-else class="kl-cell-muted">Content is locked; fork this source to edit.</span>
         </div>
         <div v-if="!editing" class="kl-content-preview" v-html="renderedContent"></div>
         <div v-else>
@@ -92,7 +97,7 @@
             @blur="$event.target.style.borderColor = 'var(--border-default)'"
           ></textarea>
           <div style="margin-top:10px; display:flex; gap:8px; justify-content:flex-end;">
-            <button class="kl-btn kl-btn-secondary kl-btn-sm" @click="editing = false; editContent = doc.content">Cancel</button>
+            <button class="kl-btn kl-btn-secondary kl-btn-sm" @click="cancelContentEdit">Cancel</button>
             <button class="kl-btn kl-btn-primary kl-btn-sm" @click="saveContent">Save</button>
           </div>
         </div>
@@ -111,28 +116,40 @@
       <!-- Tab: Revisions -->
       <div v-if="activeTab === 'revisions'" class="kl-view-body" v-loading="store.revisionsLoading">
         <div
-          v-for="(rev, i) in store.revisions"
-          :key="rev.version || i"
+          v-for="rev in store.revisions"
+          :key="rev.id || rev.version"
           class="kl-revision-item"
         >
           <span class="kl-revision-ver">v{{ rev.version || '?' }}</span>
           <div class="kl-revision-info">
             <div class="kl-revision-summary">{{ rev.summary || rev.change_summary || 'No summary' }}</div>
-            <div class="kl-revision-meta">{{ formatFullDate(rev.created_at) }} · {{ rev.author || 'System' }}</div>
+            <div class="kl-revision-meta">{{ formatFullDate(rev.created_at) }} · {{ revisionAuthor(rev.changed_by) }}</div>
           </div>
           <button
-            v-if="i === 0"
+            v-if="rev.is_current"
             class="kl-btn kl-btn-sm kl-btn-ghost"
           >Current</button>
           <button
             v-else
             class="kl-btn kl-btn-sm kl-btn-secondary"
+            :disabled="doc.locked"
+            :title="doc.locked ? 'Locked plugin-managed sources cannot be restored. Fork to edit.' : ''"
             @click="restoreRevision(rev)"
           >Restore</button>
         </div>
         <p v-if="!store.revisionsLoading && store.revisions.length === 0" style="color:var(--text-muted);">
           No revisions yet.
         </p>
+        <p v-if="store.revisionsError" role="alert" style="color:var(--sev-action);">
+          Revisions could not be loaded: {{ store.revisionsError }}
+          <button class="kl-btn kl-btn-sm kl-btn-ghost" @click="changeRevisionPage(store.revisionsPage)">Retry</button>
+        </p>
+        <Pagination
+          :page="store.revisionsPage"
+          :per-page="store.revisionsPerPage"
+          :total="store.revisionsTotal"
+          @update:page="changeRevisionPage"
+        />
       </div>
 
       <!-- Tab: Sessions -->
@@ -155,6 +172,8 @@
           </div>
         </div>
         <p v-else style="color:var(--text-muted);">No sessions reference this document.</p>
+        <Pagination :page="sessionPage" :per-page="historyPerPage" :total="sessionHistory.total || 0" @update:page="changeSessionPage" />
+        <RouterLink :to="{ name: 'sessions', query: { document_id: doc.id } }">Open all sessions for document #{{ doc.id }}</RouterLink>
       </div>
 
       <!-- Tab: Observations -->
@@ -170,18 +189,18 @@
             <div class="kl-feed-body">
               <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
                 <span class="kl-badge" :class="`badge-${obs.severity || 'info'}`">{{ obs.severity || 'info' }}</span>
-                <span class="kl-badge" :class="`badge-${obs.status || 'open'}`">{{ obs.status || 'open' }}</span>
+                <span class="kl-badge" :class="`badge-${confirmedResolvedObservationIds.has(obs.id) ? 'resolved' : (obs.status || 'open')}`">{{ confirmedResolvedObservationIds.has(obs.id) ? 'resolved' : (obs.status || 'open') }}</span>
               </div>
-              <div class="kl-feed-title">{{ obs.title || obs.content }}</div>
-              <div class="kl-feed-sub">Session #{{ (obs.session_id || '').substring(0, 6) }} · {{ formatFullDate(obs.created_at) }}</div>
-              <div v-if="obs.content && obs.title" style="margin-top:6px; font-size:.8125rem; color:var(--text-secondary);">
-                {{ obs.content }}
-              </div>
+              <div class="kl-feed-title">{{ obs.description || obs.title || obs.content || 'No description supplied.' }}</div>
+              <div class="kl-feed-sub">Session {{ obs.session_id || '—' }} · {{ obs.category || '—' }} · {{ formatFullDate(obs.created_at) }}</div>
+              <div v-if="obs.source_diagnostic" class="kl-feed-sub">Diagnostic: {{ obs.source_diagnostic }}</div>
+              <div v-if="obs.resolution_note" class="kl-feed-sub">Resolution: {{ obs.resolution_note }}</div>
             </div>
             <div class="kl-feed-right">
               <button
-                v-if="obs.status === 'open'"
+                v-if="obs.status === 'open' && !confirmedResolvedObservationIds.has(obs.id)"
                 class="kl-btn kl-btn-sm kl-btn-success"
+                :disabled="resolvingObservationId === obs.id"
                 @click="resolveObservation(obs)"
               >Resolve</button>
               <span v-else style="font-family:var(--font-mono); font-size:.75rem; color:var(--status-active);">✓</span>
@@ -189,6 +208,13 @@
           </div>
         </div>
         <p v-else style="color:var(--text-muted);">No observations linked to this document.</p>
+        <p v-if="observationError" class="kl-cell-muted" role="alert">{{ observationError }}</p>
+        <p v-if="observationRefreshWarning" class="kl-cell-muted" role="status">
+          Finding resolution was confirmed, but the document details could not be refreshed: {{ observationRefreshWarning }}
+          <button class="kl-btn kl-btn-sm kl-btn-ghost" @click="retryObservationRefresh">Retry refresh</button>
+        </p>
+        <Pagination :page="observationPage" :per-page="historyPerPage" :total="observationHistory.total || 0" @update:page="changeObservationPage" />
+        <RouterLink :to="{ name: 'observations', query: { document_id: doc.id } }">Open all findings for document #{{ doc.id }}</RouterLink>
       </div>
 
       <!-- Tag Picker Dialog -->
@@ -202,7 +228,7 @@
           <el-option
             v-for="tag in availableTags"
             :key="tag.id"
-            :label="tag.name"
+            :label="tag.title"
             :value="tag.id"
           />
         </el-select>
@@ -229,6 +255,12 @@
                 </div>
                 <a v-if="publishResult.permalink" :href="publishResult.permalink" target="_blank" style="display:inline-block; margin-top:8px; font-size:.8125rem;">View Post →</a>
               </div>
+            </div>
+            <div v-if="publishError" role="alert" style="margin-bottom:12px; color:var(--sev-action);">
+              Publish failed: {{ publishError }}
+            </div>
+            <div v-if="publishRefreshWarning" role="status" style="margin-bottom:12px; color:var(--sev-attention);">
+              Post ID {{ publishResult?.post_id }} was confirmed, but the document details could not be refreshed: {{ publishRefreshWarning }}
             </div>
 
             <div class="kl-field-group">
@@ -266,7 +298,7 @@
                 <TagChip
                   v-for="tag in (doc.tags || [])"
                   :key="tag.id || tag.slug"
-                  :label="tag.name || tag.slug"
+                  :label="tag.title || tag.name || tag.slug"
                   :color="tag.color || ''"
                 />
               </div>
@@ -292,6 +324,8 @@ import { api } from '../api.js'
 import { useDocumentsStore, useTagsStore } from '../stores/index.js'
 import TypeBadge from '../components/TypeBadge.vue'
 import TagChip from '../components/TagChip.vue'
+import Pagination from '../components/Pagination.vue'
+import { confirmedPublishResult, revisionChangedBy } from '../utils/documentDetail.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -301,14 +335,25 @@ const tagsStore = useTagsStore()
 const activeTab = ref('content')
 const editing = ref(false)
 const editContent = ref('')
+const editVersion = ref(null)
 const showTagPicker = ref(false)
 const tagToAdd = ref('')
 const showPublish = ref(false)
 const publishing = ref(false)
 const publishResult = ref(null)
+const publishError = ref('')
+const publishRefreshWarning = ref('')
 const pubTitle = ref('')
 const pubExcerpt = ref('')
 const pubStatus = ref('draft')
+const sessionPage = ref(1)
+const observationPage = ref(1)
+const historyPerPage = 20
+const resolvingObservationId = ref(null)
+const observationError = ref('')
+const observationRefreshWarning = ref('')
+const confirmedResolvedObservationIds = ref(new Set())
+const mutationError = ref('')
 
 const tabs = [
   { key: 'content', label: 'Content' },
@@ -330,14 +375,20 @@ const metaFields = computed(() => {
   if (!doc.value) return {}
   const d = doc.value
   return {
+    id: d.id,
+    title: d.title,
     doc_type: d.doc_type,
     slug: d.slug,
-    locked: d.locked ? 'true' : 'false',
-    source: d.source || 'plugin',
-    version: d.version || '0.1.0',
-    parent_id: d.parent_id || 'null',
-    author_id: d.author_id || '0 (system)',
-    ...(d.metadata && typeof d.metadata === 'object' ? d.metadata : {}),
+    locked: Boolean(d.locked),
+    source: d.source ?? 'plugin',
+    version: d.version ?? null,
+    parent_id: d.parent_id ?? null,
+    author_id: d.author_id ?? null,
+    wp_post_id: d.wp_post_id ?? null,
+    excerpt: d.excerpt ?? null,
+    created_at: d.created_at ?? null,
+    updated_at: d.updated_at ?? null,
+    metadata: d.metadata ?? null,
   }
 })
 
@@ -348,30 +399,75 @@ const observationHistory = computed(() => doc.value?.history?.observations || {}
 
 const availableTags = computed(() => {
   const existingIds = new Set((doc.value?.tags || []).map(t => Number(t.id)))
-  return tagsStore.items.filter(t => !existingIds.has(Number(t.id)))
+  const tags = tagsStore.allItems.length ? tagsStore.allItems : tagsStore.items
+  return tags.filter(t => !existingIds.has(Number(t.id)))
 })
 
-async function loadDocument() {
+async function loadDocument({ resetEditor = true, loadRevisions = true } = {}) {
   const id = route.params.id
-  await store.fetchDocument(id)
-  if (doc.value) {
+  await loadHistory()
+  if (resetEditor && doc.value) {
     editContent.value = doc.value.content || ''
+    editVersion.value = doc.value.version
   }
-  store.fetchRevisions(id)
-  tagsStore.fetchTags()
+  if (loadRevisions) {
+    try {
+      await store.fetchRevisions(id, 1)
+    } catch {
+      // The revisions tab retains its last confirmed page and shows a retryable error.
+    }
+  }
+  if (loadRevisions) {
+    tagsStore.fetchTags()
+    tagsStore.fetchAllTags()
+  }
+}
+
+function historyPage(page, totalPages) {
+  return Math.min(Math.max(1, Number(page) || 1), Math.max(1, Number(totalPages) || 1))
+}
+
+async function loadHistory(nextSessionPage = sessionPage.value, nextObservationPage = observationPage.value) {
+  const id = route.params.id
+  const requestHistory = async (sessionsPage, observationsPage) => {
+    await store.fetchDocument(id, {
+      sessions_page: sessionsPage,
+      sessions_per_page: historyPerPage,
+      observations_page: observationsPage,
+      observations_per_page: historyPerPage,
+    })
+  }
+
+  await requestHistory(nextSessionPage, nextObservationPage)
+  const validSessionPage = historyPage(nextSessionPage, sessionHistory.value.total_pages)
+  const validObservationPage = historyPage(nextObservationPage, observationHistory.value.total_pages)
+  if (validSessionPage !== nextSessionPage || validObservationPage !== nextObservationPage) {
+    await requestHistory(validSessionPage, validObservationPage)
+  }
+  sessionPage.value = validSessionPage
+  observationPage.value = validObservationPage
 }
 
 async function changeStatus(status) {
-  await store.updateDocument(route.params.id, { status }, doc.value.version)
+  await documentMutation(() => store.updateDocument(route.params.id, { status }, doc.value.version))
 }
 
 async function saveContent() {
-  await store.updateDocument(route.params.id, { content: editContent.value }, doc.value.version)
+  if (await documentMutation(() => store.updateDocument(route.params.id, { content: editContent.value }, editVersion.value))) {
+    editContent.value = doc.value.content || ''
+    editVersion.value = doc.value.version
+    editing.value = false
+  }
+}
+
+function cancelContentEdit() {
+  editContent.value = doc.value?.content || ''
+  editVersion.value = doc.value?.version || null
   editing.value = false
 }
 
 async function forkDoc() {
-  const forked = await store.forkDocument(route.params.id)
+  const forked = await documentMutation(() => store.forkDocument(route.params.id))
   if (forked?.id) {
     router.push(`/documents/${forked.id}`)
   }
@@ -381,25 +477,77 @@ async function removeTag(tag) {
   const tagIds = (doc.value.tags || [])
     .filter(t => Number(t.id) !== Number(tag.id))
     .map(t => Number(t.id))
-  await store.updateDocument(route.params.id, { tag_ids: tagIds }, doc.value.version)
+  await documentMutation(() => store.updateDocument(route.params.id, { tag_ids: tagIds }, doc.value.version))
 }
 
 async function addTag() {
   if (!tagToAdd.value) return
   const tagIds = new Set((doc.value.tags || []).map(t => Number(t.id)))
   tagIds.add(Number(tagToAdd.value))
-  await store.updateDocument(route.params.id, { tag_ids: [...tagIds] }, doc.value.version)
-  showTagPicker.value = false
-  tagToAdd.value = ''
+  if (await documentMutation(() => store.updateDocument(route.params.id, { tag_ids: [...tagIds] }, doc.value.version))) {
+    showTagPicker.value = false
+    tagToAdd.value = ''
+  }
 }
 
 async function restoreRevision(rev) {
-  await store.restoreRevision(route.params.id, rev.version, doc.value.version)
-  await loadDocument()
+  if (await documentMutation(() => store.restoreRevision(route.params.id, rev.version, doc.value.version))) await loadDocument()
 }
 
-function resolveObservation(obs) {
-  // Placeholder — observations resolve endpoint TBD
+async function documentMutation(action) {
+  mutationError.value = ''
+  try {
+    return await action()
+  } catch (error) {
+    mutationError.value = `Document could not be saved: ${error?.message || 'Request failed.'}`
+    return null
+  }
+}
+
+async function changeRevisionPage(page) {
+  try {
+    await store.fetchRevisions(route.params.id, page)
+  } catch {
+    // The store retains the last confirmed page and exposes a retryable error.
+  }
+}
+
+async function changeSessionPage(page) {
+  await loadHistory(page, 1)
+}
+
+async function changeObservationPage(page) {
+  await loadHistory(sessionPage.value, page)
+}
+
+async function resolveObservation(obs) {
+  observationError.value = ''
+  observationRefreshWarning.value = ''
+  resolvingObservationId.value = obs.id
+  try {
+    await api.put(`observations/${obs.id}/resolve`, { note: '' })
+    confirmedResolvedObservationIds.value = new Set([...confirmedResolvedObservationIds.value, obs.id])
+  } catch (error) {
+    observationError.value = `Finding could not be resolved: ${error?.message || 'Request failed.'}`
+    return
+  } finally {
+    resolvingObservationId.value = null
+  }
+
+  try {
+    await loadHistory()
+  } catch (error) {
+    observationRefreshWarning.value = error?.message || 'Request failed.'
+  }
+}
+
+async function retryObservationRefresh() {
+  observationRefreshWarning.value = ''
+  try {
+    await loadHistory()
+  } catch (error) {
+    observationRefreshWarning.value = error?.message || 'Request failed.'
+  }
 }
 
 function openPublish() {
@@ -407,11 +555,16 @@ function openPublish() {
   pubExcerpt.value = doc.value.excerpt || ''
   pubStatus.value = 'draft'
   publishResult.value = null
+  publishError.value = ''
+  publishRefreshWarning.value = ''
   showPublish.value = true
 }
 
 async function publishDoc() {
   publishing.value = true
+  publishResult.value = null
+  publishError.value = ''
+  publishRefreshWarning.value = ''
   try {
     const method = doc.value.wp_post_id ? 'put' : 'post'
     const result = await api[method](`documents/${route.params.id}/publish`, {
@@ -420,11 +573,15 @@ async function publishDoc() {
       post_excerpt: pubExcerpt.value,
       post_status: pubStatus.value,
     })
+    if (!confirmedPublishResult(result)) throw new Error('The publish response did not confirm a post ID.')
     publishResult.value = result
-    // Refresh document to get wp_post_id
-    await store.fetchDocument(route.params.id)
+    try {
+      await loadHistory()
+    } catch (error) {
+      publishRefreshWarning.value = error?.message || 'Request failed.'
+    }
   } catch (e) {
-    publishResult.value = { error: e.message }
+    publishError.value = e?.message || 'Request failed.'
   } finally {
     publishing.value = false
   }
@@ -440,6 +597,10 @@ function formatMetaValue(val) {
   if (val === null || val === undefined) return 'null'
   if (typeof val === 'object') return JSON.stringify(val)
   return String(val)
+}
+
+function revisionAuthor(changedBy) {
+  return revisionChangedBy(changedBy)
 }
 
 function simpleMarkdown(md) {
@@ -477,8 +638,20 @@ function simpleMarkdown(md) {
 }
 
 watch(() => route.params.id, () => {
-  if (route.params.id) loadDocument()
+  if (route.params.id) {
+    sessionPage.value = 1
+    observationPage.value = 1
+    editVersion.value = null
+    observationError.value = ''
+    observationRefreshWarning.value = ''
+    confirmedResolvedObservationIds.value = new Set()
+    loadDocument()
+  }
 })
+
+watch(() => route.query.tab, (tab) => {
+  if (tabs.some((candidate) => candidate.key === tab)) activeTab.value = tab
+}, { immediate: true })
 
 onMounted(loadDocument)
 </script>

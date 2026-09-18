@@ -25,7 +25,10 @@ export const useDocumentsStore = defineStore('documents', {
     currentLoading: false,
     revisions: [],
     revisionsTotal: 0,
+    revisionsPage: 1,
+    revisionsPerPage: 20,
     revisionsLoading: false,
+    revisionsError: '',
     filters: {
       doc_type: '',
       status: '',
@@ -60,10 +63,15 @@ export const useDocumentsStore = defineStore('documents', {
       }
     },
 
-    async fetchDocument(id) {
+    async fetchDocument(id, history = {}) {
       this.currentLoading = true
       try {
-        this.current = await api.get(`documents/${id}`)
+        const params = new URLSearchParams()
+        for (const [key, value] of Object.entries(history)) {
+          if (value !== undefined && value !== null) params.set(key, value)
+        }
+        const query = params.toString()
+        this.current = await api.get(`documents/${id}${query ? `?${query}` : ''}`)
         this.cacheDocumentVersions([this.current])
       } finally {
         this.currentLoading = false
@@ -86,12 +94,21 @@ export const useDocumentsStore = defineStore('documents', {
       return forked
     },
 
-    async fetchRevisions(id) {
+    async fetchRevisions(id, page = this.revisionsPage) {
       this.revisionsLoading = true
+      this.revisionsError = ''
       try {
-        const result = await api.getCollection(`documents/${id}/revisions`)
+        const requestedPage = Math.max(1, Number(page) || 1)
+        const result = await api.getCollection(`documents/${id}/revisions`, {
+          page: requestedPage,
+          per_page: this.revisionsPerPage,
+        })
         this.revisions = result.items
         this.revisionsTotal = result.total
+        this.revisionsPage = requestedPage
+      } catch (error) {
+        this.revisionsError = error?.message || 'Revisions could not be loaded.'
+        throw error
       } finally {
         this.revisionsLoading = false
       }

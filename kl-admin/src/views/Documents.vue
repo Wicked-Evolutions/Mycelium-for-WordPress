@@ -2,9 +2,9 @@
   <div class="kl-view">
     <!-- Page Header -->
     <div class="kl-page-header">
-      <h1 class="kl-page-title">Documents</h1>
+      <h1 class="kl-page-title">{{ pageTitle }}</h1>
       <span style="flex:1"></span>
-      <button class="kl-btn kl-btn-primary" @click="showCreate = true">+ Create</button>
+      <button class="kl-btn kl-btn-primary" @click="openCreate">+ Create</button>
     </div>
 
     <!-- Bulk Action Bar -->
@@ -23,7 +23,6 @@
         Document {{ error.id }}: {{ error.error || error.code || 'Unknown error' }}
       </li>
     </ul>
-
     <!-- Toolbar -->
     <div class="kl-toolbar">
       <input
@@ -34,8 +33,8 @@
         @input="onSearchInput"
       />
       <select class="kl-filter" v-model="store.filters.doc_type" @change="applyFilters">
-        <option value="">All Types</option>
-        <option v-for="t in docTypes" :key="t" :value="t">{{ t }}</option>
+        <option v-if="!isSiteRecords" value="">{{ typeFilterLabel }}</option>
+        <option v-for="t in visibleDocTypes" :key="t" :value="t">{{ t }}</option>
       </select>
       <select class="kl-filter" v-model="store.filters.status" @change="applyFilters">
         <option value="">All Statuses</option>
@@ -46,7 +45,7 @@
       </select>
       <select class="kl-filter" v-model="store.filters.tags" @change="applyFilters">
         <option value="">All Tags</option>
-        <option v-for="tag in tagsStore.items" :key="tag.id" :value="tag.id">{{ tag.title }}</option>
+        <option v-for="tag in tagOptions" :key="tag.id" :value="tag.id">{{ tag.title }}</option>
       </select>
     </div>
 
@@ -67,19 +66,25 @@
           </tr>
         </thead>
         <tbody>
-          <tr
-            v-for="doc in store.items"
-            :key="doc.id"
-            @click="goToDetail(doc.id)"
-          >
-            <td class="col-check" @click.stop>
+          <template v-for="doc in store.items" :key="doc.id">
+          <tr>
+            <td class="col-check">
               <input
                 type="checkbox"
                 :checked="selectedIds.includes(doc.id)"
                 @change="toggleSelect(doc.id)"
               />
             </td>
-            <td class="kl-cell-title">{{ doc.title }}</td>
+            <td class="kl-cell-title">
+              <RouterLink :to="`/documents/${doc.id}`">{{ doc.title }}</RouterLink>
+              <button
+                class="kl-btn kl-btn-sm kl-btn-ghost quick-toggle"
+                type="button"
+                :aria-expanded="expandedId === doc.id"
+                :aria-controls="`document-quick-${doc.id}`"
+                @click="toggleQuickView(doc.id)"
+              >{{ expandedId === doc.id ? 'Hide quick view' : 'Quick view' }}</button>
+            </td>
             <td><TypeBadge :type="doc.doc_type" /></td>
             <td>
               <div class="kl-tags-row">
@@ -95,6 +100,26 @@
             <td class="kl-cell-muted">{{ doc.source || 'plugin' }}</td>
             <td class="kl-cell-mono kl-cell-muted">{{ formatDate(doc.updated_at) }}</td>
           </tr>
+          <tr v-if="expandedId === doc.id" :id="`document-quick-${doc.id}`" class="kl-quick-row">
+            <td></td>
+            <td colspan="6">
+              <p v-if="quickLoading">Loading full document…</p>
+              <p v-else-if="quickError" class="is-error" role="alert">{{ quickError }}</p>
+              <template v-else-if="quickDocument">
+                <p>{{ quickDocument.excerpt || 'No excerpt.' }}</p>
+                <div class="kl-quick-meta">v{{ quickDocument.version || '—' }} · {{ quickDocument.locked ? 'Locked source — fork to edit' : 'Editable' }} · {{ quickDocument.slug || 'No slug' }}</div>
+                <pre class="kl-quick-content">{{ quickDocument.content || 'No content.' }}</pre>
+                <pre v-if="quickDocument.metadata" class="kl-quick-metadata">{{ formatMetadata(quickDocument.metadata) }}</pre>
+                <div class="kl-quick-links">
+                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'content' } }">Open full document</RouterLink>
+                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'revisions' } }">Revisions</RouterLink>
+                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'sessions' } }">Sessions</RouterLink>
+                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'observations' } }">Findings</RouterLink>
+                </div>
+              </template>
+            </td>
+          </tr>
+          </template>
           <tr v-if="!store.loading && store.items.length === 0">
             <td colspan="7" style="text-align:center; padding:40px; color:var(--text-muted);">
               No documents found.
@@ -122,7 +147,7 @@
         style="width:100%"
       >
         <el-option
-          v-for="tag in tagsStore.items"
+          v-for="tag in tagOptions"
           :key="tag.id"
           :label="tag.title"
           :value="tag.id"
@@ -150,6 +175,7 @@
 
     <!-- Create Document Dialog -->
     <el-dialog v-model="showCreate" title="Create Document" width="560px">
+      <p v-if="createError" class="kl-create-error" role="alert">{{ createError }}</p>
       <div class="kl-create-form">
         <div class="kl-form-row">
           <label class="kl-form-label">Title</label>
@@ -191,7 +217,7 @@
             style="width:100%"
           >
             <el-option
-              v-for="tag in tagsStore.items"
+            v-for="tag in tagOptions"
               :key="tag.id"
               :label="tag.title"
               :value="tag.id"
@@ -209,29 +235,37 @@
       </div>
       <template #footer>
         <el-button @click="showCreate = false">Cancel</el-button>
-        <el-button type="primary" :disabled="!newDoc.title || !newDoc.doc_type" @click="confirmCreate">Create</el-button>
+        <el-button type="primary" :disabled="!newDoc.title || !newDoc.doc_type || createRunning" :loading="createRunning" @click="confirmCreate">Create</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useDocumentsStore, useTagsStore } from '../stores/index.js'
 import { bulkActionOutcome } from '../stores/documents.js'
+import { api } from '../api.js'
+import { CREATABLE_DOCUMENT_TYPES, documentScope } from '../utils/documentRecords.js'
 import TypeBadge from '../components/TypeBadge.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TagChip from '../components/TagChip.vue'
 import Pagination from '../components/Pagination.vue'
 
 const router = useRouter()
+const route = useRoute()
 const store = useDocumentsStore()
 const tagsStore = useTagsStore()
 
 const searchInput = ref(store.filters.search)
 const selectedIds = ref([])
 const showCreate = ref(false)
+const expandedId = ref(null)
+const quickDocument = ref(null)
+const quickLoading = ref(false)
+const quickError = ref('')
+let quickRequest = 0
 
 const defaultDoc = () => ({
   title: '',
@@ -254,12 +288,17 @@ const bulkProcessed = ref(null)
 const bulkErrors = ref([])
 const bulkRequestError = ref('')
 const bulkRunning = ref(false)
+const createError = ref('')
+const createRunning = ref(false)
 
-const docTypes = [
-  'skill', 'agent', 'knowledge', 'course', 'config',
-  'diagnostic', 'boot', 'essence', 'template',
-  'site-identity', 'site-state', 'capabilities',
-]
+const docTypes = CREATABLE_DOCUMENT_TYPES
+const isAllRecords = computed(() => route.query.record_scope === 'all')
+const isSiteRecords = computed(() => route.query.record_scope === 'site')
+const scope = computed(() => documentScope(route.query.record_scope))
+const pageTitle = computed(() => scope.value.title)
+const typeFilterLabel = computed(() => isAllRecords.value ? 'All record types' : (isSiteRecords.value ? 'Choose a site record type' : 'All Types'))
+const visibleDocTypes = computed(() => scope.value.types)
+const tagOptions = computed(() => tagsStore.allItems.length ? tagsStore.allItems : tagsStore.items)
 
 const allSelected = computed(() =>
   store.items.length > 0 && store.items.every(d => selectedIds.value.includes(d.id))
@@ -275,6 +314,9 @@ function onSearchInput() {
 }
 
 function applyFilters() {
+  if (isSiteRecords.value && !scope.value.types.includes(store.filters.doc_type)) {
+    store.setFilter('doc_type', scope.value.types[0])
+  }
   store.page = 1
   store.fetchDocuments()
 }
@@ -289,8 +331,30 @@ function changePage(p) {
   store.fetchDocuments()
 }
 
-function goToDetail(id) {
-  router.push(`/documents/${id}`)
+async function toggleQuickView(id) {
+  if (expandedId.value === id) {
+    quickRequest += 1
+    expandedId.value = null
+    quickDocument.value = null
+    quickError.value = ''
+    quickLoading.value = false
+    return
+  }
+  const request = ++quickRequest
+  expandedId.value = id
+  quickDocument.value = null
+  quickError.value = ''
+  quickLoading.value = true
+  try {
+    const document = await api.get(`documents/${id}`)
+    if (request !== quickRequest || expandedId.value !== id) return
+    quickDocument.value = document
+  } catch (error) {
+    if (request !== quickRequest || expandedId.value !== id) return
+    quickError.value = `Quick view could not be loaded: ${error?.message || 'Request failed.'}`
+  } finally {
+    if (request === quickRequest && expandedId.value === id) quickLoading.value = false
+  }
 }
 
 function toggleSelect(id) {
@@ -369,16 +433,30 @@ async function runBulkAction(action, extra = {}) {
 }
 
 async function confirmCreate() {
+  if (createRunning.value) return
   const payload = { ...newDoc }
   if (!payload.slug) delete payload.slug
-  const created = await store.createDocument(payload)
-  showCreate.value = false
-  Object.assign(newDoc, defaultDoc())
-  if (created?.id) {
-    router.push(`/documents/${created.id}`)
-  } else {
-    store.fetchDocuments()
+  createError.value = ''
+  createRunning.value = true
+  try {
+    const created = await store.createDocument(payload)
+    showCreate.value = false
+    Object.assign(newDoc, defaultDoc())
+    if (created?.id) {
+      router.push(`/documents/${created.id}`)
+    } else {
+      store.fetchDocuments()
+    }
+  } catch (error) {
+    createError.value = `Document could not be created: ${error?.message || 'Request failed.'}`
+  } finally {
+    createRunning.value = false
   }
+}
+
+function openCreate() {
+  createError.value = ''
+  showCreate.value = true
 }
 
 function formatDate(dateStr) {
@@ -393,9 +471,30 @@ function formatDate(dateStr) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-onMounted(() => {
+function formatMetadata(metadata) {
+  return JSON.stringify(metadata, null, 2)
+}
+
+function applyRouteScope() {
+  const allowed = visibleDocTypes.value
+  if (isSiteRecords.value && !scope.value.types.includes(store.filters.doc_type)) {
+    store.setFilter('doc_type', scope.value.types[0])
+  }
+  if (!isSiteRecords.value && store.filters.doc_type && !allowed.includes(store.filters.doc_type)) {
+    store.setFilter('doc_type', '')
+  }
   store.fetchDocuments()
+}
+
+onMounted(() => {
   tagsStore.fetchTags()
+  tagsStore.fetchAllTags()
+  applyRouteScope()
+})
+
+watch(() => route.query.record_scope, applyRouteScope)
+watch(showCreate, (isOpen) => {
+  if (!isOpen) createError.value = ''
 })
 </script>
 
@@ -412,11 +511,20 @@ onMounted(() => {
   color: var(--sev-action);
 }
 
+.quick-toggle { margin-left: 8px; }
+.kl-quick-row td { background: var(--bg-overlay); }
+.kl-quick-row p { margin: 8px 0; }
+.kl-quick-meta, .kl-quick-content, .kl-quick-metadata { color: var(--text-muted); font-family: var(--font-mono); font-size: .75rem; }
+.kl-quick-content, .kl-quick-metadata { max-height: 160px; overflow: auto; white-space: pre-wrap; }
+.kl-quick-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
+.is-error { color: var(--sev-action); }
+.kl-create-error { margin: 0 0 14px; color: var(--sev-action); }
+
 .kl-bulk-errors {
   margin: 0;
   padding: 8px var(--content-pad) 8px calc(var(--content-pad) + 18px);
   border-bottom: 1px solid var(--border-default);
-  background: var(--bg-elevated);
+  background: var(--bg-overlay);
   font-family: var(--font-mono);
   font-size: .75rem;
   line-height: 1.6;

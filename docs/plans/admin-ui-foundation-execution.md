@@ -80,3 +80,23 @@ Verification on the final reviewed source diff:
 - Astra/high independent review found five issues; all were corrected and focused re-review reported no unresolved findings. Browser checks additionally caught a content-box overflow, corrected before the final review. The review label "ready for founder review" is not a new merge gate: J's sprint authority includes these tested merges.
 
 Full integration, contract and package checks remain the final combined-candidate gate. No live-site deployment, tag or release was performed.
+
+## Package C — Knowledge records (#81)
+
+Implemented on `codex/admin-knowledge` from reviewed shell merge `58aadf8` by the scoped Terra/high role, with independent Astra/high reviews and root browser verification. No Knowledge storage schema, capability or write-version contract changed.
+
+Preservation mapping for this slice:
+
+| Inventory | Working destination and evidence |
+|---|---|
+| D01–D16 | Documents retains real search/status/type/tag filters, sorting, server pagination, cross-page selection and existing per-record bulk results. Compact colored Type/Tags/Status/Source/Updated rows add a labelled inline quick view and title/full-view links. All 12 creation choices and original defaults remain; creation failures stay in the dialog. Focused frontend and REST contract tests cover requests/results; browser verified actual create, duplicate slug, 20-item pages and unknown future type. |
+| R01–R08, R21–R22 | Full document detail retains content editing, expected_version, status, tags, lock/fork rules and every canonical/arbitrary metadata field. About this site selects actual essence/identity/state records; All records includes 18 known types and does not hide future values. Browser verified a stale save conflict with retained draft, locked-source fork, metadata with zero/false/null/escaped markup, and more than 100 tag choices. |
+| R09–R15 | Revision author/currentness and paginated revisions/sessions/findings use real totals. History reads preserve unsaved content and its original version. Quick-view history links select exact detail tabs. Finding descriptions, full session IDs, category, diagnostic source and resolution note use actual model fields. Resolution confirmation survives failed refresh with GET-only retry. The complete filtered Activity destinations are handed to E. |
+| R16–R19 | Publish/update keeps linked WordPress identity, fields and guarded version contract. Confirmed post ID survives follow-up read failure; publication refresh preserves history page parameters. Browser exercised failed publication, successful retry to local draft post, and failed refresh after confirmation. |
+| R20 | Existing inert Export is visibly unavailable and tracked separately in #86. No false download claim. |
+| T01–T09 | Tags retain title/slug/color/description, stable numeric IDs, created time and cross-entity assignment counts. Management has real search/pagination and routes to tagged documents; all choices are fetched for selectors. Last-page deletion returns to a valid page. Existing bulk API remains unchanged. Frontend tag pagination/deletion regressions and existing REST contracts verify the paths. |
+| C01–C10 (Knowledge portion) | Existing Vue/Pinia/router/REST integration remains. Shared top navigation, theme, responsive table containment, structured errors and all existing document routes remain; no new framework/dependency. WordPress JSON errors retain status/code/data while showing their readable message. |
+
+Focused gates: Knowledge documents REST contract tests **50 tests / 280 assertions**; broader initial Knowledge admin/documents selection **70 / 381**; final frontend suite **30 passed, zero failed/skipped**; build, notices verification (**48 packages**), clean rebuild (**two committed assets**) and diff checks pass. Existing Rollup dependency annotation warnings remain nonfatal. Full combined suites and package checks run after D/E.
+
+Independent review identified and closed stale editor resets, quick-view request ordering, related-history page reconciliation, last-tag-page recovery, publication feedback, revision-page failure truthfulness and inline history access. A second pass closed publication/history refresh and confirmed-resolution feedback defects; the final small model-field rendering correction was independently reviewed. Root inspected real WordPress 6.9.4 / PHP 8.2 using synthetic records, 23 revisions, 26 related sessions, 105 additional tags and an unknown type. At 320px the page stays 320px wide; the complete table scrolls within its own region. Synthetic failure flags were removed. No live website was changed.

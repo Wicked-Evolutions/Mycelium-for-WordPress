@@ -10,26 +10,30 @@ export function tagRequest(data) {
   return payload
 }
 
-function tagResponse(tag) {
-  return tag && tag.name === undefined
-    ? { ...tag, name: tag.title }
-    : tag
+export function tagResponse(tag) {
+  if (!tag) return tag
+  const title = tag.title ?? tag.name ?? ''
+  return { ...tag, title, name: title }
 }
 
 export const useTagsStore = defineStore('tags', {
   state: () => ({
     items: [],
     total: 0,
+    page: 1,
+    perPage: 100,
+    allItems: [],
     loading: false,
     fetched: false,
   }),
 
   actions: {
-    async fetchTags(force = false) {
-      if (this.fetched && !force) return
+    async fetchTags(force = false, page = this.page) {
+      if (this.fetched && !force && page === this.page) return
       this.loading = true
       try {
-        const result = await api.getCollection('tags', { per_page: 100 })
+        this.page = page
+        const result = await api.getCollection('tags', { page: this.page, per_page: this.perPage })
         this.items = result.items.map(tagResponse)
         this.total = result.total
         this.fetched = true
@@ -38,9 +42,29 @@ export const useTagsStore = defineStore('tags', {
       }
     },
 
+    async fetchAllTags(force = false) {
+      if (this.allItems.length && !force) return this.allItems
+      this.loading = true
+      try {
+        const first = await api.getCollection('tags', { page: 1, per_page: 100 })
+        const items = first.items.map(tagResponse)
+        const pages = Math.ceil(first.total / 100)
+        for (let page = 2; page <= pages; page += 1) {
+          const result = await api.getCollection('tags', { page, per_page: 100 })
+          items.push(...result.items.map(tagResponse))
+        }
+        this.allItems = items
+        this.total = first.total
+        return items
+      } finally {
+        this.loading = false
+      }
+    },
+
     async createTag(data) {
       const tag = await api.post('tags', tagRequest(data))
       this.fetched = false
+      this.allItems = []
       await this.fetchTags(true)
       return tagResponse(tag)
     },
@@ -48,6 +72,7 @@ export const useTagsStore = defineStore('tags', {
     async updateTag(id, data) {
       const tag = await api.put(`tags/${id}`, tagRequest(data))
       this.fetched = false
+      this.allItems = []
       await this.fetchTags(true)
       return tagResponse(tag)
     },
@@ -55,7 +80,10 @@ export const useTagsStore = defineStore('tags', {
     async deleteTag(id) {
       await api.del(`tags/${id}`)
       this.fetched = false
-      await this.fetchTags(true)
+      this.allItems = []
+      const remaining = Math.max(0, this.total - 1)
+      const lastPage = Math.max(1, Math.ceil(remaining / this.perPage))
+      await this.fetchTags(true, Math.min(this.page, lastPage))
     },
   },
 })

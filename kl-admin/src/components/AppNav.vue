@@ -36,11 +36,9 @@ defineEmits(['toggle-theme'])
 const route = useRoute()
 const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
 const knowledgeItems = [
-  { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && current.query.record_scope !== 'all') || current.name === 'document-detail' },
-  { to: { name: 'dashboard' }, label: 'About this site', active: (current) => current.name === 'dashboard' },
+  { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && !current.query.record_scope) || current.name === 'document-detail' },
+  { to: { name: 'documents', query: { record_scope: 'site' } }, label: 'About this site', active: (current) => current.name === 'documents' && current.query.record_scope === 'site' },
   { to: { name: 'tags' }, label: 'Tags', active: (current) => current.name === 'tags' },
-  // Package C owns the records view. Until then this is the existing Documents
-  // view with an explicit, preserved query handoff rather than a fake screen.
   { to: { name: 'documents', query: { record_scope: 'all' } }, label: 'All records', active: (current) => current.name === 'documents' && current.query.record_scope === 'all' },
 ]
 
