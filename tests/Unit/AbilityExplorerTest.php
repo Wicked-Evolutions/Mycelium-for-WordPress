@@ -26,19 +26,99 @@ if ( ! function_exists( 'get_current_network_id' ) ) {
 	}
 }
 
+/** Minimal exact-state database seam for the AbilityExplorer save caller. */
+class AbilityExplorerConditionalWpdb {
+	public $options = 'wp_options';
+	public $sitemeta = 'wp_sitemeta';
+	public $before_write;
+	public $fail_reads = false;
+	public $fail_writes = false;
+	public $last_error = '';
+	public $query_calls = array();
+	private $last_args = array();
+
+	public function prepare( $query, ...$args ) {
+		$this->last_args = $args;
+		return $query;
+	}
+
+	public function get_results( $query, $output = null ) {
+		if ( $this->fail_reads ) {
+			$this->last_error = 'SELECT command denied';
+			return false;
+		}
+		$this->last_error = '';
+		$key = false !== strpos( $query, $this->sitemeta ) ? 'site:' . PermissionStore::OPTION : PermissionStore::OPTION;
+		if ( ! array_key_exists( $key, $GLOBALS['_wp_options_store'] ) ) {
+			return array();
+		}
+		$raw = maybe_serialize( $GLOBALS['_wp_options_store'][ $key ] );
+		if ( false !== strpos( $query, $this->sitemeta ) ) {
+			return array( array( 'meta_id' => 31, 'site_id' => (string) ( $GLOBALS['wp_test_current_network_id'] ?? 1 ), 'meta_value' => $raw ) );
+		}
+		return array( array( 'option_id' => 11, 'option_value' => $raw, 'autoload' => 'yes' ) );
+	}
+
+	public function query( $query ) {
+		$this->query_calls[] = $query;
+		$this->last_error = '';
+		if ( $this->fail_writes ) {
+			$this->last_error = 'UPDATE command denied';
+			return false;
+		}
+		if ( 0 === strpos( $query, 'INSERT INTO ' ) ) {
+			if ( array_key_exists( PermissionStore::OPTION, $GLOBALS['_wp_options_store'] ) ) {
+				$this->last_error = "Duplicate entry 'mycelium_permissions' for key 'option_name'";
+				return false;
+			}
+			$GLOBALS['_wp_options_store'][ PermissionStore::OPTION ] = maybe_unserialize( $this->last_args[1] );
+			return 1;
+		}
+		if ( is_callable( $this->before_write ) ) {
+			$callback = $this->before_write;
+			$this->before_write = null;
+			$callback();
+		}
+		$is_network = false !== strpos( $query, $this->sitemeta );
+		$key = $is_network ? 'site:' . PermissionStore::OPTION : PermissionStore::OPTION;
+		$expected = $this->last_args[ $is_network ? 4 : 3 ] ?? null;
+		if ( ! array_key_exists( $key, $GLOBALS['_wp_options_store'] ) || $expected !== maybe_serialize( $GLOBALS['_wp_options_store'][ $key ] ) ) {
+			return 0;
+		}
+		$GLOBALS['_wp_options_store'][ $key ] = maybe_unserialize( $this->last_args[0] );
+		return 1;
+	}
+
+	public function get_var( $query ) {
+		$this->last_error = '';
+		$is_network = false !== strpos( $query, $this->sitemeta );
+		$key = $is_network ? 'site:' . PermissionStore::OPTION : PermissionStore::OPTION;
+		$expected = $this->last_args[ $is_network ? 3 : 2 ] ?? null;
+		return array_key_exists( $key, $GLOBALS['_wp_options_store'] ) && $expected === maybe_serialize( $GLOBALS['_wp_options_store'][ $key ] ) ? '1' : null;
+	}
+}
+
 class AbilityExplorerTest extends TestCase {
 
 	protected function setUp(): void {
 		global $_wp_options_store, $_wp_registered_abilities;
 		$_wp_options_store = array();
 		$_wp_registered_abilities = array();
+		$GLOBALS['_wp_test_action_callbacks'] = array();
+		$GLOBALS['_wp_test_filter_callbacks'] = array();
+		$GLOBALS['wpdb'] = new AbilityExplorerConditionalWpdb();
 		$_GET = array();
-		unset( $GLOBALS['_wp_test_is_multisite'], $GLOBALS['wp_test_is_network_admin'], $GLOBALS['_test_user_caps'], $GLOBALS['_wp_test_fail_update_option'], $GLOBALS['wp_test_home_url'], $GLOBALS['wp_test_network_home_url'], $GLOBALS['wp_test_current_network_id'], $GLOBALS['_test_current_user_id'] );
+		unset( $GLOBALS['_wp_test_is_multisite'], $GLOBALS['wp_test_is_network_admin'], $GLOBALS['_test_user_caps'], $GLOBALS['_wp_test_fail_update_option'], $GLOBALS['wp_test_home_url'], $GLOBALS['wp_test_network_home_url'], $GLOBALS['wp_test_current_network_id'], $GLOBALS['wp_test_current_blog_id'], $GLOBALS['_test_current_user_id'] );
 		$GLOBALS['wp_test_mcp_adapter_enabled'] = true;
 		$this->register_ability( 'content/get-post', 'content', 'read' );
 		$this->register_ability( 'content/update-post', 'content', 'write' );
 		$this->register_ability( 'content/create-post', 'content', 'write' );
 		$this->register_ability( 'crm/send-mail', 'fluent-crm', 'write' );
+	}
+
+	protected function tearDown(): void {
+		unset( $GLOBALS['wpdb'], $GLOBALS['_wp_test_filter_callbacks'], $GLOBALS['_wp_test_action_callbacks'] );
+		parent::tearDown();
 	}
 
 	private function register_ability( string $name, string $category, string $operation ): void {
@@ -281,29 +361,76 @@ class AbilityExplorerTest extends TestCase {
 		$explorer = $this->explorer();
 		$explorer->save( $this->changes( array( 'content' => array( 'read' => '1' ) ) ), true, true );
 		$before = get_option( PermissionStore::OPTION );
-		$GLOBALS['_wp_test_fail_update_option'][ PermissionStore::OPTION ] = true;
+		$GLOBALS['wpdb']->fail_writes = true;
 		$result = $explorer->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
 		$this->assertSame( 'save_failed', $result['code'] );
 		$this->assertSame( $before, get_option( PermissionStore::OPTION ) );
 	}
 
-	public function test_readback_failure_is_reported_when_storage_changes_after_write(): void {
-		$registry = new ModuleRegistry();
-		$registry->register( new Module( 'content', array( 'categories' => array( 'content' ), 'detection' => null ) ) );
-		$registry->register( new Module( 'crm', array( 'categories' => array( 'fluent-crm' ), 'detection' => null ) ) );
-		$store = new class( $registry ) extends PermissionStore {
-			public function update_option( array $value ) {
-				parent::update_option( $value );
-				update_option( self::OPTION, array( 'content' => array( 'read' => true, 'write' => false, 'delete' => false ) ) );
-				return true;
-			}
+	public function test_interleaved_ui_save_conflicts_without_losing_a_denial(): void {
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'crm' => array( 'read' => true, 'write' => true, 'delete' => false ),
+		) );
+		$GLOBALS['wpdb']->before_write = static function (): void {
+			update_option( PermissionStore::OPTION, array(
+				'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+				'crm' => array( 'read' => true, 'write' => false, 'delete' => false ),
+				'_overrides' => array( 'content/update-post' => false ),
+			) );
 		};
-		$result = ( new AbilityExplorer( $registry, $store ) )->save(
-			$this->changes( array( 'content' => array( 'read' => '0' ) ) ),
-			true,
-			true
+
+		$result = $this->explorer()->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+
+		$this->assertSame( 'conflict', $result['code'] );
+		$this->assertStringContainsString( 'changed elsewhere', $result['message'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['_overrides']['content/update-post'] );
+	}
+
+	public function test_conflict_redirect_renders_actionable_feedback_and_the_browser_draft_form(): void {
+		$_GET = array(
+			'abilities_view'    => 'permissions',
+			'permission_result' => 'conflict',
 		);
+
+		ob_start();
+		$this->explorer()->render();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'Permission settings changed elsewhere before your draft could be saved.', $html );
+		$this->assertStringContainsString( 'data-mycelium-permission-form', $html );
+		$this->assertStringContainsString( 'data-mycelium-draft-scope=', $html );
+	}
+
+	public function test_network_sanitizer_can_deny_a_requested_grant_and_caller_does_not_claim_it_was_saved(): void {
+		$GLOBALS['_wp_test_is_multisite'] = true;
+		update_site_option( PermissionStore::OPTION, array( 'content' => array( 'read' => true, 'write' => false, 'delete' => false ) ) );
+		$calls = 0;
+		add_filter( 'sanitize_option_' . PermissionStore::OPTION, static function ( $value ) use ( &$calls ) {
+			$calls++;
+			$value['content']['write'] = false;
+			return $value;
+		} );
+
+		$result = $this->explorer()->save( $this->changes( array( 'content' => array( 'write' => '1' ) ) ), true, true );
+
+		$this->assertSame( 1, $calls );
 		$this->assertSame( 'readback_failed', $result['code'] );
+		$this->assertFalse( get_site_option( PermissionStore::OPTION )['content']['write'] );
+	}
+
+	public function test_post_save_replacement_is_detected_by_the_actual_caller(): void {
+		update_option( PermissionStore::OPTION, array( 'content' => array( 'read' => true, 'write' => true, 'delete' => false ) ) );
+		add_action( 'updated_option', static function ( $option ): void {
+			if ( PermissionStore::OPTION === $option ) {
+				$GLOBALS['_wp_options_store'][ $option ]['content']['write'] = false;
+			}
+		} );
+
+		$result = $this->explorer()->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+
+		$this->assertSame( 'readback_failed', $result['code'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['content']['write'] );
 	}
 
 	public function test_readback_compares_normalized_legacy_boolean_values(): void {
@@ -317,6 +444,48 @@ class AbilityExplorerTest extends TestCase {
 
 		$this->assertTrue( $result['ok'] );
 		$this->assertSame( array( 'read' => true, 'write' => false, 'delete' => false ), get_option( PermissionStore::OPTION )['crm'] );
+	}
+
+	public function test_same_state_ui_save_verifies_the_database_revision_without_an_update(): void {
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'crm'     => array( 'read' => true, 'write' => true, 'delete' => false ),
+		) );
+		$before_queries = count( $GLOBALS['wpdb']->query_calls );
+
+		$result = $this->explorer()->save( $this->changes( array( 'content' => array( 'read' => '1' ) ) ), true, true );
+
+		$this->assertTrue( $result['ok'] );
+		$this->assertSame( $before_queries, count( $GLOBALS['wpdb']->query_calls ) );
+	}
+
+	public function test_ui_save_uses_exact_storage_in_site_and_network_contexts(): void {
+		update_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'crm'     => array( 'read' => true, 'write' => true, 'delete' => false ),
+		) );
+		$this->assertTrue( $this->explorer()->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true )['ok'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['content']['read'] );
+
+		$GLOBALS['_wp_test_is_multisite'] = true;
+		$GLOBALS['wp_test_is_network_admin'] = true;
+		$GLOBALS['wp_test_current_network_id'] = 2;
+		update_site_option( PermissionStore::OPTION, array(
+			'content' => array( 'read' => true, 'write' => true, 'delete' => false ),
+			'crm'     => array( 'read' => true, 'write' => true, 'delete' => false ),
+		) );
+		$this->assertTrue( $this->explorer()->save( $this->changes( array( 'crm' => array( 'write' => '0' ) ) ), true, true )['ok'] );
+		$this->assertFalse( get_site_option( PermissionStore::OPTION )['crm']['write'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION )['content']['read'] );
+	}
+
+	public function test_ui_save_reports_database_read_errors_without_a_write(): void {
+		$GLOBALS['wpdb']->fail_reads = true;
+
+		$result = $this->explorer()->save( $this->changes( array( 'content' => array( 'read' => '0' ) ) ), true, true );
+
+		$this->assertSame( 'read_failed', $result['code'] );
+		$this->assertFalse( get_option( PermissionStore::OPTION, false ) );
 	}
 
 	public function test_site_and_network_contexts_do_not_widen_each_other(): void {

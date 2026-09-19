@@ -106,6 +106,12 @@ if ( ! function_exists( 'maybe_unserialize' ) ) {
 	}
 }
 
+if ( ! function_exists( 'maybe_serialize' ) ) {
+	function maybe_serialize( $value ) {
+		return is_array( $value ) || is_object( $value ) ? serialize( $value ) : $value;
+	}
+}
+
 if ( ! function_exists( 'get_option' ) ) {
 	function get_option( $option, $default = false ) {
 		global $_wp_options_store;
@@ -146,6 +152,12 @@ if ( ! function_exists( 'wp_cache_get' ) ) {
 		}
 		$found = false;
 		return false;
+	}
+}
+if ( ! function_exists( 'wp_cache_delete' ) ) {
+	function wp_cache_delete( $key, $group = '' ) {
+		$GLOBALS['_wp_test_cache_deletes'][] = array( $key, $group );
+		return true;
 	}
 }
 if ( ! function_exists( 'add_option' ) ) {
@@ -261,6 +273,16 @@ if ( ! function_exists( 'delete_transient' ) ) {
 if ( ! function_exists( 'is_multisite' ) ) {
 	function is_multisite() {
 		return ! empty( $GLOBALS['_wp_test_is_multisite'] );
+	}
+}
+if ( ! function_exists( 'get_current_network_id' ) ) {
+	function get_current_network_id() {
+		return (int) ( $GLOBALS['wp_test_current_network_id'] ?? 1 );
+	}
+}
+if ( ! function_exists( 'get_current_blog_id' ) ) {
+	function get_current_blog_id() {
+		return (int) ( $GLOBALS['wp_test_current_blog_id'] ?? 1 );
 	}
 }
 if ( ! function_exists( 'get_site_option' ) ) {
@@ -562,8 +584,9 @@ if ( ! function_exists( 'wp_new_user_notification' ) ) {
 	}
 }
 
-// Action / filter no-op stubs with a recording variant for boot-order tests.
+// Executable action/filter stubs with recording for boot-order tests.
 $_wp_test_action_callbacks = array();
+$_wp_test_filter_callbacks = array();
 
 if ( ! function_exists( 'add_action' ) ) {
 	function add_action( $hook, $callback, $priority = 10, $args = 1 ) {
@@ -584,11 +607,21 @@ if ( ! function_exists( 'do_action' ) ) {
 }
 if ( ! function_exists( 'add_filter' ) ) {
 	function add_filter( $hook, $callback, $priority = 10, $args = 1 ) {
+		$GLOBALS['_wp_test_filter_callbacks'][ $hook ][] = array(
+			'callback' => $callback,
+			'priority' => (int) $priority,
+			'args'     => (int) $args,
+		);
 		return true;
 	}
 }
 if ( ! function_exists( 'remove_filter' ) ) {
 	function remove_filter( $hook, $callback, $priority = 10 ) {
+		foreach ( $GLOBALS['_wp_test_filter_callbacks'][ $hook ] ?? array() as $index => $registered ) {
+			if ( $registered['callback'] === $callback && $registered['priority'] === (int) $priority ) {
+				unset( $GLOBALS['_wp_test_filter_callbacks'][ $hook ][ $index ] );
+			}
+		}
 		return true;
 	}
 }
@@ -612,7 +645,23 @@ if ( ! function_exists( 'remove_all_actions' ) ) {
 }
 if ( ! function_exists( 'apply_filters' ) ) {
 	function apply_filters( $hook, $value, ...$args ) {
+		$callbacks = $GLOBALS['_wp_test_filter_callbacks'][ $hook ] ?? array();
+		usort( $callbacks, static function ( $a, $b ) {
+			return $a['priority'] <=> $b['priority'];
+		} );
+		foreach ( $callbacks as $registered ) {
+			if ( is_callable( $registered['callback'] ) ) {
+				$filter_args = array_slice( array_merge( array( $value ), $args ), 0, max( 1, $registered['args'] ) );
+				$value = call_user_func_array( $registered['callback'], $filter_args );
+			}
+		}
 		return $value;
+	}
+}
+
+if ( ! function_exists( 'sanitize_option' ) ) {
+	function sanitize_option( $option, $value ) {
+		return apply_filters( 'sanitize_option_' . $option, $value, $option, $value );
 	}
 }
 
