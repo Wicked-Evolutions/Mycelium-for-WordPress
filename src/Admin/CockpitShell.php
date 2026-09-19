@@ -297,7 +297,11 @@ final class CockpitShell {
 		// The moved Vue SPA mounts onto #abilities-kl-app (its built bundle's
 		// hard-coded mount target). Kept as the alpha id so the byte-identical
 		// bundle mounts without a rebuild.
-		echo '<div id="abilities-kl-app">';
+		$settings_links = '';
+		if ( self::adapter_is_available() ) {
+			$settings_links = ' data-mycelium-settings-network-url="' . esc_attr( self::area_url( 'settings-network' ) ) . '" data-mycelium-settings-license-url="' . esc_attr( self::area_url( 'settings-license' ) ) . '"';
+		}
+		echo '<div id="abilities-kl-app"' . $settings_links . '>';
 		echo '<p>' . esc_html__( 'The Knowledge Layer interface mounts here.', 'mycelium' ) . '</p>';
 		echo '</div>';
 		echo '</div>';
@@ -319,10 +323,8 @@ final class CockpitShell {
 		}
 		echo '</nav>';
 		echo '<div class="mycelium-shell-utilities">';
-		if ( self::adapter_is_available() ) {
-			$current = self::current_area() === 'settings' ? ' aria-current="page"' : '';
-			echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '"' . $current . '>' . esc_html__( 'Settings', 'mycelium' ) . '</a>';
-		}
+		$current = self::current_area() === 'settings' ? ' aria-current="page"' : '';
+		echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '"' . $current . '>' . esc_html__( 'Settings', 'mycelium' ) . '</a>';
 		echo '<span class="mycelium-shell-chat-status" role="status">' . esc_html__( 'Chat planned', 'mycelium' ) . '</span>';
 		echo '</div></header>';
 		echo '<div class="mycelium-shell-workspace" data-chat-mode="hidden"><main class="mycelium-shell-center">';
@@ -375,7 +377,11 @@ final class CockpitShell {
 			case 'activity':
 				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/activity';
 			case 'settings':
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'settings' ), $base ) . '#/diagnostics';
+			case 'settings-network':
 				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'safety', 'mcp_section' => 'network', self::AREA_QUERY => 'settings' ), $base );
+			case 'settings-license':
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'abilities', 'subtab' => 'license', self::AREA_QUERY => 'settings' ), $base );
 			case 'abilities':
 			default:
 				return add_query_arg( array( 'page' => self::SUBPAGE_ABILITIES, self::AREA_QUERY => 'abilities' ), $base );

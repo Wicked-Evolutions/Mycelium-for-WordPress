@@ -14,19 +14,12 @@ if ( ! function_exists( 'maybe_serialize' ) ) {
 	}
 }
 
-if ( ! function_exists( 'wp_cache_delete' ) ) {
-	function wp_cache_delete( $key, $group = '' ) {
-		$GLOBALS['_job_guard_cache_deletes'][] = array( $key, $group );
-		return true;
-	}
-}
-
 class JobExecutionGuardTest extends TestCase {
 
 	protected function setUp(): void {
 		global $_wp_options_store;
 		$_wp_options_store                    = array();
-		$GLOBALS['_job_guard_cache_deletes'] = array();
+		$GLOBALS['_wp_test_cache_deletes'] = array();
 		unset( $GLOBALS['wpdb'] );
 		$this->reset_process_locks();
 	}
@@ -64,7 +57,7 @@ class JobExecutionGuardTest extends TestCase {
 
 		$this->assertSame( $lease_b, $_wp_options_store[ $key ], 'A must not remove B\'s replacement lease.' );
 		$this->assertSame( maybe_serialize( $lease_a ), $GLOBALS['wpdb']->delete_calls[0]['where']['option_value'] );
-		$this->assertSame( array(), $GLOBALS['_job_guard_cache_deletes'], 'A value mismatch did not delete or invalidate B.' );
+		$this->assertSame( array(), $GLOBALS['_wp_test_cache_deletes'], 'A value mismatch did not delete or invalidate B.' );
 	}
 
 	public function test_owner_release_deletes_the_exact_lease_and_clears_process_local_state() {
@@ -81,7 +74,7 @@ class JobExecutionGuardTest extends TestCase {
 		$this->assertArrayNotHasKey( $lease['key'], $_wp_options_store );
 		$this->assertSame(
 			array( array( $lease['key'], 'options' ) ),
-			$GLOBALS['_job_guard_cache_deletes']
+			$GLOBALS['_wp_test_cache_deletes']
 		);
 
 		$next = $guard->acquire( $job );

@@ -232,7 +232,7 @@ class CockpitShellTest extends TestCase {
 		CockpitShell::render_shell_start();
 		$shell = (string) ob_get_clean();
 		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $shell );
-		$this->assertStringNotContainsString( 'data-mycelium-area="settings"', $shell );
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics"', $shell );
 
 		$_GET = array( 'page' => 'plugins' );
 		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => 'plugins' );
@@ -438,7 +438,44 @@ class CockpitShellTest extends TestCase {
 		CockpitShell::render_shell_start();
 		$html = (string) ob_get_clean();
 		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $html );
-		$this->assertStringNotContainsString( 'data-mycelium-area="settings"', $html );
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics"', $html );
+	}
+
+	public function test_settings_uses_the_existing_knowledge_diagnostics_route_and_marks_the_shared_primary_area(): void {
+		$_GET = array( 'page' => CockpitShell::SUBPAGE_KNOWLEDGE, 'mycelium_area' => 'settings' );
+
+		ob_start();
+		CockpitShell::render_shell_start();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics" aria-current="page"', $html );
+	}
+
+	public function test_knowledge_mount_provides_server_authoritative_settings_destinations_only_when_mcp_is_available(): void {
+		ob_start();
+		CockpitShell::render_knowledge_mount();
+		$available = (string) ob_get_clean();
+		$this->assertStringContainsString( 'data-mycelium-settings-network-url="https://example.com/wp-admin/admin.php?page=mcp-adapter&amp;tab=safety&amp;mcp_section=network&amp;mycelium_area=settings"', $available );
+		$this->assertStringContainsString( 'data-mycelium-settings-license-url="https://example.com/wp-admin/admin.php?page=mcp-adapter&amp;tab=abilities&amp;subtab=license&amp;mycelium_area=settings"', $available );
+
+		$GLOBALS['wp_test_mcp_adapter_enabled'] = false;
+		ob_start();
+		CockpitShell::render_knowledge_mount();
+		$unavailable = (string) ob_get_clean();
+		$this->assertStringContainsString( 'id="abilities-kl-app"', $unavailable );
+		$this->assertStringNotContainsString( 'data-mycelium-settings-network-url=', $unavailable );
+		$this->assertStringNotContainsString( 'data-mycelium-settings-license-url=', $unavailable );
+	}
+
+	public function test_settings_destinations_use_the_network_admin_base_when_rendered_in_network_admin(): void {
+		$GLOBALS['wp_test_is_network_admin'] = true;
+
+		ob_start();
+		CockpitShell::render_knowledge_mount();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'data-mycelium-settings-network-url="https://example.com/wp-admin/network/admin.php?page=mcp-adapter&amp;tab=safety&amp;mcp_section=network&amp;mycelium_area=settings"', $html );
+		$this->assertStringContainsString( 'data-mycelium-settings-license-url="https://example.com/wp-admin/network/admin.php?page=mcp-adapter&amp;tab=abilities&amp;subtab=license&amp;mycelium_area=settings"', $html );
 	}
 
 	public function test_reparent_removes_the_old_top_level_render_callback_before_registering_the_submenu(): void {

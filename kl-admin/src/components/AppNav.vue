@@ -1,15 +1,24 @@
 <template>
   <nav class="kl-context-nav" :aria-label="navigationLabel">
     <div class="kl-context-nav-links">
-      <router-link
-        v-for="item in navItems"
-        :key="item.label"
-        :to="item.to"
-        class="kl-context-nav-item"
-        :aria-current="isActive(item) ? 'page' : undefined"
-      >
-        {{ item.label }}
-      </router-link>
+      <template v-for="item in navItems" :key="item.label">
+        <a
+          v-if="item.href"
+          :href="item.href"
+          class="kl-context-nav-item"
+          :aria-current="isActive(item) ? 'page' : undefined"
+        >
+          {{ item.label }}
+        </a>
+        <router-link
+          v-else
+          :to="item.to"
+          class="kl-context-nav-item"
+          :aria-current="isActive(item) ? 'page' : undefined"
+        >
+          {{ item.label }}
+        </router-link>
+      </template>
     </div>
     <div class="kl-context-nav-tools">
       <button
@@ -34,8 +43,10 @@ defineProps({
 defineEmits(['toggle-theme'])
 
 const route = useRoute()
-const isActivity = computed(() => ['activity', 'sessions', 'observations', 'diagnostics'].includes(route.name))
+const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
 const isOverview = computed(() => route.name === 'dashboard')
+const isSettings = computed(() => route.name === 'diagnostics')
+const settingsLinks = document.getElementById('abilities-kl-app')?.dataset || {}
 const knowledgeItems = [
   { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && !current.query.record_scope) || current.name === 'document-detail' },
   { to: { name: 'documents', query: { record_scope: 'site' } }, label: 'About this site', active: (current) => current.name === 'documents' && current.query.record_scope === 'site' },
@@ -57,8 +68,13 @@ const overviewItems = [
   { to: { name: 'sessions' }, label: 'Work history', active: (current) => current.name === 'sessions' },
   { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
 ]
-const navItems = computed(() => isOverview.value ? overviewItems : isActivity.value ? activityItems : knowledgeItems)
-const navigationLabel = computed(() => isOverview.value ? 'Overview navigation' : isActivity.value ? 'Activity navigation' : 'Knowledge navigation')
+const settingsItems = computed(() => [
+  { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
+  ...(settingsLinks.myceliumSettingsNetworkUrl ? [{ href: settingsLinks.myceliumSettingsNetworkUrl, label: 'Network', active: () => false }] : []),
+  ...(settingsLinks.myceliumSettingsLicenseUrl ? [{ href: settingsLinks.myceliumSettingsLicenseUrl, label: 'License', active: () => false }] : []),
+])
+const navItems = computed(() => isSettings.value ? settingsItems.value : isOverview.value ? overviewItems : isActivity.value ? activityItems : knowledgeItems)
+const navigationLabel = computed(() => isSettings.value ? 'Settings navigation' : isOverview.value ? 'Overview navigation' : isActivity.value ? 'Activity navigation' : 'Knowledge navigation')
 
 function isActive(item) {
   return item.active(route)
