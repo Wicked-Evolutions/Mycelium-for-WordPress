@@ -85,10 +85,14 @@ final class AbilityExplorer {
 
 		try {
 			$changes = $this->decode_changes( $raw_changes );
-			// Read immediately before constructing the module-replacement payload.
-			// The complete flags come from this same snapshot, not from the filtered
-			// HTML or a previously rendered page.
-			$current = $this->current_raw_state();
+			// Read the exact database revision immediately before constructing the
+			// replacement payload. The complete flags come from this same token, not
+			// from filtered HTML, the option cache, or a previously rendered page.
+			$snapshot = $this->store->conditional_snapshot();
+			if ( empty( $snapshot['ok'] ) || ! isset( $snapshot['state'] ) || ! is_array( $snapshot['state'] ) ) {
+				return $this->failure( 'read_failed', __( 'Current permission settings could not be read safely. No settings were changed.', 'mycelium' ) );
+			}
+			$current = $snapshot['state'];
 			$resolved = $this->complete_current_state( $current );
 			$input    = $this->complete_patch_input( $changes, $current, $resolved );
 			$patched  = $this->store->patch_permissions( $current, $input );
@@ -99,33 +103,42 @@ final class AbilityExplorer {
 			return $this->failure( 'read_failed', __( 'Current permission settings could not be read. No settings were changed.', 'mycelium' ) );
 		}
 
-		if ( ! $this->store->update_option( $patched ) ) {
+		$result = $this->store->conditional_update_option( $snapshot, $patched );
+		if ( empty( $result['ok'] ) ) {
+			if ( 'conflict' === ( $result['code'] ?? '' ) ) {
+				return $this->failure( 'conflict', __( 'Permission settings changed elsewhere before your draft could be saved. Review the current settings, then resubmit your pending edits.', 'mycelium' ) );
+			}
+			if ( 'post_write_observer_failed' === ( $result['code'] ?? '' ) ) {
+				return $this->failure( 'post_write_observer_failed', __( 'Permission settings were written, but a post-save observer failed. Refresh before making another change.', 'mycelium' ) );
+			}
 			return $this->failure( 'save_failed', __( 'Permission settings could not be saved. Your pending edits remain unchanged in this browser.', 'mycelium' ) );
 		}
 
-		// Read after the verified write. A success response never claims that an
-		// unobserved persistence result is active.
-		$raw_readback = $this->current_raw_state();
+		// Read a second exact database revision after the conditional success. A
+		// success response never claims that an unobserved persistence result is
+		// active, including when the successful operation was an exact-state no-op.
+		$readback_snapshot = $this->store->conditional_snapshot();
+		if ( empty( $readback_snapshot['ok'] ) || ! isset( $readback_snapshot['state'] ) || ! is_array( $readback_snapshot['state'] ) ) {
+			return $this->failure( 'readback_failed', __( 'Permission settings were written but could not be read back safely. Refresh before making another change.', 'mycelium' ) );
+		}
 		// PermissionStore normalizes legacy boolean representations during its
 		// write. Compare the same complete, normalized state on each side so an
 		// untouched legacy '1'/'0' does not turn a confirmed save into a false
 		// failure, while a genuinely different stored value still fails closed.
 		try {
 			$expected_readback = $this->complete_current_state( $patched );
-			$actual_readback   = $this->complete_current_state( $raw_readback );
+			$actual_readback   = $this->complete_current_state( $readback_snapshot['state'] );
 		} catch ( InvalidArgumentException $exception ) {
 			return $this->failure( 'readback_failed', __( 'Permission settings were written but could not be read back safely. Refresh before making another change.', 'mycelium' ) );
 		}
 		if ( $actual_readback !== $expected_readback ) {
 			return $this->failure( 'readback_failed', __( 'Permission settings were written but could not be read back safely. Refresh before making another change.', 'mycelium' ) );
 		}
-		$this->store->flush_cache();
-		$readback = $this->store->resolved();
 		foreach ( $input as $module => $operations ) {
 			if ( '_overrides' === $module ) {
 				continue;
 			}
-			if ( ! isset( $readback[ $module ] ) || $readback[ $module ] !== $operations ) {
+			if ( ! isset( $actual_readback[ $module ] ) || $actual_readback[ $module ] !== $operations ) {
 				return $this->failure( 'readback_failed', __( 'Permission settings were written but could not be read back safely. Refresh before making another change.', 'mycelium' ) );
 			}
 		}
@@ -134,7 +147,7 @@ final class AbilityExplorer {
 			'ok'      => true,
 			'code'    => 'saved',
 			'message' => __( 'Permission settings saved and read back.', 'mycelium' ),
-			'state'   => $readback,
+			'state'   => $actual_readback,
 		);
 	}
 
@@ -264,7 +277,15 @@ final class AbilityExplorer {
 			echo '<div class="notice notice-success inline"><p>' . esc_html__( 'Permission settings saved and read back.', 'mycelium' ) . '</p></div>';
 			return;
 		}
-		if ( in_array( $result, array( 'invalid_nonce', 'forbidden', 'invalid_payload', 'read_failed', 'save_failed', 'readback_failed' ), true ) ) {
+		if ( 'conflict' === $result ) {
+			echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'Permission settings changed elsewhere before your draft could be saved. Review the current settings, then resubmit your pending edits.', 'mycelium' ) . '</p></div>';
+			return;
+		}
+		if ( 'post_write_observer_failed' === $result ) {
+			echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'Permission settings were written, but a post-save observer failed. Refresh before making another change.', 'mycelium' ) . '</p></div>';
+			return;
+		}
+		if ( in_array( $result, array( 'invalid_nonce', 'forbidden', 'invalid_payload', 'read_failed', 'save_failed', 'readback_failed', 'post_write_observer_failed' ), true ) ) {
 			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Permission settings were not confirmed. Your browser draft remains available when JavaScript is enabled.', 'mycelium' ) . '</p></div>';
 		}
 	}
@@ -396,13 +417,6 @@ final class AbilityExplorer {
 		}
 		foreach ( $overrides as $ability => $value ) { if ( ! is_string( $ability ) || ! isset( $catalog[ $ability ] ) || empty( $catalog[ $ability ]['managed'] ) || ! is_string( $value ) || ! in_array( $value, array( 'block', 'inherit' ), true ) ) { throw new InvalidArgumentException( __( 'An ability override is invalid.', 'mycelium' ) ); } }
 		return array( 'modules' => $modules, 'overrides' => $overrides );
-	}
-
-	private function current_raw_state(): array {
-		$current = is_multisite() ? get_site_option( PermissionStore::OPTION, false ) : get_option( PermissionStore::OPTION, false );
-		if ( false === $current ) { return $this->store->default_permissions(); }
-		if ( ! is_array( $current ) ) { throw new InvalidArgumentException( __( 'Stored permission settings are invalid and cannot be safely changed here.', 'mycelium' ) ); }
-		return $current;
 	}
 
 	/**

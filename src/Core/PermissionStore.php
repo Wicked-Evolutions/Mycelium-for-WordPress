@@ -443,6 +443,472 @@ class PermissionStore {
 	}
 
 	/**
+	 * Capture the exact storage revision used to construct an admin patch.
+	 *
+	 * This deliberately reads the database row rather than the option cache. The
+	 * returned `state` is the complete parsed legacy-compatible value for
+	 * patch_permissions(); `display` is normalized only for presentation. Neither
+	 * is the expected-write token: that remains the private raw bytes and row
+	 * identity carried in this array for conditional_update_option().
+	 *
+	 * @return array{ok:bool,code:string,state?:array,display?:array,exists?:bool,scope?:string}
+	 */
+	public function conditional_snapshot() {
+		$identity = $this->conditional_storage_identity();
+		if ( ! $identity['ok'] ) {
+			return $identity;
+		}
+
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return $this->conditional_failure( 'storage_unavailable' );
+		}
+
+		try {
+			if ( 'network' === $identity['scope'] ) {
+				$query = $wpdb->prepare(
+					"SELECT meta_id, site_id, meta_value FROM {$identity['table']} WHERE site_id = %d AND meta_key = %s LIMIT 2",
+					$identity['network_id'],
+					self::OPTION
+				);
+			} else {
+				$query = $wpdb->prepare(
+					"SELECT option_id, option_value, autoload FROM {$identity['table']} WHERE option_name = %s LIMIT 2",
+					self::OPTION
+				);
+			}
+			$rows = $wpdb->get_results( $query, 'ARRAY_A' );
+		} catch ( \Throwable $exception ) {
+			return $this->conditional_failure( 'storage_read_failed' );
+		}
+
+		// wpdb returns an empty array for some failed SELECTs. Do not turn that
+		// WordPress-shaped failure into a first-install snapshot.
+		if ( ! is_array( $rows ) || $this->conditional_database_has_error() ) {
+			return $this->conditional_failure( 'storage_read_failed' );
+		}
+		if ( count( $rows ) > 1 ) {
+			return $this->conditional_failure( 'ambiguous_storage' );
+		}
+		if ( empty( $rows ) ) {
+			// Unlike option_name in the site options table, network metadata has
+			// no unique option key to protect a competing initializer. Fail closed.
+			if ( 'network' === $identity['scope'] ) {
+				return $this->conditional_failure( 'network_option_absent' );
+			}
+
+			return array_merge(
+				$identity,
+				array(
+					'ok'      => true,
+					'code'    => 'snapshot',
+					'exists'  => false,
+					'state'   => $this->default_permissions(),
+					'display' => $this->default_permissions(),
+					'row_id'  => null,
+					'raw'     => null,
+				)
+			);
+		}
+
+		$row = $rows[0];
+		$expected_shape = 'network' === $identity['scope']
+			? array( 'meta_id', 'site_id', 'meta_value' )
+			: array( 'option_id', 'option_value', 'autoload' );
+		if ( ! is_array( $row ) || $expected_shape !== array_keys( $row ) ) {
+			return $this->conditional_failure( 'storage_read_failed' );
+		}
+		$id_key    = 'network' === $identity['scope'] ? 'meta_id' : 'option_id';
+		$value_key = 'network' === $identity['scope'] ? 'meta_value' : 'option_value';
+		if ( ! isset( $row[ $id_key ], $row[ $value_key ] ) || ! is_scalar( $row[ $id_key ] ) || ! ctype_digit( (string) $row[ $id_key ] ) || ! is_string( $row[ $value_key ] ) || (int) $row[ $id_key ] < 1 ) {
+			return $this->conditional_failure( 'storage_read_failed' );
+		}
+		if ( 'network' === $identity['scope'] && ( ! is_scalar( $row['site_id'] ) || ! ctype_digit( (string) $row['site_id'] ) || (int) $row['site_id'] !== $identity['network_id'] ) ) {
+			return $this->conditional_failure( 'storage_read_failed' );
+		}
+
+		$state   = maybe_unserialize( $row[ $value_key ] );
+		$display = $this->normalize_stored_permissions( $state );
+		if ( null === $display ) {
+			return $this->conditional_failure( 'malformed_storage' );
+		}
+
+		return array_merge(
+			$identity,
+			array(
+				'ok'      => true,
+				'code'    => 'snapshot',
+				'exists'  => true,
+				'row_id'  => (int) $row[ $id_key ],
+				'raw'     => $row[ $value_key ],
+				'autoload' => 'network' === $identity['scope'] ? null : $row['autoload'],
+				'state'   => $state,
+				'display' => $display,
+			)
+		);
+	}
+
+	/**
+	 * Save a complete permission state only if its captured storage revision wins.
+	 *
+	 * No conflict path retries or falls back to update_option(). Existing values
+	 * are compared by row identity and exact serialized bytes, before a no-change
+	 * result is claimed. The return code is intended for an admin caller to retain
+	 * its draft and ask the operator to refresh on `conflict`.
+	 *
+	 * @param array $snapshot A successful conditional_snapshot() result.
+	 * @param array $value Complete proposed stored permission state.
+	 * @return array{ok:bool,code:string}
+	 */
+	public function conditional_update_option( array $snapshot, array $value ) {
+		if ( empty( $snapshot['ok'] ) || 'snapshot' !== ( $snapshot['code'] ?? '' ) || ! isset( $snapshot['scope'], $snapshot['exists'], $snapshot['state'], $snapshot['display'] ) ) {
+			return $this->conditional_failure( 'invalid_snapshot' );
+		}
+		if ( ! $this->conditional_snapshot_matches_current_storage( $snapshot ) ) {
+			return $this->conditional_failure( 'conflict' );
+		}
+
+		$value = $this->normalize_stored_permissions( $value );
+		if ( null === $value ) {
+			return $this->conditional_failure( 'invalid_value' );
+		}
+		$value = $this->conditional_filter_value( $value, $snapshot );
+		if ( null === $value ) {
+			return $this->conditional_failure( 'invalid_value' );
+		}
+		// Sanitizers and pre-update filters are WordPress extension points. They can
+		// switch the active blog or network, so a token captured in one storage
+		// location must never be applied to the new location.
+		if ( ! $this->conditional_snapshot_matches_current_storage( $snapshot ) ) {
+			return $this->conditional_failure( 'conflict' );
+		}
+		$serialized = maybe_serialize( $value );
+
+		if ( empty( $snapshot['exists'] ) ) {
+			if ( 'site' !== $snapshot['scope'] || null !== ( $snapshot['raw'] ?? null ) || null !== ( $snapshot['row_id'] ?? null ) ) {
+				return $this->conditional_failure( 'invalid_snapshot' );
+			}
+			$value = $this->conditional_insert_filter_value( $value );
+			if ( null === $value || ! $this->conditional_snapshot_matches_current_storage( $snapshot ) ) {
+				return $this->conditional_failure( null === $value ? 'invalid_value' : 'conflict' );
+			}
+			if ( ! $this->conditional_pre_insert_action( $value ) ) {
+				$this->flush_cache();
+				return $this->conditional_failure( 'pre_write_observer_failed' );
+			}
+			if ( ! $this->conditional_snapshot_matches_current_storage( $snapshot ) ) {
+				$this->flush_cache();
+				return $this->conditional_failure( 'conflict' );
+			}
+			$result = $this->conditional_insert_row( $snapshot, maybe_serialize( $value ) );
+			if ( 1 !== $result ) {
+				$this->flush_cache();
+				return false === $result ? $this->conditional_failure( 'storage_write_failed' ) : $this->conditional_failure( 'conflict' );
+			}
+			$this->invalidate_conditional_option_cache( $snapshot );
+			$this->flush_cache();
+			if ( ! $this->conditional_post_insert_action( $value ) ) {
+				return $this->conditional_failure( 'post_write_observer_failed' );
+			}
+			return $this->conditional_success( 'saved' );
+		}
+
+		if ( ! $this->valid_existing_conditional_snapshot( $snapshot ) ) {
+			return $this->conditional_failure( 'invalid_snapshot' );
+		}
+
+		if ( $serialized === $snapshot['raw'] ) {
+			$matches = $this->conditional_row_matches( $snapshot );
+			if ( $matches ) {
+				$this->invalidate_conditional_option_cache( $snapshot );
+			}
+			$this->flush_cache();
+			if ( null === $matches ) {
+				return $this->conditional_failure( 'storage_read_failed' );
+			}
+			return $matches ? $this->conditional_success( 'unchanged' ) : $this->conditional_failure( 'conflict' );
+		}
+
+		// Match update_option() hook ordering. If an observer writes this option,
+		// the qualified update below detects that new revision as a conflict.
+		if ( ! $this->conditional_pre_write_action( $value, $snapshot['state'], $snapshot ) ) {
+			$this->flush_cache();
+			return $this->conditional_failure( 'pre_write_observer_failed' );
+		}
+		if ( ! $this->conditional_snapshot_matches_current_storage( $snapshot ) ) {
+			$this->flush_cache();
+			return $this->conditional_failure( 'conflict' );
+		}
+		$result = $this->conditional_update_row( $snapshot, $serialized );
+		$this->flush_cache();
+		if ( 1 !== $result ) {
+			return false === $result ? $this->conditional_failure( 'storage_write_failed' ) : $this->conditional_failure( 'conflict' );
+		}
+
+		$this->invalidate_conditional_option_cache( $snapshot );
+		if ( ! $this->conditional_post_write_action( $value, $snapshot['state'], $snapshot ) ) {
+			return $this->conditional_failure( 'post_write_observer_failed' );
+		}
+		return $this->conditional_success( 'saved' );
+	}
+
+	/** @return array{ok:bool,code:string,scope?:string,table?:string,blog_id?:int,network_id?:int} */
+	private function conditional_storage_identity() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) ) {
+			return $this->conditional_failure( 'storage_unavailable' );
+		}
+		if ( ! is_multisite() ) {
+			$blog_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
+			$table   = isset( $wpdb->options ) && is_string( $wpdb->options ) ? $wpdb->options : '';
+			if ( $blog_id < 1 || '' === $table ) {
+				return $this->conditional_failure( 'site_identity_unavailable' );
+			}
+			return array( 'ok' => true, 'code' => 'identity', 'scope' => 'site', 'table' => $table, 'blog_id' => $blog_id );
+		}
+		$network_id = function_exists( 'get_current_network_id' ) ? (int) get_current_network_id() : 0;
+		$table      = isset( $wpdb->sitemeta ) && is_string( $wpdb->sitemeta ) ? $wpdb->sitemeta : '';
+		if ( $network_id < 1 || '' === $table ) {
+			return $this->conditional_failure( 'network_identity_unavailable' );
+		}
+		return array( 'ok' => true, 'code' => 'identity', 'scope' => 'network', 'table' => $table, 'network_id' => $network_id );
+	}
+
+	/** @return array{ok:false,code:string} */
+	private function conditional_failure( $code ) {
+		return array( 'ok' => false, 'code' => $code );
+	}
+
+	/** @return array{ok:true,code:string} */
+	private function conditional_success( $code ) {
+		return array( 'ok' => true, 'code' => $code );
+	}
+
+	/** @return array|null */
+	private function conditional_filter_value( array $value, array $snapshot ) {
+		try {
+			$old_value = $snapshot['state'];
+			if ( 'site' === $snapshot['scope'] && function_exists( 'sanitize_option' ) ) {
+				$value = sanitize_option( self::OPTION, $value );
+			}
+			if ( function_exists( 'apply_filters' ) ) {
+				if ( 'network' === $snapshot['scope'] ) {
+					$value = apply_filters( 'pre_update_site_option_' . self::OPTION, $value, $old_value, self::OPTION, $snapshot['network_id'] );
+				} else {
+					$value = apply_filters( 'pre_update_option_' . self::OPTION, $value, $old_value, self::OPTION );
+					$value = apply_filters( 'pre_update_option', $value, self::OPTION, $old_value );
+				}
+			}
+			// update_network_option() sanitizes after its pre-update filter;
+			// update_option() sanitizes before its filters. Preserve both orders.
+			if ( 'network' === $snapshot['scope'] && function_exists( 'sanitize_option' ) ) {
+				$value = sanitize_option( self::OPTION, $value );
+			}
+		} catch ( \Throwable $exception ) {
+			return null;
+		}
+		return $this->normalize_stored_permissions( $value );
+	}
+
+	/** @return array|null */
+	private function conditional_insert_filter_value( array $value ) {
+		try {
+			// update_option() delegates a missing option to add_option(), which
+			// sanitizes once more before the insert actions.
+			if ( function_exists( 'sanitize_option' ) ) {
+				$value = sanitize_option( self::OPTION, $value );
+			}
+		} catch ( \Throwable $exception ) {
+			return null;
+		}
+		return $this->normalize_stored_permissions( $value );
+	}
+
+	/** @return bool */
+	private function valid_existing_conditional_snapshot( array $snapshot ) {
+		if ( ! isset( $snapshot['row_id'] ) || ! is_int( $snapshot['row_id'] ) || $snapshot['row_id'] < 1 || ! isset( $snapshot['raw'] ) || ! is_string( $snapshot['raw'] ) || empty( $snapshot['table'] ) || ! is_string( $snapshot['table'] ) ) {
+			return false;
+		}
+		return ( 'site' === $snapshot['scope'] && isset( $snapshot['blog_id'] ) && (int) $snapshot['blog_id'] > 0 ) || ( 'network' === $snapshot['scope'] && isset( $snapshot['network_id'] ) && (int) $snapshot['network_id'] > 0 );
+	}
+
+	/** @return bool Whether the captured physical storage location is still current. */
+	private function conditional_snapshot_matches_current_storage( array $snapshot ) {
+		$current = $this->conditional_storage_identity();
+		if ( empty( $current['ok'] ) || ( $snapshot['scope'] ?? null ) !== ( $current['scope'] ?? null ) || ( $snapshot['table'] ?? null ) !== ( $current['table'] ?? null ) ) {
+			return false;
+		}
+		if ( 'site' === $snapshot['scope'] ) {
+			return isset( $snapshot['blog_id'], $current['blog_id'] ) && (int) $snapshot['blog_id'] === (int) $current['blog_id'];
+		}
+		return isset( $snapshot['network_id'], $current['network_id'] ) && (int) $snapshot['network_id'] === (int) $current['network_id'];
+	}
+
+	/** @return int|false */
+	private function conditional_update_row( array $snapshot, $serialized ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) ) {
+			return false;
+		}
+		try {
+			if ( 'network' === $snapshot['scope'] ) {
+				$query = $wpdb->prepare(
+					"UPDATE {$snapshot['table']} SET meta_value = %s WHERE meta_id = %d AND site_id = %d AND meta_key = %s AND BINARY meta_value = BINARY %s",
+					$serialized, $snapshot['row_id'], $snapshot['network_id'], self::OPTION, $snapshot['raw']
+				);
+			} else {
+				$query = $wpdb->prepare(
+					"UPDATE {$snapshot['table']} SET option_value = %s WHERE option_id = %d AND option_name = %s AND BINARY option_value = BINARY %s",
+					$serialized, $snapshot['row_id'], self::OPTION, $snapshot['raw']
+				);
+			}
+			$result = $wpdb->query( $query );
+			return is_int( $result ) ? $result : false;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return int|false One inserted row, a competing row, or a database failure. */
+	private function conditional_insert_row( array $snapshot, $serialized ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) ) {
+			return false;
+		}
+		try {
+			// Do not use add_option(): WordPress 6.9 implements it with an upsert.
+			// This bare INSERT targets the captured table and lets its unique key
+			// distinguish a competing initializer from an unrelated SQL failure.
+			$query  = $wpdb->prepare(
+				"INSERT INTO {$snapshot['table']} (option_name, option_value, autoload) VALUES (%s, %s, %s)",
+				self::OPTION, $serialized, 'on'
+			);
+			$result = $wpdb->query( $query );
+			if ( is_int( $result ) ) {
+				return $result;
+			}
+			return $this->conditional_duplicate_key_error() ? 0 : false;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return bool|null Null means the database rejected the read. */
+	private function conditional_row_matches( array $snapshot ) {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+			return null;
+		}
+		try {
+			if ( 'network' === $snapshot['scope'] ) {
+				$query = $wpdb->prepare(
+					"SELECT 1 FROM {$snapshot['table']} WHERE meta_id = %d AND site_id = %d AND meta_key = %s AND BINARY meta_value = BINARY %s",
+					$snapshot['row_id'], $snapshot['network_id'], self::OPTION, $snapshot['raw']
+				);
+			} else {
+				$query = $wpdb->prepare(
+					"SELECT 1 FROM {$snapshot['table']} WHERE option_id = %d AND option_name = %s AND BINARY option_value = BINARY %s",
+					$snapshot['row_id'], self::OPTION, $snapshot['raw']
+				);
+			}
+			$result = $wpdb->get_var( $query );
+			return $this->conditional_database_has_error() ? null : '1' === (string) $result;
+		} catch ( \Throwable $exception ) {
+			return null;
+		}
+	}
+
+	/** @return void */
+	private function invalidate_conditional_option_cache( array $snapshot ) {
+		if ( ! function_exists( 'wp_cache_delete' ) ) {
+			return;
+		}
+		if ( 'network' === $snapshot['scope'] ) {
+			wp_cache_delete( $snapshot['network_id'] . ':' . self::OPTION, 'site-options' );
+			wp_cache_delete( $snapshot['network_id'] . ':notoptions', 'site-options' );
+			return;
+		}
+		wp_cache_delete( self::OPTION, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+
+	/** @return bool */
+	private function conditional_pre_write_action( array $value, $old_value, array $snapshot ) {
+		try {
+			if ( ! function_exists( 'do_action' ) ) {
+				return true;
+			}
+			if ( 'site' === $snapshot['scope'] ) {
+				do_action( 'update_option', self::OPTION, $old_value, $value );
+			}
+			return true;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return bool */
+	private function conditional_post_write_action( array $value, $old_value, array $snapshot ) {
+		try {
+			if ( ! function_exists( 'do_action' ) ) {
+				return true;
+			}
+			if ( 'network' === $snapshot['scope'] ) {
+				do_action( 'update_site_option_' . self::OPTION, self::OPTION, $value, $old_value, $snapshot['network_id'] );
+				do_action( 'update_site_option', self::OPTION, $value, $old_value, $snapshot['network_id'] );
+			} else {
+				do_action( 'update_option_' . self::OPTION, $old_value, $value, self::OPTION );
+				do_action( 'updated_option', self::OPTION, $old_value, $value );
+			}
+			return true;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return bool */
+	private function conditional_pre_insert_action( array $value ) {
+		try {
+			if ( function_exists( 'do_action' ) ) {
+				do_action( 'add_option', self::OPTION, $value );
+			}
+			return true;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return bool */
+	private function conditional_post_insert_action( array $value ) {
+		try {
+			if ( function_exists( 'do_action' ) ) {
+				do_action( 'add_option_' . self::OPTION, self::OPTION, $value );
+				do_action( 'added_option', self::OPTION, $value );
+			}
+			return true;
+		} catch ( \Throwable $exception ) {
+			return false;
+		}
+	}
+
+	/** @return bool */
+	private function conditional_database_has_error() {
+		global $wpdb;
+		return is_object( $wpdb ) && isset( $wpdb->last_error ) && '' !== (string) $wpdb->last_error;
+	}
+
+	/** @return bool */
+	private function conditional_duplicate_key_error() {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->last_error ) ) {
+			return false;
+		}
+		$error = strtolower( (string) $wpdb->last_error );
+		return false !== strpos( $error, 'duplicate' ) || false !== strpos( $error, '1062' );
+	}
+
+	/**
 	 * Validate and normalize a persisted option without widening permissions.
 	 *
 	 * Partial module maps are retained for backward compatibility. Boolean-like
