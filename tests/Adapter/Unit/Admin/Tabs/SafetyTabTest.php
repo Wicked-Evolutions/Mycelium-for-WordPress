@@ -16,7 +16,16 @@ final class SafetyTabTest extends TestCase {
 		$GLOBALS['wp_test_fail_delete_option'] = array();
 		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
 		$GLOBALS['wp_test_is_network_admin'] = false;
+		$_GET = array();
 		$_POST = array( 'mcp_safety_action' => 'master_toggle', 'mcp_safety_nonce' => 'test-nonce' );
+	}
+
+	protected function tear_down(): void {
+		unset( $GLOBALS['wp_test_fail_update_option'], $GLOBALS['wp_test_fail_delete_option'], $GLOBALS['wp_test_caps'], $GLOBALS['wp_test_is_network_admin'] );
+		$GLOBALS['wp_test_transients'] = array();
+		$_GET = array();
+		$_POST = array();
+		parent::tear_down();
 	}
 
 	public function test_unchecked_master_control_does_not_default_to_enabled_or_claim_success(): void {

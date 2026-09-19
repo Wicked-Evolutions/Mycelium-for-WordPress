@@ -1221,12 +1221,14 @@ test('confirmed finding resolution retains confirmation when its refresh fails a
 
 test('shared shell follows Knowledge hash history and uses the shared selected-theme helper', async () => {
   const source = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
+  const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
   const shellStyles = await readFile(new URL('../../src/Admin/assets/cockpit-shell.css', import.meta.url), 'utf8')
   const router = await readFile(new URL('../src/router.js', import.meta.url), 'utf8')
   const fixture = await readFile(new URL('../../tests/fixtures/admin-shell-layout.html', import.meta.url), 'utf8')
 
   assert.match(source, /watch\(\(\) => route\.name, \(\) => applyPrimaryArea\(route\)\)/)
   assert.match(source, /current\.name === 'dashboard'\) return 'overview'/)
+  assert.match(source, /current\.name === 'diagnostics'\) return 'settings'/)
   assert.match(source, /current\.name === 'activity'\) return 'activity'/)
   assert.match(source, /window\.MyceliumAdminShellTheme/)
   assert.match(source, /shellTheme\.apply\(shell, val\)/)
@@ -1245,6 +1247,10 @@ test('shared shell follows Knowledge hash history and uses the shared selected-t
   assert.match(fixture, /data-fixture-chat-close/)
   assert.match(fixture, /Focusable center control/)
   assert.doesNotMatch(fixture, /textarea|contenteditable|Send message/i)
+  assert.match(nav, /Settings navigation/)
+  assert.match(nav, /myceliumSettingsNetworkUrl/)
+  assert.match(nav, /myceliumSettingsLicenseUrl/)
+  assert.match(nav, /v-if="item\.href"/)
 })
 
 test('shared shell helper restores the saved native theme and selects a safe narrow fixture mode', async () => {

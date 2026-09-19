@@ -124,7 +124,9 @@ final class SafetyTab {
 		$network_section = isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) );
 		if ( ! $network_section ) { echo '<h1>' . esc_html__( 'Data protection', 'mcp-adapter' ) . '</h1>'; }
 		?>
+		<?php if ( ! $network_section ) : ?>
 		<p><?php esc_html_e( 'Controls the response filter that runs at the /mcp response boundary. Trusted-proxy configuration is available in Settings → Network.', 'mcp-adapter' ); ?></p>
+		<?php endif; ?>
 
 		<?php
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Flash flag from PRG redirect.
@@ -161,7 +163,7 @@ final class SafetyTab {
 	private static function render_master_toggle_section(): void {
 		$enabled = Repo::is_master_enabled();
 		?>
-		<h2><?php esc_html_e( '1. Response filtering', 'mcp-adapter' ); ?></h2>
+		<h2><?php esc_html_e( 'Response filtering', 'mcp-adapter' ); ?></h2>
 		<form method="post" action="" class="wp-mcp-adapter-card">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="master_toggle" />
@@ -327,7 +329,7 @@ final class SafetyTab {
 		$mode      = self::draft_value( 'mcp_proxy_mode', Repo::get_trusted_proxy_mode() );
 		$allowlist = self::draft_value( 'mcp_proxy_allowlist', Repo::get_trusted_proxy_allowlist_raw() );
 		?>
-		<h2><?php esc_html_e( '4. Trusted Proxy', 'mcp-adapter' ); ?></h2>
+		<h2><?php esc_html_e( 'Trusted proxy', 'mcp-adapter' ); ?></h2>
 		<p><?php esc_html_e( 'Configure how the rate limiter detects the real client IP when your site is behind a CDN or load balancer.', 'mcp-adapter' ); ?></p>
 
 		<form method="post" action="" class="wp-mcp-adapter-card">

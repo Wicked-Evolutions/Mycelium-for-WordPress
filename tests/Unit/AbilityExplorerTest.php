@@ -3,9 +3,11 @@
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\Mycelium\Admin\AbilityExplorer;
+use WickedEvolutions\Mycelium\Admin\CockpitShell;
 use WickedEvolutions\Mycelium\Core\Module;
 use WickedEvolutions\Mycelium\Core\ModuleRegistry;
 use WickedEvolutions\Mycelium\Core\PermissionStore;
+use WickedEvolutions\Mycelium\Core\SiblingGuard;
 
 if ( ! function_exists( 'mycelium_mcp_adapter_enabled' ) ) {
 	/** Test seam for the shell's MCP availability predicate. */
@@ -160,10 +162,50 @@ class AbilityExplorerTest extends TestCase {
 		$this->assertStringContainsString( 'Permissions', $html );
 		$this->assertStringContainsString( 'MCP access', $html );
 		$this->assertStringContainsString( 'Data protection', $html );
+		$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mcp-adapter&tab=abilities&subtab=mcp-access&mycelium_area=abilities"', $html );
+		$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mcp-adapter&tab=safety&mycelium_area=abilities"', $html );
 		$this->assertStringContainsString( 'Registry: published', $html );
 		$this->assertStringContainsString( 'MCP execution access: separately managed', $html );
 		$this->assertStringContainsString( 'OAuth / agent scope: additional restriction', $html );
 		$this->assertStringContainsString( '<details>', $html );
+	}
+
+	public function test_context_navigation_exposes_actual_mcp_destinations_when_adapter_is_available(): void {
+		foreach ( array( 'explorer' => array(), 'permissions' => array( 'abilities_view' => 'permissions' ) ) as $view => $request ) {
+			$_GET = $request;
+			ob_start();
+			$this->explorer()->render();
+			$html = (string) ob_get_clean();
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=explorer"', $html, $view );
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=permissions"', $html, $view );
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mcp-adapter&tab=abilities&subtab=mcp-access&mycelium_area=abilities"', $html, $view );
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mcp-adapter&tab=safety&mycelium_area=abilities"', $html, $view );
+			$this->assertStringContainsString( 'MCP access', $html, $view );
+			$this->assertStringContainsString( 'Data protection', $html, $view );
+		}
+	}
+
+	public function test_native_settings_navigation_preserves_diagnostics_and_admin_context(): void {
+		foreach ( array( false, true ) as $network_admin ) {
+			$GLOBALS['wp_test_is_network_admin'] = $network_admin;
+			$base = $network_admin ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+			foreach ( array( false, true ) as $adapter_enabled ) {
+				$GLOBALS['wp_test_mcp_adapter_enabled'] = $adapter_enabled;
+				foreach ( array( 'network' => 'Network', 'license' => 'License' ) as $current => $label ) {
+					ob_start();
+					AbilityExplorer::render_context_navigation( $current );
+					$html = html_entity_decode( (string) ob_get_clean(), ENT_QUOTES );
+					$this->assertStringContainsString( 'href="' . $base . '?page=mycelium-knowledge&mycelium_area=settings#/diagnostics">Diagnostics</a>', $html );
+					if ( $adapter_enabled ) {
+						$this->assertStringContainsString( 'href="' . $base . '?page=mcp-adapter&tab=safety&mcp_section=network&mycelium_area=settings"', $html );
+						$this->assertStringContainsString( 'href="' . $base . '?page=mcp-adapter&tab=abilities&subtab=license&mycelium_area=settings"', $html );
+						$this->assertStringContainsString( 'aria-current="page">' . $label . '</a>', $html );
+					} else {
+						$this->assertStringNotContainsString( 'page=mcp-adapter', $html );
+					}
+				}
+			}
+		}
 	}
 
 	public function test_same_module_hidden_blocked_sibling_is_preserved_when_flag_changes(): void {
@@ -350,12 +392,40 @@ class AbilityExplorerTest extends TestCase {
 		$this->assertNotSame( $match_network_a[1] ?? '', $match_network_b[1] ?? '' );
 	}
 
-	public function test_mcp_data_protection_link_follows_shell_adapter_availability(): void {
+	public function test_context_navigation_hides_mcp_links_when_adapter_is_disabled_and_preserves_native_destinations(): void {
 		$GLOBALS['wp_test_mcp_adapter_enabled'] = false;
-		ob_start();
-		$this->explorer()->render();
-		$html = (string) ob_get_clean();
-		$this->assertStringNotContainsString( 'MCP data protection', $html );
+		foreach ( array( 'explorer' => array(), 'permissions' => array( 'abilities_view' => 'permissions' ) ) as $view => $request ) {
+			$_GET = $request;
+			ob_start();
+			$this->explorer()->render();
+			$html = (string) ob_get_clean();
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=explorer"', $html, $view );
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=permissions"', $html, $view );
+			$this->assertStringNotContainsString( 'MCP access', $html, $view );
+			$this->assertStringNotContainsString( 'Data protection', $html, $view );
+		}
+	}
+
+	/**
+	 * @runInSeparateProcess
+	 * @preserveGlobalState disabled
+	 */
+	public function test_context_navigation_hides_mcp_links_when_the_sibling_guard_blocks_adapter_registration(): void {
+		require_once dirname( __DIR__ ) . '/stubs/wordpress-stubs.php';
+		define( 'ABILITIES_FOR_AI_VERSION', '1.9.5' );
+		$guard = new SiblingGuard();
+		CockpitShell::register( $guard );
+
+		foreach ( array( 'explorer' => array(), 'permissions' => array( 'abilities_view' => 'permissions' ) ) as $view => $request ) {
+			$_GET = $request;
+			ob_start();
+			$this->explorer()->render();
+			$html = (string) ob_get_clean();
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=explorer"', $html, $view );
+			$this->assertStringContainsString( 'href="https://example.com/wp-admin/admin.php?page=mycelium&mycelium_area=abilities&abilities_view=permissions"', $html, $view );
+			$this->assertStringNotContainsString( 'MCP access', $html, $view );
+			$this->assertStringNotContainsString( 'Data protection', $html, $view );
+		}
 	}
 
 	public function test_save_failure_is_reported_without_claiming_persistence(): void {

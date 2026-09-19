@@ -10,6 +10,21 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+### Admin foundation — 0.2.0-dev.7 founder test build
+
+- Added shared top navigation and isolated unrelated WordPress notices on
+  Mycelium screens while retaining Mycelium's save and error feedback.
+- Preserved Knowledge records, compact lists, quick/full views, metadata,
+  revisions, tags, publication and actual session/finding relationships.
+- Added reviewed permission and MCP access drafts, conditional saves that
+  preserve concurrent restrictions, and compact data-protection controls.
+- Clarified connection grants, revocation, recent audit history and passive
+  diagnostics; separated operator Overview from technical Diagnostics.
+- Preserved complete Activity evidence, filters and partial-result feedback.
+  Reserved the responsive right companion layout for the later Chat sprint.
+- Advanced the development version so installed browsers fetch the matching
+  admin assets. This is a founder test build; no release or live deployment.
+
 ### Security and release hardening for the 0.2.0 candidate
 
 - Enforced WordPress ability permission callbacks at the final TurnEngine

@@ -158,3 +158,38 @@ Terra/high implementation and successive independent Astra/high reviews closed p
 Disposable WordPress 6.9.4 / PHP 8.2 / MariaDB evidence: **5 conditional MCP persistence checks**, **12 positive/negative Safety handler checks**, and actual named revocation changed the target's active registration/access-token/refresh-token/authorization-code counts from **[1,1,1,1] to [0,0,0,0]**, leaving another client unchanged. Settings validation retained invalid CIDR text, custom mode and unchecked enable; actual Network Admin disables every MCP editor control and review, and exposes no Safety mutation form. Registered-only and expired clients, translated audit events, passive unknown diagnostics, rule add/search/remove and cross-page drafts were inspected in the browser. At 320px, MCP access, review actions and Data protection stay within the viewport; full evidence remains reachable.
 
 Focused Adapter tests, core AbilityExplorer tests, native draft tests, PHP/JS syntax and diff checks pass. The final native MCP suite contains **8 tests**, and the wider scope/projection review selection passed **50 tests / 148 assertions**. A full integrated regression run supplies final totals. Temporary invalid settings submissions do not alter stored proxy configuration. No real client, live site, tag or release was changed.
+
+## Final integration — development build 0.2.0-dev.7
+
+The combined candidate includes planning #84, notices #85, shell #87, Knowledge #88, permissions #89, Activity #91, conditional permission saves #92 and MCP #93. The final integration is based on merge `71ba13f79bbc9ada08b0e583d5dc2e7f3b590a88`. The plugin header and asset version move to **0.2.0-dev.7**, so an existing dev.6 installation requests the new JavaScript/CSS. The inherited adapter compatibility version remains 1.4.9. No dependency or storage schema changed in this sprint.
+
+Integration review caught two navigation regressions: MCP contextual links did not obey subsystem availability, and Settings did not consistently lead to Knowledge Diagnostics. The final correction shares Diagnostics/Network/License between native and Vue Settings screens, preserves the actual site/network admin base, and leaves Diagnostics available when only MCP is disabled. Native Explorer/Permissions no longer expose unavailable MCP destinations. Existing Overview and Activity Diagnostics shortcuts remain. DOM attributes carry only the additive server-generated native URLs; prior `abilitiesKL` keys stay unchanged.
+
+Independent Astra/high closure returned **ready for founder review**, with no remaining concrete findings. It ran six focused navigation tests (52 assertions), fresh-process sibling/site/network checks, both test-isolation selections, 59 frontend tests and four compiled Vue/router cases covering site/network and MCP availability, shortcuts and Back/Forward. Its production-mode build matched both committed assets byte-for-byte. The reviewer remained read-only; Root supplied actual browser, full-suite and package evidence. Worker launch metadata recorded Astra/high for review and Terra/high for implementation through the existing prompt-prefixed adapter; no native custom-role or ultra-mode claim is made.
+
+Root browser verification in disposable WordPress 6.9.4/PHP 8.2 confirms enabled/disabled MCP navigation, Settings round-trips across native/Vue screens, Activity's Diagnostics shortcut and Back/Forward active state. Actual Network Admin retains its native base and MCP read-only posture. At 320px, all Settings links stay inside the viewport and wrap. The existing sibling guard still pauses Knowledge boot as well as MCP: its warning and original fallback remain; a functioning Knowledge UI in that blocked coexistence state is not claimed. The temporary viewport override was reset.
+
+Two full-suite failures were test-fixture integration defects: JobExecutionGuardTest used a superseded local cache recorder, and SafetyTabTest leaked injected option failures into later tests. The fixes use the shared recorder and clean up injected globals without weakening assertions or changing production guards. Both were independently inspected. The initial minimal PHP 8.2 image lacked Git/Python and therefore could not run six worker checks and three schema checks; a disposable tools-equipped rerun subsequently completed both full suites with no skips. These tools are not added to the plugin or ZIP.
+
+Final amended-source verification on 19 September 2026:
+
+| Check | Result |
+|---|---|
+| `vendor/bin/phpunit --testsuite Unit --do-not-cache-result` — PHP 8.5.0 | 1,149 tests / 5,805 assertions; passed, no skips |
+| Same Unit suite with `--order-by=random --random-order-seed=772011` | 1,149 / 5,805; passed, no skips |
+| Same Unit suite with `--order-by=random --random-order-seed=20260711` | 1,149 / 5,802; passed, no skips |
+| `vendor/bin/phpunit -c phpunit-adapter.xml.dist --do-not-cache-result` — PHP 8.5.0 | 1,342 / 3,502; passed, no skips |
+| Full Unit and Adapter suites in disposable equipped PHP 8.2 | 1,149 / 5,805 and 1,342 / 3,502; passed, no skips |
+| `python3 contracts/bin/run-all.py` | All applicable static preservation checks passed; conditional missing legacy option is informational; static fixtures contain no schema/meta payloads, so those gates have nothing to validate here |
+| `python3 contracts/tests/redgreen.py` | 42 cases; zero unexpected results |
+| `pnpm --dir kl-admin test` | 59 passed; zero failures/skips |
+| `pnpm --dir kl-admin notices:verify` | 48 production packages verified |
+| `pnpm --dir kl-admin verify:build` | Two committed assets reproduced from source |
+| PHP lint / `git diff --check` | 610 tracked PHP files; zero lint failures; diff clean |
+| `bin/validate-composer.sh` / `composer audit --locked` | Manifest valid; no security advisories on unchanged lockfile |
+
+The Unit suite also exercises emitted schemas/meta and moved-source contracts; the static harness alone is not evidence of runtime registration. Existing Rollup annotation/chunk-size warnings and a nonfatal Composer cache-permission warning remain. PHP 8.3/8.4 and GitHub Actions were not run: Actions remains disabled under the existing zero-billing policy. Actual site/plugin combinations and founder visual acceptance remain the manual-upload gate.
+
+The tables above map all 107 Knowledge preservation IDs and the MCP inventory to working destinations, verification or explicit inherited limitations. Export is visibly unavailable under #86; License remains informational; a functional Chat is a separate sprint. Chat's layout seam was verified earlier without shipping a dummy composer.
+
+The clean merged commit, deterministic ZIP comparison, archive verification, disposable packaged-WordPress smoke results and ZIP SHA-256 are recorded in parent issue #78 after artifact creation. They must not be inferred from source tests. The [founder checklist](admin-ui-foundation-founder-checklist.md) accompanies that handoff. J will upload the ZIP manually to wickedevolutions.com; no live-site installation, tag or publication is part of this execution.

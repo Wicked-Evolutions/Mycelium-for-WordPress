@@ -37,7 +37,7 @@ function applyTheme(val) {
 
 function primaryAreaForRoute(current) {
   if (current.name === 'dashboard') return 'overview'
-  if (current.name === 'diagnostics') return 'activity'
+  if (current.name === 'diagnostics') return 'settings'
   if (current.name === 'activity') return 'activity'
   if (current.name === 'sessions' || current.name === 'observations') return 'activity'
   return 'knowledge'

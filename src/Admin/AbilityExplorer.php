@@ -201,9 +201,11 @@ final class AbilityExplorer {
 			$links = array(
 				'explorer' => array( __( 'Explorer', 'mycelium' ), self::page_url( 'explorer' ) ),
 				'permissions' => array( __( 'Permissions', 'mycelium' ), self::page_url( 'permissions' ) ),
-				'mcp-access' => array( __( 'MCP access', 'mycelium' ), self::mcp_access_url() ),
-				'data-protection' => array( __( 'Data protection', 'mycelium' ), self::mcp_data_protection_url() ),
 			);
+			if ( CockpitShell::adapter_is_available() ) {
+				$links['mcp-access']       = array( __( 'MCP access', 'mycelium' ), self::mcp_access_url() );
+				$links['data-protection'] = array( __( 'Data protection', 'mycelium' ), self::mcp_data_protection_url() );
+			}
 		} elseif ( in_array( $current, array( 'clients', 'activity', 'diagnostics' ), true ) ) {
 			$links = array(
 				'clients' => array( __( 'Clients', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges' ) ) ),
@@ -211,10 +213,14 @@ final class AbilityExplorer {
 				'diagnostics' => array( __( 'Diagnostics', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges', 'connections_view' => 'diagnostics' ) ) ),
 			);
 		} elseif ( in_array( $current, array( 'network', 'license' ), true ) ) {
+			$admin_base = is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
 			$links = array(
-				'network' => array( __( 'Network', 'mycelium' ), self::adapter_url( array( 'tab' => 'safety', 'mcp_section' => 'network', 'mycelium_area' => 'settings' ) ) ),
-				'license' => array( __( 'License', 'mycelium' ), self::adapter_url( array( 'tab' => 'abilities', 'subtab' => 'license', 'mycelium_area' => 'settings' ) ) ),
+				'settings-diagnostics' => array( __( 'Diagnostics', 'mycelium' ), add_query_arg( array( 'page' => 'mycelium-knowledge', 'mycelium_area' => 'settings' ), $admin_base ) . '#/diagnostics' ),
 			);
+			if ( CockpitShell::adapter_is_available() ) {
+				$links['network'] = array( __( 'Network', 'mycelium' ), self::adapter_url( array( 'tab' => 'safety', 'mcp_section' => 'network', 'mycelium_area' => 'settings' ) ) );
+				$links['license'] = array( __( 'License', 'mycelium' ), self::adapter_url( array( 'tab' => 'abilities', 'subtab' => 'license', 'mycelium_area' => 'settings' ) ) );
+			}
 		}
 		if ( empty( $links ) ) { return; }
 		echo '<nav class="mycelium-ability-subnav" aria-label="' . esc_attr__( 'Section navigation', 'mycelium' ) . '">';
