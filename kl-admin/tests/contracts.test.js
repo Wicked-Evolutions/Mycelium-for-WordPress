@@ -3,6 +3,11 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 import { createPinia, setActivePinia } from 'pinia'
+import * as Vue from 'vue'
+import { createRenderer, defineComponent, h, nextTick } from 'vue'
+import * as VueRouter from 'vue-router'
+import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { compileScript, compileTemplate, parse } from 'vue/compiler-sfc'
 
 globalThis.window = {
   abilitiesKL: {
@@ -18,6 +23,12 @@ const { bulkActionOutcome, useDocumentsStore } = await import('../src/stores/doc
 const { useTagsStore } = await import('../src/stores/tags.js')
 const { documentScope, CREATABLE_DOCUMENT_TYPES } = await import('../src/utils/documentRecords.js')
 const { confirmedPublishResult, revisionChangedBy } = await import('../src/utils/documentDetail.js')
+const { useSessionsStore } = await import('../src/stores/sessions.js')
+const { useObservationsStore } = await import('../src/stores/observations.js')
+const { useActivityStore } = await import('../src/stores/activity.js')
+const { useBoundaryStore } = await import('../src/stores/boundary.js')
+const { observationBulkOutcome } = await import('../src/utils/activity.js')
+const { documentReferences, sessionDurationMinutes } = await import('../src/utils/sessionDetail.js')
 
 function jsonResponse(data, headers = {}) {
   return new Response(JSON.stringify(data), {
@@ -33,6 +44,55 @@ function documentDetailAction(source, name, nextSignature, bindings) {
   assert.notEqual(end, -1, `${name} action must end before ${nextSignature}`)
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
   return new AsyncFunction(...Object.keys(bindings), `${source.slice(start, end)}\nreturn ${name}`)(...Object.values(bindings))
+}
+
+function viewAction(source, name, nextSignature, bindings) {
+  const start = source.indexOf(`function ${name}(`)
+  const end = source.indexOf(`\n\n${nextSignature}`, start)
+  assert.notEqual(start, -1, `${name} action must exist`)
+  assert.notEqual(end, -1, `${name} action must end before ${nextSignature}`)
+  return new Function(...Object.keys(bindings), `${source.slice(start, end)}\nreturn ${name}`)(...Object.values(bindings))
+}
+
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+async function assertLatestRequestWins({ store, action, first, second, queryKey }) {
+  const requests = []
+  globalThis.fetch = (url) => {
+    const response = deferred()
+    requests.push({ url, ...response })
+    return response.promise
+  }
+
+  first()
+  const stale = store[action]()
+  second()
+  const current = store[action]()
+  assert.equal(requests.length, 2)
+  assert.equal(new URL(requests[0].url).searchParams.get(queryKey), '21')
+  assert.equal(new URL(requests[1].url).searchParams.get(queryKey), '66')
+
+  requests[1].resolve(jsonResponse([{ id: 66 }], { 'X-WP-Total': '66' }))
+  await current
+  assert.deepEqual(store.items, [{ id: 66 }])
+  assert.equal(store.total, 66)
+  assert.equal(store.loading, false)
+  assert.equal(store.error, '')
+
+  requests[0].resolve(jsonResponse([{ id: 21 }], { 'X-WP-Total': '21' }))
+  await stale
+  assert.deepEqual(store.items, [{ id: 66 }])
+  assert.equal(store.total, 66)
+  assert.equal(store.loading, false)
+  assert.equal(store.error, '')
 }
 
 test('collection totals come from WordPress response headers', async () => {
@@ -51,6 +111,667 @@ test('collection totals come from WordPress response headers', async () => {
   assert.deepEqual(result.items, [{ id: 7 }])
   assert.equal(result.total, 47)
   assert.equal(result.totalPages, 3)
+})
+
+test('sessions map date ranges to the existing since contract and retain independent pagination', async () => {
+  setActivePinia(createPinia())
+  const store = useSessionsStore()
+  store.filters.date_range = '7'
+  store.filters.document_id = 21
+  store.page = 2
+  let requestedUrl = ''
+  globalThis.fetch = async (url) => {
+    requestedUrl = url
+    return jsonResponse([{ id: 31, session_id: 'session-31' }], { 'X-WP-Total': '26' })
+  }
+  await store.fetchSessions()
+  const query = new URL(requestedUrl).searchParams
+  assert.equal(query.get('page'), '2')
+  assert.equal(query.get('document_id'), '21')
+  assert.match(query.get('since'), /^\d{4}-\d{2}-\d{2} /)
+  assert.equal(store.total, 26)
+})
+
+test('findings sends status=all explicitly and preserves partial bulk failures', async () => {
+  setActivePinia(createPinia())
+  const store = useObservationsStore()
+  store.filters.status = 'all'
+  store.filters.document_id = 21
+  let requestedUrl = ''
+  globalThis.fetch = async (url) => {
+    requestedUrl = url
+    return jsonResponse([], { 'X-WP-Total': '26' })
+  }
+  await store.fetchObservations()
+  const query = new URL(requestedUrl).searchParams
+  assert.equal(query.get('status'), 'all')
+  assert.equal(query.get('document_id'), '21')
+  assert.deepEqual(observationBulkOutcome([1, 2, 3], { processed: 2, errors: [{ id: 2, error: 'Locked' }] }), {
+    processed: 2,
+    errors: [{ id: 2, error: 'Locked' }],
+    confirmedIds: [1, 3],
+    retainedIds: [2],
+  })
+})
+
+test('latest feed response wins for sessions, findings, activity, and boundary feeds', async () => {
+  setActivePinia(createPinia())
+  const sessions = useSessionsStore()
+  await assertLatestRequestWins({
+    store: sessions,
+    action: 'fetchSessions',
+    first: () => { sessions.filters.document_id = 21 },
+    second: () => { sessions.filters.document_id = 66 },
+    queryKey: 'document_id',
+  })
+
+  const observations = useObservationsStore()
+  await assertLatestRequestWins({
+    store: observations,
+    action: 'fetchObservations',
+    first: () => { observations.filters.document_id = 21 },
+    second: () => { observations.filters.document_id = 66 },
+    queryKey: 'document_id',
+  })
+
+  const activity = useActivityStore()
+  await assertLatestRequestWins({
+    store: activity,
+    action: 'fetchActivity',
+    first: () => { activity.filters.user_id = 21 },
+    second: () => { activity.filters.user_id = 66 },
+    queryKey: 'user_id',
+  })
+
+  const boundary = useBoundaryStore()
+  await assertLatestRequestWins({
+    store: boundary,
+    action: 'fetchBoundary',
+    first: () => { boundary.filters.session_id = 21 },
+    second: () => { boundary.filters.session_id = 66 },
+    queryKey: 'session_id',
+  })
+})
+
+test('a malformed bulk response retains every unconfirmed finding', () => {
+  assert.deepEqual(observationBulkOutcome([1, 2], { processed: 1, errors: [] }), {
+    processed: 1,
+    errors: [{ id: 'selection', error: 'The bulk response did not identify every changed finding. Reload before retrying.' }],
+    confirmedIds: [],
+    retainedIds: [1, 2],
+  })
+})
+
+test('finding resolve captures its submitted target and blocks overlapping writes', async () => {
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const resolveTarget = { value: { id: 'A', description: 'Finding A' } }
+  const resolveNote = { value: 'Note A' }
+  const mutationPending = { value: false }
+  const resolveError = { value: '' }
+  const store = { items: [{ id: 'A', status: 'open' }, { id: 'B', status: 'open' }], resolveObservation: null }
+  const request = deferred()
+  const writes = []
+  store.resolveObservation = async (...args) => {
+    writes.push(args)
+    return request.promise
+  }
+  const applyLocalMutation = (ids, action, note) => {
+    store.items = store.items.map((item) => ids.includes(item.id) ? { ...item, status: action === 'resolve' ? 'resolved' : item.status, resolution_note: note } : item)
+  }
+  const showResolve = { value: true }
+  const relationshipGeneration = { value: 0 }
+  const confirmResolve = await documentDetailAction(source, 'confirmResolve', 'function closeResolveAfterSuccess', {
+    resolveTarget, resolveNote, mutationPending, resolveError, clearActionFeedback: () => {}, store, applyLocalMutation,
+    mutationCanApply: (generation) => generation === relationshipGeneration.value,
+    closeResolveAfterSuccess: () => { showResolve.value = false }, refreshAfterMutation: async () => {}, relationshipGeneration,
+  })
+
+  const first = confirmResolve()
+  resolveTarget.value = { id: 'B', description: 'Finding B' }
+  resolveNote.value = 'Note B'
+  const overlapping = confirmResolve()
+  assert.equal(writes.length, 1)
+  assert.deepEqual(writes[0], ['A', 'Note A'])
+
+  request.resolve({ id: 'A', status: 'resolved' })
+  await Promise.all([first, overlapping])
+  assert.equal(store.items.find((item) => item.id === 'A').status, 'resolved')
+  assert.equal(store.items.find((item) => item.id === 'B').status, 'open')
+  assert.equal(showResolve.value, false)
+  assert.equal(mutationPending.value, false)
+})
+
+test('finding bulk action blocks overlapping writes and retains confirmed partial results', async () => {
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const request = deferred()
+  const writes = []
+  const store = {
+    bulkAction: async (...args) => {
+      writes.push(args)
+      return request.promise
+    },
+  }
+  const mutationPending = { value: false }
+  const selectedIds = { value: [7, 9] }
+  const bulkErrors = { value: [] }
+  const bulkProcessed = { value: null }
+  const bulkRequestError = { value: '' }
+  const relationshipGeneration = { value: 0 }
+  const mutated = []
+  const bulk = await documentDetailAction(source, 'bulk', 'async function refreshAfterMutation', {
+    mutationPending, selectedIds, clearActionFeedback: () => { bulkErrors.value = []; bulkProcessed.value = null; bulkRequestError.value = '' },
+    store, observationBulkOutcome, applyLocalMutation: (ids, action) => mutated.push({ ids, action }), bulkProcessed, bulkErrors, bulkRequestError,
+    mutationCanApply: (generation) => generation === relationshipGeneration.value, refreshAfterMutation: async () => {}, relationshipGeneration,
+  })
+
+  const first = bulk('resolve')
+  const overlapping = bulk('defer')
+  assert.deepEqual(writes, [['resolve', [7, 9]]])
+  request.resolve({ processed: 1, errors: [{ id: 9, error: 'Locked' }] })
+  await Promise.all([first, overlapping])
+  assert.deepEqual(mutated, [{ ids: [7], action: 'resolve' }])
+  assert.equal(bulkProcessed.value, 1)
+  assert.deepEqual(selectedIds.value, [9])
+  assert.equal(mutationPending.value, false)
+})
+
+test('finding relationship routes reset unrelated filters, retain all linked statuses, and reject malformed links', async () => {
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const route = { query: { session_id: 'session-66' } }
+  const relationshipError = { value: '' }
+  const store = { filters: { status: 'open', category: 'security', severity: 'action_needed', document_id: 21, session_id: '' } }
+  const syncRouteFilters = viewAction(source, 'syncRouteFilters', 'function validStatus', {
+    route, relationshipError, store, validStatus: (status) => ['all', 'open', 'resolved', 'deferred', 'wont_fix'].includes(status) ? status : 'open',
+    validSeverity: (severity) => ['action_needed', 'attention', 'info'].includes(severity) ? severity : '',
+  })
+
+  assert.equal(syncRouteFilters(), true)
+  assert.deepEqual(store.filters, { status: 'all', category: '', severity: '', document_id: '', session_id: 'session-66' })
+
+  route.query = { document_id: '21' }
+  store.filters.category = 'technical'
+  store.filters.severity = 'info'
+  assert.equal(syncRouteFilters(), true)
+  assert.deepEqual(store.filters, { status: 'all', category: '', severity: '', document_id: 21, session_id: '' })
+
+  route.query = { session_id: ['session-66'] }
+  assert.equal(syncRouteFilters(), false)
+  assert.match(relationshipError.value, /invalid/)
+  assert.equal(store.filters.document_id, '')
+  assert.equal(store.filters.session_id, '')
+
+  route.query = { session_id: '0' }
+  assert.equal(syncRouteFilters(), false)
+  assert.match(relationshipError.value, /invalid/)
+})
+
+test('invalid relationship routes invalidate pending finding reads and clear stale actionable state', async () => {
+  setActivePinia(createPinia())
+  const store = useObservationsStore()
+  store.items = [{ id: 21, status: 'open' }]
+  store.total = 1
+  const request = deferred()
+  globalThis.fetch = () => request.promise
+  const pending = store.fetchObservations()
+  store.invalidateReads()
+  request.resolve(jsonResponse([{ id: 66, status: 'open' }], { 'X-WP-Total': '1' }))
+  await pending
+  assert.deepEqual(store.items, [])
+  assert.equal(store.total, 0)
+  assert.equal(store.loading, false)
+  assert.equal(store.error, '')
+
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  assert.match(source, /function invalidateInvalidRelationship\(\)[\s\S]*?selectedIds\.value = \[\]/)
+  assert.match(source, /function invalidateInvalidRelationship\(\)[\s\S]*?expandedId\.value = null/)
+})
+
+test('deferred finding mutations do not affect an invalid or replacement relationship', async () => {
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const makeState = () => {
+    setActivePinia(createPinia())
+    const store = useObservationsStore()
+    store.items = [{ id: 7, status: 'open' }, { id: 9, status: 'open' }]
+    store.fetchObservations = async () => { throw new Error('a stale relationship must not refresh') }
+    return {
+      store,
+      selectedIds: { value: [7, 9] }, expandedId: { value: 7 }, showResolve: { value: true },
+      resolveTarget: { value: { id: 7, description: 'Finding 7' } }, resolveNote: { value: 'Resolved' }, resolveError: { value: '' },
+      mutationPending: { value: false }, bulkErrors: { value: [] }, bulkProcessed: { value: null }, bulkRequestError: { value: '' },
+      relationshipError: { value: '' }, relationshipGeneration: { value: 4 }, localMutations: [], refreshes: 0,
+    }
+  }
+
+  const invalidSuccess = makeState()
+  const successWrite = deferred()
+  invalidSuccess.store.resolveObservation = () => successWrite.promise
+  const invalidate = viewAction(source, 'invalidateInvalidRelationship', 'watch', invalidSuccess)
+  const confirmResolve = await documentDetailAction(source, 'confirmResolve', 'function closeResolveAfterSuccess', {
+    ...invalidSuccess,
+    clearActionFeedback: () => {},
+    mutationCanApply: (generation) => generation === invalidSuccess.relationshipGeneration.value && !invalidSuccess.relationshipError.value,
+    applyLocalMutation: (...args) => invalidSuccess.localMutations.push(args),
+    closeResolveAfterSuccess: () => { invalidSuccess.showResolve.value = false },
+    refreshAfterMutation: async () => { invalidSuccess.refreshes += 1 },
+  })
+  const pendingSuccess = confirmResolve()
+  invalidSuccess.relationshipGeneration.value += 1
+  invalidSuccess.relationshipError.value = 'Invalid relationship'
+  invalidate()
+  successWrite.resolve({ id: 7, status: 'resolved' })
+  await pendingSuccess
+  assert.deepEqual(invalidSuccess.localMutations, [])
+  assert.equal(invalidSuccess.refreshes, 0)
+  assert.deepEqual(invalidSuccess.selectedIds.value, [])
+  assert.equal(invalidSuccess.showResolve.value, false)
+  assert.equal(invalidSuccess.resolveTarget.value, null)
+
+  const replacementFailure = makeState()
+  const failedWrite = deferred()
+  replacementFailure.store.resolveObservation = () => failedWrite.promise
+  const failedResolve = await documentDetailAction(source, 'confirmResolve', 'function closeResolveAfterSuccess', {
+    ...replacementFailure,
+    clearActionFeedback: () => {},
+    mutationCanApply: (generation) => generation === replacementFailure.relationshipGeneration.value && !replacementFailure.relationshipError.value,
+    applyLocalMutation: (...args) => replacementFailure.localMutations.push(args),
+    closeResolveAfterSuccess: () => { replacementFailure.showResolve.value = false },
+    refreshAfterMutation: async () => { replacementFailure.refreshes += 1 },
+  })
+  const pendingFailure = failedResolve()
+  replacementFailure.relationshipGeneration.value += 1
+  const invalidateReplacement = viewAction(source, 'invalidateInvalidRelationship', 'watch', replacementFailure)
+  invalidateReplacement()
+  failedWrite.reject(new Error('Write rejected'))
+  await pendingFailure
+  assert.equal(replacementFailure.resolveError.value, '')
+  assert.equal(replacementFailure.showResolve.value, false)
+  assert.equal(replacementFailure.resolveTarget.value, null)
+
+  for (const replacement of [false, true]) {
+    const state = makeState()
+    const partialWrite = deferred()
+    state.store.bulkAction = () => partialWrite.promise
+    const bulk = await documentDetailAction(source, 'bulk', 'async function refreshAfterMutation', {
+      ...state,
+      clearActionFeedback: () => {}, observationBulkOutcome,
+      mutationCanApply: (generation) => generation === state.relationshipGeneration.value && !state.relationshipError.value,
+      applyLocalMutation: (...args) => state.localMutations.push(args),
+      refreshAfterMutation: async () => { state.refreshes += 1 },
+    })
+    const pendingBulk = bulk('resolve')
+    state.relationshipGeneration.value += 1
+    if (!replacement) state.relationshipError.value = 'Invalid relationship'
+    const invalidateState = viewAction(source, 'invalidateInvalidRelationship', 'watch', state)
+    invalidateState()
+    partialWrite.resolve({ processed: 1, errors: [{ id: 9, error: 'Locked' }] })
+    await pendingBulk
+    assert.deepEqual(state.localMutations, [])
+    assert.equal(state.refreshes, 0)
+    assert.equal(state.bulkProcessed.value, null)
+    assert.deepEqual(state.selectedIds.value, [])
+    assert.deepEqual(state.bulkErrors.value, [])
+  }
+})
+
+function hostText(node) {
+  if (node.type === '#text') return node.text
+  return node.children.map(hostText).join('')
+}
+
+function hostNodes(node, predicate, found = []) {
+  if (predicate(node)) found.push(node)
+  for (const child of node.children || []) hostNodes(child, predicate, found)
+  return found
+}
+
+function hostAncestorHasClass(node, className) {
+  for (let current = node.parent; current; current = current.parent) {
+    if (String(current.props?.class || '').split(' ').includes(className)) return true
+  }
+  return false
+}
+
+function clickHostNode(node, event = {}) {
+  const handler = node.props.onClick || node.props.onChange
+  assert.ok(handler, `Expected ${node.type} to have an event handler`)
+  for (const callback of Array.isArray(handler) ? handler : [handler]) callback(event)
+}
+
+function insertHostNode(child, parent, anchor = null) {
+  child.parent = parent
+  const position = anchor ? parent.children.indexOf(anchor) : -1
+  if (position === -1) parent.children.push(child)
+  else parent.children.splice(position, 0, child)
+}
+
+const hostRenderer = createRenderer({
+  createElement: (type) => ({
+    type,
+    tagName: type.toUpperCase(),
+    props: {},
+    children: [],
+    parent: null,
+    options: [],
+    selectedIndex: -1,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    setAttribute: () => {},
+    removeAttribute: () => {},
+  }),
+  createText: (text) => ({ type: '#text', text, children: [], parent: null }),
+  createComment: (text) => ({ type: '#comment', text, children: [], parent: null }),
+  setText: (node, text) => { node.text = text },
+  setElementText: (node, text) => { node.children = [{ type: '#text', text, children: [], parent: node }] },
+  parentNode: (node) => node.parent,
+  nextSibling: (node) => node.parent?.children[node.parent.children.indexOf(node) + 1] || null,
+  insert: insertHostNode,
+  remove: (child) => {
+    if (!child.parent) return
+    child.parent.children.splice(child.parent.children.indexOf(child), 1)
+    child.parent = null
+  },
+  patchProp: (node, key, _previous, value) => {
+    if (value == null) delete node.props[key]
+    else node.props[key] = value
+  },
+  setScopeId: () => {},
+  cloneNode: (node) => ({ ...node, props: { ...node.props }, children: [...node.children] }),
+  insertStaticContent: (content, parent, anchor) => {
+    const node = { type: '#static', text: content, props: {}, children: [], parent: null }
+    insertHostNode(node, parent, anchor)
+    return [node, node]
+  },
+})
+
+async function flushView() {
+  for (let pass = 0; pass < 8; pass += 1) await Promise.resolve()
+  await new Promise((resolve) => setImmediate(resolve))
+  await nextTick()
+}
+
+test('Findings router teardown invalidates single and bulk mutations before an invalid remount', async () => {
+  const source = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const { descriptor } = parse(source, { filename: 'Observations.vue' })
+  const script = compileScript(descriptor, { id: 'observations-router-test' })
+  const template = compileTemplate({
+    source: descriptor.template.content,
+    filename: 'Observations.vue',
+    id: 'observations-router-test',
+    compilerOptions: { mode: 'function', bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(template.errors, [])
+  const render = new Function('Vue', template.code)(Vue)
+  const componentSource = script.content
+    .replace(/import\s+\{([^}]+)\}\s+from\s+['"]vue['"]/, 'const {$1} = Vue')
+    .replace(/import\s+\{([^}]+)\}\s+from\s+['"]vue-router['"]/, 'const {$1} = VueRouter')
+    .replace(/import\s+\{\s*useObservationsStore\s*\}\s+from\s+['"][^'"]+['"]/, 'const { useObservationsStore } = stores')
+    .replace(/import\s+\{\s*observationBulkOutcome\s*\}\s+from\s+['"][^'"]+['"]/, 'const { observationBulkOutcome } = activity')
+    .replace(/import\s+Pagination\s+from\s+['"][^'"]+['"]/, '')
+    .replace('export default', 'return')
+  const Observations = new Function('Vue', 'VueRouter', 'stores', 'activity', 'Pagination', componentSource)(
+    Vue,
+    VueRouter,
+    { useObservationsStore },
+    { observationBulkOutcome },
+    defineComponent({ render: () => null }),
+  )
+  Observations.render = render
+  const Away = defineComponent({ render: () => h('main', 'Away') })
+  const ElButton = defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { attrs, slots }) => () => h('button', attrs, slots.default?.()),
+  })
+  const ElDialog = defineComponent({
+    inheritAttrs: false,
+    props: { modelValue: Boolean },
+    setup: (props, { attrs, slots }) => () => props.modelValue
+      ? h('section', { ...attrs, role: 'dialog' }, [slots.default?.(), slots.footer?.()])
+      : null,
+  })
+  const ElInput = defineComponent({
+    inheritAttrs: false,
+    setup: (_props, { attrs }) => () => h('textarea', attrs),
+  })
+
+  async function mountFindings() {
+    const pinia = createPinia()
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/observations', component: Observations },
+        { path: '/documents', component: Away },
+      ],
+    })
+    await router.push('/observations?session_id=old')
+    const container = { type: 'root', props: {}, children: [], parent: null }
+    const app = hostRenderer.createApp(defineComponent({ render: () => h(RouterView) }))
+    app.use(pinia)
+    app.use(router)
+    app.component('el-button', ElButton)
+    app.component('el-dialog', ElDialog)
+    app.component('el-input', ElInput)
+    app.directive('loading', {})
+    app.mount(container)
+    await router.isReady()
+    await flushView()
+    return { app, container, pinia, router }
+  }
+
+  async function runMutation(kind) {
+    const requests = []
+    globalThis.fetch = (url, options = {}) => {
+      const request = deferred()
+      requests.push({ url: String(url), options, ...request })
+      return request.promise
+    }
+    const mounted = await mountFindings()
+    assert.equal(requests.length, 1, `${kind} starts from the linked Findings read`)
+    requests[0].resolve(jsonResponse([{ id: 7, status: 'open', description: 'Finding 7' }], { 'X-WP-Total': '1' }))
+    await flushView()
+
+    if (kind === 'bulk') {
+      const checkbox = hostNodes(mounted.container, (node) => node.type === 'input' && node.props['aria-label'] === 'Select finding 7')[0]
+      clickHostNode(checkbox, { target: { checked: true } })
+      await flushView()
+      clickHostNode(hostNodes(mounted.container, (node) => node.type === 'button' && hostText(node) === 'Resolve' && hostAncestorHasClass(node, 'kl-bulk-bar'))[0])
+    } else {
+      const actionButtons = hostNodes(mounted.container, (node) => node.type === 'button' && hostText(node) === 'Resolve' && !hostAncestorHasClass(node, 'kl-bulk-bar'))
+      assert.ok(actionButtons.length, hostNodes(mounted.container, (node) => node.type === 'button').map(hostText).join(', '))
+      clickHostNode(actionButtons[0])
+      await flushView()
+      const resolveButtons = hostNodes(mounted.container, (node) => node.type === 'button' && hostText(node) === 'Resolve' && !hostAncestorHasClass(node, 'kl-bulk-bar'))
+      clickHostNode(resolveButtons.at(-1))
+    }
+    await flushView()
+    assert.equal(requests.length, 2, `${kind} starts exactly one mutation`)
+
+    await mounted.router.push('/documents')
+    await flushView()
+    await mounted.router.push('/observations?session_id=0')
+    await flushView()
+    assert.match(hostText(mounted.container), /invalid/)
+
+    if (kind === 'failure') requests[1].reject(new Error('Write rejected'))
+    else if (kind === 'bulk') requests[1].resolve(jsonResponse({ processed: 1, errors: [{ id: 7, error: 'Locked' }] }))
+    else requests[1].resolve(jsonResponse({ id: 7, status: 'resolved' }))
+    await flushView()
+
+    const store = useObservationsStore(mounted.pinia)
+    assert.equal(requests.length, 2, `${kind} cannot refresh the invalid replacement route`)
+    assert.deepEqual(store.items, [])
+    mounted.app.unmount()
+  }
+
+  await runMutation('success')
+  await runMutation('failure')
+  await runMutation('bulk')
+
+  const requests = []
+  globalThis.fetch = (url, options = {}) => {
+    const request = deferred()
+    requests.push({ url: String(url), options, ...request })
+    return request.promise
+  }
+  const mounted = await mountFindings()
+  requests[0].resolve(jsonResponse([{ id: 7, status: 'open', description: 'Finding 7' }], { 'X-WP-Total': '1' }))
+  await flushView()
+  clickHostNode(hostNodes(mounted.container, (node) => node.type === 'button' && hostText(node) === 'Resolve' && !hostAncestorHasClass(node, 'kl-bulk-bar'))[0])
+  await flushView()
+  clickHostNode(hostNodes(mounted.container, (node) => node.type === 'button' && hostText(node) === 'Resolve' && !hostAncestorHasClass(node, 'kl-bulk-bar')).at(-1))
+  await flushView()
+  requests[1].resolve(jsonResponse({ id: 7, status: 'resolved' }))
+  await flushView()
+  assert.equal(requests.length, 3, 'the active view starts its confirmed-save refresh')
+
+  await mounted.router.push('/documents')
+  await flushView()
+  await mounted.router.push('/observations?session_id=0')
+  await flushView()
+  requests[2].resolve(jsonResponse([{ id: 99, status: 'open' }], { 'X-WP-Total': '1' }))
+  await flushView()
+  assert.equal(requests.length, 3, 'the deferred refresh cannot repopulate the invalid replacement view')
+  assert.deepEqual(useObservationsStore(mounted.pinia).items, [])
+  mounted.app.unmount()
+})
+
+test('malformed work-history document relationships do not fall back to an unfiltered collection', async () => {
+  const source = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
+  const route = { query: { document_id: 'invalid' } }
+  const relationshipError = { value: '' }
+  let reads = 0
+  const store = { filters: { document_id: 21, agent_type: 'publisher', date_range: '7' }, page: 3, setPage() {}, fetchSessions: async () => { reads += 1 } }
+  const syncRouteFilters = viewAction(source, 'syncRouteFilters', 'function selectedSessionId', { route, relationshipError, store })
+
+  assert.equal(syncRouteFilters(), false)
+  assert.equal(store.filters.document_id, '')
+  assert.match(relationshipError.value, /no unfiltered work history/)
+
+  route.query = { document_id: '21' }
+  assert.equal(syncRouteFilters(), true)
+  assert.equal(store.filters.document_id, 21)
+  assert.equal(store.filters.agent_type, '')
+  assert.equal(store.filters.date_range, '')
+
+  route.query = { document_id: 'invalid' }
+  assert.equal(syncRouteFilters(), false)
+  const load = viewAction(source, 'load', 'async function loadFocusedSession', { relationshipError, store })
+  const applyFilters = viewAction(source, 'applyFilters', 'function changePage', { store, load })
+  const changePage = viewAction(source, 'changePage', 'function toggleExpand', { store, load })
+  await load()
+  applyFilters()
+  changePage(2)
+  assert.equal(reads, 0)
+})
+
+test('combined timeline ignores stale rows, totals, errors, and loading transitions', async () => {
+  const source = await readFile(new URL('../src/views/Activity.vue', import.meta.url), 'utf8')
+  const requests = []
+  const api = {
+    getCollection: (_path, params) => {
+      const request = deferred()
+      requests.push({ params, ...request })
+      return request.promise
+    },
+  }
+  const timelineItems = { value: [{ id: 'confirmed' }] }
+  const timelineTotal = { value: 1 }
+  const timelinePage = { value: 2 }
+  const timelinePerPage = { value: 20 }
+  const timelineLoading = { value: false }
+  const timelineError = { value: 'previous failure' }
+  const fetchTimeline = await documentDetailAction(source, 'fetchTimeline', 'function onViewChange', {
+    timelineRequest: 0, timelineLoading, timelineError, timelinePage, timelinePerPage, api, timelineItems, timelineTotal,
+  })
+
+  const stale = fetchTimeline()
+  timelinePage.value = 3
+  const current = fetchTimeline()
+  assert.deepEqual(requests.map((request) => request.params.page), [2, 3])
+  requests[1].resolve({ items: [{ id: 3 }], total: 30 })
+  await current
+  assert.deepEqual(timelineItems.value, [{ id: 3 }])
+  assert.equal(timelineTotal.value, 30)
+  assert.equal(timelineError.value, '')
+  assert.equal(timelineLoading.value, false)
+
+  requests[0].reject(new Error('stale failure'))
+  await stale
+  assert.deepEqual(timelineItems.value, [{ id: 3 }])
+  assert.equal(timelineTotal.value, 30)
+  assert.equal(timelineError.value, '')
+  assert.equal(timelineLoading.value, false)
+
+  timelinePage.value = 4
+  const oldSuccess = fetchTimeline()
+  timelinePage.value = 5
+  const currentFailure = fetchTimeline()
+  requests[3].reject(new Error('current failure'))
+  await currentFailure
+  requests[2].resolve({ items: [{ id: 4 }], total: 40 })
+  await oldSuccess
+  assert.deepEqual(timelineItems.value, [{ id: 3 }])
+  assert.equal(timelineTotal.value, 30)
+  assert.equal(timelineError.value, 'current failure')
+  assert.equal(timelineLoading.value, false)
+})
+
+test('session details preserve legacy evidence safely and derive duration from timestamps', () => {
+  assert.deepEqual(documentReferences([21, { id: 66, title: 'Synthetic legacy document title' }, 'Synthetic primitive reference', 0]), [
+    { id: 21, label: '#21', key: '21-0' },
+    { id: 66, label: 'Synthetic legacy document title', key: '66-1' },
+    { id: null, label: 'Synthetic primitive reference', key: 'reference-2' },
+    { id: null, label: '0', key: 'reference-3' },
+  ])
+  assert.equal(sessionDurationMinutes({ started_at: '2026-09-19 10:00:00', ended_at: '2026-09-19 10:02:00' }), 2)
+  assert.equal(sessionDurationMinutes({ duration_minutes: null }), null)
+  assert.equal(sessionDurationMinutes({ duration_minutes: '' }), null)
+  assert.equal(sessionDurationMinutes({ duration_minutes: 0 }), 0)
+  assert.equal(sessionDurationMinutes({ duration_minutes: null, started_at: '2026-09-19 10:00:00', ended_at: '2026-09-19 10:02:00' }), 2)
+  assert.equal(sessionDurationMinutes({ duration_minutes: 3, started_at: '2026-09-19 10:00:00', ended_at: '2026-09-19 10:02:00' }), 3)
+})
+
+test('activity and boundary read failures remain failures instead of empty successful feeds', async () => {
+  setActivePinia(createPinia())
+  globalThis.fetch = async () => new Response('Service unavailable', { status: 503 })
+  const activity = useActivityStore()
+  activity.items = [{ id: 1 }]
+  await assert.rejects(() => activity.fetchActivity(), /Service unavailable/)
+  assert.equal(activity.error, 'Service unavailable')
+  assert.deepEqual(activity.items, [{ id: 1 }])
+  const boundary = useBoundaryStore()
+  boundary.items = [{ id: 2 }]
+  await assert.rejects(() => boundary.fetchBoundary(), /Service unavailable/)
+  assert.equal(boundary.error, 'Service unavailable')
+  assert.deepEqual(boundary.items, [{ id: 2 }])
+})
+
+test('activity navigation exposes distinct source modes and selected relationship routes', async () => {
+  const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
+  const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
+  const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  assert.match(nav, /Ability events/)
+  assert.match(nav, /Boundary events/)
+  assert.match(nav, /Combined/)
+  assert.match(sessions, /route\.query\.document_id/)
+  assert.match(observations, /route\.query\.document_id/)
+  assert.match(observations, /status.*all/)
+})
+
+test('overview navigation and modified activity filters have explicit context and accessible names', async () => {
+  const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
+  const dashboard = await readFile(new URL('../src/views/Dashboard.vue', import.meta.url), 'utf8')
+  const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
+  const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+  const activity = await readFile(new URL('../src/views/Activity.vue', import.meta.url), 'utf8')
+  assert.match(nav, /Overview navigation/)
+  assert.match(nav, /Action needed/)
+  assert.match(nav, /Diagnostics/)
+  assert.match(dashboard, /Recent open findings/)
+  assert.match(dashboard, /not priority ordered/)
+  assert.match(dashboard, /View action-needed findings/)
+  assert.match(sessions, /aria-label="Filter work history by agent type"/)
+  assert.match(observations, /aria-label="Filter findings by severity"/)
+  assert.match(activity, /aria-label="Filter boundary events by session ID"/)
 })
 
 test('WordPress JSON errors expose their human message and retain typed details', async () => {

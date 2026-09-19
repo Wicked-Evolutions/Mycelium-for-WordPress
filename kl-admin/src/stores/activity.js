@@ -8,6 +8,8 @@ export const useActivityStore = defineStore('activity', {
     page: 1,
     perPage: 20,
     loading: false,
+    error: '',
+    requestSequence: 0,
     orderby: 'created_at',
     order: 'DESC',
     filters: {
@@ -26,7 +28,9 @@ export const useActivityStore = defineStore('activity', {
 
   actions: {
     async fetchActivity() {
+      const request = ++this.requestSequence
       this.loading = true
+      this.error = ''
       try {
         const params = {
           page: this.page,
@@ -55,10 +59,16 @@ export const useActivityStore = defineStore('activity', {
         if (this.filters.response_hash) params.response_hash = this.filters.response_hash
 
         const result = await api.getCollection('activity', params)
+        if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        return result
+      } catch (error) {
+        if (request !== this.requestSequence) return { stale: true }
+        this.error = error?.message || 'Ability events could not be loaded.'
+        throw error
       } finally {
-        this.loading = false
+        if (request === this.requestSequence) this.loading = false
       }
     },
 

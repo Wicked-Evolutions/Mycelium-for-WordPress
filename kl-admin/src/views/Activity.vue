@@ -31,19 +31,20 @@
           class="kl-filter kl-search-input"
           type="text"
           placeholder="Search ability name..."
+          aria-label="Search ability events by name"
           v-model="searchQuery"
           @input="onSearch"
         />
-        <select class="kl-filter" v-model="activityStore.filters.category" @change="applyActivityFilters">
+        <select class="kl-filter" v-model="activityStore.filters.category" aria-label="Filter ability events by category" @change="applyActivityFilters">
           <option value="">All Categories</option>
           <option v-for="c in categories" :key="c" :value="c">{{ c }}</option>
         </select>
-        <select class="kl-filter" v-model="activityStore.filters.status" @change="applyActivityFilters">
+        <select class="kl-filter" v-model="activityStore.filters.status" aria-label="Filter ability events by status" @change="applyActivityFilters">
           <option value="">All Statuses</option>
           <option value="success">success</option>
           <option value="error">error</option>
         </select>
-        <select class="kl-filter" v-model="activityStore.filters.caller_origin" @change="applyActivityFilters" title="Caller origin">
+        <select class="kl-filter" v-model="activityStore.filters.caller_origin" aria-label="Filter ability events by caller origin" @change="applyActivityFilters" title="Caller origin">
           <option value="">All Callers</option>
           <option value="mcp">MCP</option>
           <option value="rest">REST</option>
@@ -52,19 +53,19 @@
           <option value="cli">CLI</option>
           <option value="internal">internal</option>
         </select>
-        <select class="kl-filter" v-model="activityStore.filters.is_compiled" @change="applyActivityFilters" title="Compiled vs CRUD">
+        <select class="kl-filter" v-model="activityStore.filters.is_compiled" aria-label="Filter ability events by execution type" @change="applyActivityFilters" title="Compiled vs CRUD">
           <option value="">All Types</option>
           <option value="true">Compiled only</option>
           <option value="false">CRUD only</option>
         </select>
-        <select class="kl-filter" v-model="activityStore.filters.date_range" @change="applyActivityFilters">
+        <select class="kl-filter" v-model="activityStore.filters.date_range" aria-label="Filter ability events by date range" @change="applyActivityFilters">
           <option value="">All Time</option>
           <option value="1">Last 24 hours</option>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
           <option value="90">Last 90 days</option>
         </select>
-        <select class="kl-filter" v-model="sortKey" @change="applySort" title="Sort by">
+        <select class="kl-filter" v-model="sortKey" aria-label="Sort ability events" @change="applySort" title="Sort by">
           <option value="created_at">Newest</option>
           <option value="duration_ms">Slowest</option>
           <option value="response_size_bytes">Largest response</option>
@@ -74,6 +75,7 @@
         </select>
       </div>
 
+      <p v-if="activityStore.error" class="kl-request-error" role="alert">Ability events could not be loaded: {{ activityStore.error }} <button class="kl-btn kl-btn-sm" @click="loadActivity">Retry</button></p>
       <div class="kl-table-wrap" v-loading="activityStore.loading">
         <table class="kl-table">
           <thead>
@@ -121,6 +123,8 @@
                       <div><strong>Memory Delta</strong><span class="kl-cell-mono">{{ formatBytes(a.memory_delta_bytes) }}</span></div>
                       <div><strong>SQL Queries</strong><span class="kl-cell-mono">{{ a.sql_query_count || 0 }}</span></div>
                       <div><strong>User ID</strong><span class="kl-cell-mono">{{ a.user_id || 'system' }}</span></div>
+                      <div><strong>Member user ID</strong><span class="kl-cell-mono">{{ a.member_user_id || '—' }}</span></div>
+                      <div><strong>AI sender user ID</strong><span class="kl-cell-mono">{{ a.ai_sender_user_id || '—' }}</span></div>
                       <div><strong>Session ID</strong><span class="kl-cell-mono">{{ a.session_id || '—' }}</span></div>
                       <div><strong>Input Hash</strong><span class="kl-cell-mono">{{ a.input_hash || '—' }}</span></div>
                       <div><strong>Response Hash</strong><span class="kl-cell-mono">{{ a.response_hash || '—' }}</span></div>
@@ -149,7 +153,7 @@
     <!-- Boundary events view (kl_boundary). -->
     <template v-else-if="viewMode === 'boundary'">
       <div class="kl-toolbar">
-        <select class="kl-filter" v-model="boundaryStore.filters.event" @change="applyBoundaryFilters">
+        <select class="kl-filter" v-model="boundaryStore.filters.event" aria-label="Filter boundary events by event type" @change="applyBoundaryFilters">
           <option value="">All Events</option>
           <option value="boundary.session.init">session.init</option>
           <option value="boundary.session.terminated">session.terminated</option>
@@ -157,7 +161,7 @@
           <option value="boundary.transport.error">transport.error</option>
           <option value="boundary.rate_limit_hit">rate_limit_hit</option>
         </select>
-        <select class="kl-filter" v-model="boundaryStore.filters.severity" @change="applyBoundaryFilters">
+        <select class="kl-filter" v-model="boundaryStore.filters.severity" aria-label="Filter boundary events by severity" @change="applyBoundaryFilters">
           <option value="">All Severities</option>
           <option value="info">info</option>
           <option value="warn">warn</option>
@@ -168,10 +172,11 @@
           class="kl-filter kl-search-input"
           type="text"
           placeholder="Filter by session id..."
+          aria-label="Filter boundary events by session ID"
           v-model="boundarySession"
           @input="onBoundarySessionInput"
         />
-        <select class="kl-filter" v-model="boundaryStore.filters.date_range" @change="applyBoundaryFilters">
+        <select class="kl-filter" v-model="boundaryStore.filters.date_range" aria-label="Filter boundary events by date range" @change="applyBoundaryFilters">
           <option value="">All Time</option>
           <option value="1">Last 24 hours</option>
           <option value="7">Last 7 days</option>
@@ -180,6 +185,8 @@
         </select>
       </div>
 
+      <p v-if="boundaryStore.error" class="kl-request-error" role="alert">Boundary events could not be loaded: {{ boundaryStore.error }} <button class="kl-btn kl-btn-sm" @click="loadBoundary">Retry</button></p>
+      <p class="kl-cell-muted">Boundary events are protocol evidence. A denied request is not a successful ability execution. IP values are deliberately truncated and hashes are one-way identifiers; neither is a secret to recover.</p>
       <div class="kl-table-wrap" v-loading="boundaryStore.loading">
         <table class="kl-table">
           <thead>
@@ -250,6 +257,8 @@
 
     <!-- Both — UNION timeline view via /timeline route. -->
     <template v-else>
+      <p v-if="timelineError" class="kl-request-error" role="alert">The combined timeline could not be loaded: {{ timelineError }} <button class="kl-btn kl-btn-sm" @click="fetchTimeline">Retry</button></p>
+      <p class="kl-cell-muted">Combined is a chronological index. Open Ability executions or Boundary events for each source’s complete evidence.</p>
       <div class="kl-table-wrap" v-loading="timelineLoading">
         <table class="kl-table">
           <thead>
@@ -299,7 +308,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useActivityStore, useBoundaryStore } from '../stores/index.js'
 import { api } from '../api.js'
 import Pagination from '../components/Pagination.vue'
@@ -307,6 +317,7 @@ import StatusBadge from '../components/StatusBadge.vue'
 
 const activityStore = useActivityStore()
 const boundaryStore = useBoundaryStore()
+const route = useRoute()
 const expandedId = ref(null)
 const searchQuery = ref('')
 const sortKey = ref('created_at')
@@ -321,6 +332,8 @@ const timelineTotal = ref(0)
 const timelinePage = ref(1)
 const timelinePerPage = ref(20)
 const timelineLoading = ref(false)
+const timelineError = ref('')
+let timelineRequest = 0
 
 const categories = [
   'blocks', 'cache', 'comments', 'content', 'cron', 'diagnostic',
@@ -337,7 +350,7 @@ function onSearch() {
   clearTimeout(searchTimeout)
   searchTimeout = setTimeout(() => {
     activityStore.setFilter('ability_name', searchQuery.value)
-    activityStore.fetchActivity()
+    loadActivity()
   }, 400)
 }
 
@@ -345,34 +358,42 @@ function onBoundarySessionInput() {
   clearTimeout(boundarySessionTimeout)
   boundarySessionTimeout = setTimeout(() => {
     boundaryStore.setFilter('session_id', boundarySession.value)
-    boundaryStore.fetchBoundary()
+    loadBoundary()
   }, 400)
 }
 
 function applyActivityFilters() {
   activityStore.page = 1
-  activityStore.fetchActivity()
+  loadActivity()
+}
+
+function loadActivity() {
+  return activityStore.fetchActivity().catch(() => undefined)
+}
+
+function loadBoundary() {
+  return boundaryStore.fetchBoundary().catch(() => undefined)
 }
 
 function applyBoundaryFilters() {
   boundaryStore.page = 1
-  boundaryStore.fetchBoundary()
+  loadBoundary()
 }
 
 function applySort() {
   const order = sortKey.value === 'created_at' ? 'DESC' : 'DESC'
   activityStore.setSort(sortKey.value, order)
-  activityStore.fetchActivity()
+  loadActivity()
 }
 
 function changeActivityPage(p) {
   activityStore.setPage(p)
-  activityStore.fetchActivity()
+  loadActivity()
 }
 
 function changeBoundaryPage(p) {
   boundaryStore.setPage(p)
-  boundaryStore.fetchBoundary()
+  loadBoundary()
 }
 
 function changeTimelinePage(p) {
@@ -381,7 +402,9 @@ function changeTimelinePage(p) {
 }
 
 async function fetchTimeline() {
+  const request = ++timelineRequest
   timelineLoading.value = true
+  timelineError.value = ''
   try {
     const params = {
       view: 'both',
@@ -389,21 +412,23 @@ async function fetchTimeline() {
       per_page: timelinePerPage.value,
     }
     const result = await api.getCollection('timeline', params)
+    if (request !== timelineRequest) return
     timelineItems.value = result.items
     timelineTotal.value = result.total
-  } catch (e) {
-    timelineItems.value = []
+  } catch (error) {
+    if (request !== timelineRequest) return
+    timelineError.value = error?.message || 'Request failed.'
   } finally {
-    timelineLoading.value = false
+    if (request === timelineRequest) timelineLoading.value = false
   }
 }
 
 function onViewChange() {
   expandedId.value = null
   if (viewMode.value === 'activity' && activityStore.items.length === 0) {
-    activityStore.fetchActivity()
+    loadActivity()
   } else if (viewMode.value === 'boundary' && boundaryStore.items.length === 0) {
-    boundaryStore.fetchBoundary()
+    loadBoundary()
   } else if (viewMode.value === 'both') {
     fetchTimeline()
   }
@@ -414,6 +439,13 @@ function severityClass(sev) {
   if (sev === 'warn') return 'kl-badge-sev-warn'
   return 'kl-badge-sev-info'
 }
+
+watch(() => route.query.mode, (mode) => {
+  if (['activity', 'boundary', 'both'].includes(mode) && mode !== viewMode.value) {
+    viewMode.value = mode
+    onViewChange()
+  }
+})
 
 function formatDateTime(dateStr) {
   if (!dateStr) return '—'
@@ -431,7 +463,13 @@ function formatBytes(n) {
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
-onMounted(() => activityStore.fetchActivity())
+onMounted(() => {
+  const mode = ['activity', 'boundary', 'both'].includes(route.query.mode) ? route.query.mode : 'activity'
+  viewMode.value = mode
+  if (mode === 'boundary') loadBoundary()
+  else if (mode === 'both') fetchTimeline()
+  else loadActivity()
+})
 </script>
 
 <style scoped>
@@ -445,6 +483,7 @@ onMounted(() => activityStore.fetchActivity())
   font-family: var(--font-mono);
   font-size: .8125rem;
 }
+.kl-request-error { color: var(--sev-action); margin: 12px 0; }
 .kl-search-input::placeholder {
   color: var(--text-muted);
 }

@@ -8,6 +8,8 @@ export const useBoundaryStore = defineStore('boundary', {
     page: 1,
     perPage: 20,
     loading: false,
+    error: '',
+    requestSequence: 0,
     filters: {
       event: '',
       severity: '',
@@ -18,7 +20,9 @@ export const useBoundaryStore = defineStore('boundary', {
 
   actions: {
     async fetchBoundary() {
+      const request = ++this.requestSequence
       this.loading = true
+      this.error = ''
       try {
         const params = {
           page: this.page,
@@ -35,10 +39,16 @@ export const useBoundaryStore = defineStore('boundary', {
           }
         }
         const result = await api.getCollection('boundary', params)
+        if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        return result
+      } catch (error) {
+        if (request !== this.requestSequence) return { stale: true }
+        this.error = error?.message || 'Boundary events could not be loaded.'
+        throw error
       } finally {
-        this.loading = false
+        if (request === this.requestSequence) this.loading = false
       }
     },
 

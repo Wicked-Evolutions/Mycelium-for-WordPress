@@ -1,5 +1,5 @@
 <template>
-  <nav class="kl-context-nav" :aria-label="isActivity ? 'Activity navigation' : 'Knowledge navigation'">
+  <nav class="kl-context-nav" :aria-label="navigationLabel">
     <div class="kl-context-nav-links">
       <router-link
         v-for="item in navItems"
@@ -34,7 +34,8 @@ defineProps({
 defineEmits(['toggle-theme'])
 
 const route = useRoute()
-const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
+const isActivity = computed(() => ['activity', 'sessions', 'observations', 'diagnostics'].includes(route.name))
+const isOverview = computed(() => route.name === 'dashboard')
 const knowledgeItems = [
   { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && !current.query.record_scope) || current.name === 'document-detail' },
   { to: { name: 'documents', query: { record_scope: 'site' } }, label: 'About this site', active: (current) => current.name === 'documents' && current.query.record_scope === 'site' },
@@ -43,11 +44,21 @@ const knowledgeItems = [
 ]
 
 const activityItems = [
-  { to: { name: 'sessions' }, label: 'Sessions', active: (current) => current.name === 'sessions' },
+  { to: { name: 'sessions' }, label: 'Work history', active: (current) => current.name === 'sessions' },
   { to: { name: 'observations' }, label: 'Findings', active: (current) => current.name === 'observations' },
-  { to: { name: 'activity' }, label: 'Events', active: (current) => current.name === 'activity' },
+  { to: { name: 'activity', query: { mode: 'activity' } }, label: 'Ability events', active: (current) => current.name === 'activity' && (!current.query.mode || current.query.mode === 'activity') },
+  { to: { name: 'activity', query: { mode: 'boundary' } }, label: 'Boundary events', active: (current) => current.name === 'activity' && current.query.mode === 'boundary' },
+  { to: { name: 'activity', query: { mode: 'both' } }, label: 'Combined', active: (current) => current.name === 'activity' && current.query.mode === 'both' },
+  { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
 ]
-const navItems = computed(() => isActivity.value ? activityItems : knowledgeItems)
+const overviewItems = [
+  { to: { name: 'dashboard' }, label: 'Overview', active: (current) => current.name === 'dashboard' },
+  { to: { name: 'observations', query: { status: 'open', severity: 'action_needed' } }, label: 'Action needed', active: (current) => current.name === 'observations' && current.query.severity === 'action_needed' },
+  { to: { name: 'sessions' }, label: 'Work history', active: (current) => current.name === 'sessions' },
+  { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
+]
+const navItems = computed(() => isOverview.value ? overviewItems : isActivity.value ? activityItems : knowledgeItems)
+const navigationLabel = computed(() => isOverview.value ? 'Overview navigation' : isActivity.value ? 'Activity navigation' : 'Knowledge navigation')
 
 function isActive(item) {
   return item.active(route)
