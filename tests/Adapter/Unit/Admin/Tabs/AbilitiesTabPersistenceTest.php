@@ -21,6 +21,7 @@ final class AbilitiesTabPersistenceTest extends TestCase {
 		$GLOBALS['wp_test_options']            = array();
 		$GLOBALS['wp_test_fail_update_option'] = array();
 		$GLOBALS['wp_test_caps']               = array( 'manage_options' => true );
+		$GLOBALS['wp_test_is_network_admin']  = false;
 		$GLOBALS['wp_test_redirect']           = null;
 		$GLOBALS['wp_test_abilities']          = array(
 			'test/ability' => new \WP_Ability( 'test/ability', array(
@@ -38,6 +39,7 @@ final class AbilitiesTabPersistenceTest extends TestCase {
 	protected function tear_down(): void {
 		$GLOBALS['wp_test_fail_update_option'] = array();
 		$GLOBALS['wp_test_abilities']          = array();
+		$GLOBALS['wp_test_is_network_admin']  = false;
 		$_GET                                  = array();
 		$_POST                                 = array();
 		PermissionManager::clear_cache();
@@ -78,5 +80,48 @@ final class AbilitiesTabPersistenceTest extends TestCase {
 		}
 
 		$this->assertTrue( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['test/ability']['enabled'] );
+	}
+
+	public function test_explicit_access_patch_preserves_unseen_settings(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/ability' => array( 'enabled' => true ),
+			'test/unseen' => array( 'enabled' => false ),
+		);
+		PermissionManager::clear_cache();
+		$this->assertSame( 'saved', AbilitiesTab::patch_access( '{"test/ability":"blocked"}', true, true ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/ability' ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/unseen' ) );
+	}
+
+	public function test_explicit_access_patch_rejects_bad_nonce_without_write(): void {
+		$this->assertSame( 'invalid_nonce', AbilitiesTab::patch_access( '{"test/ability":"blocked"}', false, true ) );
+		$this->assertArrayNotHasKey( PermissionManager::OPTION_NAME, $GLOBALS['wp_test_options'] );
+	}
+
+	public function test_successful_patch_receipt_is_bound_to_the_submitted_draft_transaction(): void {
+		$transaction = 'mcpDraftTransaction_123';
+		$_POST = array(
+			AbilitiesTab::ACCESS_NONCE_FIELD => 'test-nonce',
+			AbilitiesTab::ACCESS_CHANGES_FIELD => '{"test/ability":"blocked"}',
+			AbilitiesTab::ACCESS_TRANSACTION_FIELD => $transaction,
+		);
+		try { AbilitiesTab::handle_patch_access(); $this->fail( 'Expected redirect sentinel.' ); } catch ( RedirectException $e ) {
+			parse_str( (string) parse_url( $e->getMessage(), PHP_URL_QUERY ), $query );
+			$this->assertArrayHasKey( 'mcp_access_ack', $query );
+			$receipt = json_decode( (string) base64_decode( rawurldecode( (string) $query['mcp_access_ack'] ), true ), true );
+			$this->assertSame( $transaction, $receipt['transaction'] ?? null );
+			$this->assertSame( array( 'test/ability' => 'blocked' ), $receipt['changes'] ?? null );
+		}
+	}
+
+	public function test_network_context_renders_a_distinct_authoritatively_readonly_draft_form(): void {
+		ob_start(); AbilitiesTab::render(); $site = (string) ob_get_clean();
+		preg_match( '/data-mcp-access-scope="([^"]+)"/', $site, $site_scope );
+		$GLOBALS['wp_test_is_network_admin'] = true;
+		ob_start(); AbilitiesTab::render(); $network = (string) ob_get_clean();
+		preg_match( '/data-mcp-access-scope="([^"]+)"/', $network, $network_scope );
+		$this->assertStringContainsString( 'data-mcp-access-readonly="true"', $network );
+		$this->assertStringContainsString( 'disabled', $network );
+		$this->assertNotSame( $site_scope[1] ?? '', $network_scope[1] ?? '' );
 	}
 }

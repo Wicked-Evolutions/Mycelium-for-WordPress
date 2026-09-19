@@ -193,6 +193,134 @@ class PermissionManager {
 	}
 
 	/**
+	 * Apply an explicit MCP-access patch without replacing unseen settings.
+	 *
+	 * The legacy whole-catalog form intentionally treats omitted entries as
+	 * blocked. New filtered and paginated controls must never use it: an
+	 * omission there means "not on this page", not "disable this ability".
+	 *
+	 * @param array<string,bool> $changes Ability name => desired enabled state.
+	 */
+	public static function patch_enabled( array $changes ): bool {
+		if ( empty( $changes ) ) {
+			return false;
+		}
+		foreach ( $changes as $name => $enabled ) {
+			if ( ! is_string( $name ) || '' === $name || ! is_bool( $enabled ) ) {
+				return false;
+			}
+		}
+
+		// A filtered editor may have been open while another request changed this
+		// option. Never merge its patch into an in-process snapshot. In WordPress,
+		// the database row (not get_option()'s alloptions cache) is authoritative.
+		$cached = self::get_settings();
+		if ( ! self::$storage_trusted ) {
+			return false;
+		}
+		$atomic = self::atomic_option_patch( $changes );
+		if ( null !== $atomic ) {
+			return $atomic;
+		}
+
+		// The lightweight adapter unit bootstrap deliberately has no wpdb. It is
+		// not a production persistence backend, so retain its verified option
+		// implementation only under the explicit test constant. A live WordPress
+		// request without direct atomic storage fails closed.
+		if ( ! defined( 'MYCELIUM_TESTS' ) || ! MYCELIUM_TESTS ) {
+			return false;
+		}
+		$missing = new \stdClass();
+		try { $current = get_option( self::OPTION_NAME, $missing ); } catch ( \Throwable $exception ) { return false; }
+		if ( $missing === $current || ! self::valid_settings( $current ) || $current !== $cached ) { self::mark_storage_untrusted(); return false; }
+		foreach ( $changes as $name => $enabled ) {
+			$current[ $name ] = array( 'enabled' => $enabled );
+		}
+		return self::persist_verified( $current );
+	}
+
+	/**
+	 * Compare-and-swap the option where WordPress exposes its normal database
+	 * table. The fallback keeps the standalone/test option implementation
+	 * functional; production requests get a narrow atomic write.
+	 */
+	private static function atomic_option_patch( array $changes ): ?bool {
+		global $wpdb;
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options ) || ! is_string( $wpdb->options ) || ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'query' ) || ! method_exists( $wpdb, 'get_row' ) || ! method_exists( $wpdb, 'get_var' ) ) {
+			return null;
+		}
+		try {
+			$row = $wpdb->get_row( $wpdb->prepare(
+				"SELECT option_id, option_value, autoload FROM {$wpdb->options} WHERE option_name = %s LIMIT 1",
+				self::OPTION_NAME
+			) );
+			if ( ! is_object( $row ) || ! isset( $row->option_id, $row->option_value ) || ! is_string( $row->option_value ) ) {
+				self::mark_storage_untrusted();
+				return false;
+			}
+			$before_raw = $row->option_value;
+			$before = maybe_unserialize( $before_raw );
+			if ( ! self::valid_settings( $before ) ) {
+				self::mark_storage_untrusted();
+				return false;
+			}
+			$after = $before;
+			foreach ( $changes as $name => $enabled ) {
+				$after[ $name ] = array( 'enabled' => $enabled );
+			}
+			$after_raw = maybe_serialize( $after );
+			$sql = $wpdb->prepare(
+				"UPDATE {$wpdb->options} SET option_value = %s WHERE option_id = %d AND option_name = %s AND BINARY option_value = BINARY %s",
+				$after_raw,
+				(int) $row->option_id,
+				self::OPTION_NAME,
+				$before_raw
+			);
+			$result = $wpdb->query( $sql );
+			// MySQL may report zero changed rows for an identical assignment. It is
+			// successful only when the authoritative row still has this exact id and
+			// serialized bytes; a CAS conflict or write failure remains a rejection.
+			if ( 1 !== $result && 0 !== $result ) {
+				self::mark_storage_untrusted();
+				return false;
+			}
+			self::flush_option_caches();
+			$readback_row = $wpdb->get_row( $wpdb->prepare(
+				"SELECT option_id, option_value FROM {$wpdb->options} WHERE option_id = %d AND option_name = %s LIMIT 1",
+				(int) $row->option_id,
+				self::OPTION_NAME
+			) );
+			if ( ! is_object( $readback_row ) || ! isset( $readback_row->option_id, $readback_row->option_value ) || (int) $readback_row->option_id !== (int) $row->option_id || ! is_string( $readback_row->option_value ) || ! hash_equals( $after_raw, $readback_row->option_value ) ) {
+				self::mark_storage_untrusted();
+				return false;
+			}
+			$readback = get_option( self::OPTION_NAME, new \stdClass() );
+			if ( $readback !== $after || ! self::valid_settings( $readback ) ) {
+				self::mark_storage_untrusted();
+				return false;
+			}
+			self::$cached_settings = $readback;
+			self::$storage_trusted = true;
+			return true;
+		} catch ( \Throwable $exception ) {
+			self::mark_storage_untrusted();
+			return false;
+		}
+	}
+
+	/** Invalidate individual, autoloaded, and negative option cache paths. */
+	private static function flush_option_caches(): void {
+		wp_cache_delete( self::OPTION_NAME, 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+	}
+
+	private static function mark_storage_untrusted(): void {
+		self::$cached_settings = null;
+		self::$storage_trusted = false;
+	}
+
+	/**
 	 * Clear the settings cache (useful for testing).
 	 *
 	 * @return void

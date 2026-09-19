@@ -21,6 +21,11 @@
 // tests/-at-repo-root layout; here the adapter tests live under tests/Adapter/).
 require_once dirname( __DIR__, 2 ) . '/vendor/autoload.php';
 
+// Marks this deliberately non-WordPress option stub as a test-only backend.
+if ( ! defined( 'MYCELIUM_TESTS' ) ) {
+	define( 'MYCELIUM_TESTS', true );
+}
+
 // WordPress function stubs — only what the P0 test targets need.
 
 if ( ! function_exists( '__' ) ) {
@@ -87,9 +92,22 @@ if ( ! function_exists( 'add_option' ) ) {
 
 if ( ! function_exists( 'delete_option' ) ) {
 	function delete_option( $option ) {
+		if ( ! empty( $GLOBALS['wp_test_fail_delete_option'][ $option ] ) ) {
+			return false;
+		}
 		unset( $GLOBALS['wp_test_options'][ $option ] );
 		return true;
 	}
+}
+
+if ( ! function_exists( 'maybe_serialize' ) ) {
+	function maybe_serialize( $value ) { return is_array( $value ) || is_object( $value ) ? serialize( $value ) : (string) $value; }
+}
+if ( ! function_exists( 'maybe_unserialize' ) ) {
+	function maybe_unserialize( $value ) { return is_serialized( $value ) ? unserialize( $value ) : $value; }
+}
+if ( ! function_exists( 'is_serialized' ) ) {
+	function is_serialized( $value ) { return is_string( $value ) && preg_match( '/^[aObisd]:/', $value ); }
 }
 
 // Transients (DB-3's TTL-aware shape — DB-4's no-TTL variant was dropped
@@ -873,6 +891,12 @@ if ( ! function_exists( 'wp_verify_nonce' ) ) {
 	function wp_verify_nonce( $nonce, $action = -1 ) {
 		// In tests, the nonce stub from wp_nonce_field() always emits 'test-nonce'.
 		return 'test-nonce' === $nonce ? 1 : false;
+	}
+}
+
+if ( ! function_exists( 'wp_create_nonce' ) ) {
+	function wp_create_nonce( $action = -1 ) {
+		return 'test-created-nonce';
 	}
 }
 

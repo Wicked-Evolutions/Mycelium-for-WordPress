@@ -161,7 +161,8 @@
 .wp-mcp-adapter-section-spaced { margin-top: 24px; }
 
 /* --- Tables — keep stock .widefat .striped, just constrain width --- */
-.wp-mcp-adapter-table { max-width: 780px; }
+.wp-mcp-adapter-table { max-width: 100%; }
+.wp-mcp-adapter-table pre { max-width: 38rem; overflow: auto; white-space: pre-wrap; }
 .wp-mcp-adapter-table th.wp-mcp-adapter-col-narrow   { width: 40px; }
 .wp-mcp-adapter-table th.wp-mcp-adapter-col-source   { width: 120px; }
 .wp-mcp-adapter-table th.wp-mcp-adapter-col-action   { width: 200px; }
@@ -202,6 +203,17 @@
 	flex: 1;
 	min-width: 380px;
 }
+
+.wp-mcp-adapter-exception-group {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	max-width: 780px;
+	margin: 16px 0;
+	padding: 12px;
+}
+
+.wp-mcp-adapter-exception-group h3 { margin-top: 0; }
 
 /* --- Trusted proxy fieldset --- */
 .wp-mcp-adapter-fieldset {
@@ -305,4 +317,16 @@
 	background: #f6f7f7;
 	padding: 1px 6px;
 	border-radius: 2px;
+}
+
+@media (max-width: 600px) {
+	.wp-mcp-adapter-card,
+	.wp-mcp-adapter-exception-group { padding: 12px; }
+	.wp-mcp-adapter-inline-row .wp-mcp-adapter-input-grow,
+	.wp-mcp-adapter-add-keyword-form .wp-mcp-adapter-keyword-input { min-width: 0; width: 100%; }
+	.wp-mcp-adapter-table,
+	.wp-mcp-bridges-table,
+	.wp-mcp-bridges-audit { display: block; overflow-x: auto; }
+	.wp-mcp-adapter-table th,
+	.wp-mcp-adapter-table td { min-width: 9rem; }
 }

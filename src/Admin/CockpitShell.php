@@ -375,7 +375,7 @@ final class CockpitShell {
 			case 'activity':
 				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/activity';
 			case 'settings':
-				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'abilities', 'subtab' => 'license', self::AREA_QUERY => 'settings' ), $base );
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'safety', 'mcp_section' => 'network', self::AREA_QUERY => 'settings' ), $base );
 			case 'abilities':
 			default:
 				return add_query_arg( array( 'page' => self::SUBPAGE_ABILITIES, self::AREA_QUERY => 'abilities' ), $base );

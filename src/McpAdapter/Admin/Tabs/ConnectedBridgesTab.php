@@ -33,6 +33,7 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
+use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
 
 /**
  * Renders the Connected Bridges tab and handles its form actions.
@@ -64,24 +65,30 @@ final class ConnectedBridgesTab {
 		}
 
 		$clients = ClientRegistry::list_active( 100, 0 );
+		$view = isset( $_GET['connections_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['connections_view'] ) ) : 'clients';
+		$headings = array( 'clients' => __( 'Clients', 'mcp-adapter' ), 'activity' => __( 'Connection activity', 'mcp-adapter' ), 'diagnostics' => __( 'Diagnostics', 'mcp-adapter' ) );
+		echo '<h1>' . esc_html( $headings[ $view ] ?? $headings['clients'] ) . '</h1>';
 
-		if ( empty( $clients ) ) {
+		if ( 'clients' === $view && empty( $clients ) ) {
 			?>
-			<p><?php esc_html_e( 'No bridges have completed the OAuth authorization flow yet.', 'mcp-adapter' ); ?></p>
+			<p><?php esc_html_e( 'No registered clients are currently active.', 'mcp-adapter' ); ?></p>
 
 			<div class="wp-mcp-adapter-empty-state">
 				<p class="wp-mcp-adapter-empty-state-title"><?php esc_html_e( 'No bridges yet', 'mcp-adapter' ); ?></p>
 				<p>
-					<?php esc_html_e( 'When a bridge completes the OAuth authorization flow, it will appear here with the user it acts on behalf of, the scopes it requested, and a revoke action.', 'mcp-adapter' ); ?>
+					<?php esc_html_e( 'A registration is not proof that authorization completed. When a client has a non-revoked latest token, this page shows only a limited summary of it.', 'mcp-adapter' ); ?>
 				</p>
 			</div>
 			<?php
-		} else {
+		} elseif ( 'clients' === $view ) {
 			self::render_table( $clients );
 		}
 
-		self::render_audit_slice();
-		self::render_authorization_header_diagnostic();
+		if ( 'activity' === $view ) {
+			self::render_audit_slice();
+		} elseif ( 'diagnostics' === $view ) {
+			self::render_authorization_header_diagnostic();
+		}
 	}
 
 	/**
@@ -94,13 +101,13 @@ final class ConnectedBridgesTab {
 		$now        = time();
 		$revoke_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES );
 		?>
-		<h2><?php esc_html_e( 'Authorized bridges', 'mcp-adapter' ); ?></h2>
+		<h2><?php esc_html_e( 'Clients', 'mcp-adapter' ); ?></h2>
 		<table class="widefat striped wp-mcp-adapter-table wp-mcp-bridges-table">
 			<thead>
 				<tr>
 					<th><?php esc_html_e( 'Bridge', 'mcp-adapter' ); ?></th>
 					<th><?php esc_html_e( 'User', 'mcp-adapter' ); ?></th>
-					<th><?php esc_html_e( 'Scopes', 'mcp-adapter' ); ?></th>
+					<th><?php esc_html_e( 'Requested / latest granted scopes', 'mcp-adapter' ); ?></th>
 					<th><?php esc_html_e( 'Last used', 'mcp-adapter' ); ?></th>
 					<th><?php esc_html_e( 'Expires', 'mcp-adapter' ); ?></th>
 					<th><?php esc_html_e( 'Last consent', 'mcp-adapter' ); ?></th>
@@ -129,15 +136,19 @@ final class ConnectedBridgesTab {
 						<?php endif; ?>
 					</td>
 					<td>
+						<p><strong><?php esc_html_e( 'Requested:', 'mcp-adapter' ); ?></strong>
+						<?php if ( ! empty( $row['requested_scopes'] ) ) : foreach ( $row['requested_scopes'] as $scope ) : self::render_scope( $scope ); endforeach; else : ?><span class="wp-mcp-adapter-hint">&mdash;</span><?php endif; ?></p>
+						<p><strong><?php esc_html_e( 'Latest non-revoked token:', 'mcp-adapter' ); ?></strong>
 						<?php if ( ! empty( $row['scopes'] ) ) : ?>
 							<ul class="wp-mcp-bridges-scope-list">
 								<?php foreach ( $row['scopes'] as $scope ) : ?>
-									<li><code><?php echo esc_html( $scope ); ?></code></li>
+									<li><?php self::render_scope( $scope ); ?></li>
 								<?php endforeach; ?>
 							</ul>
 						<?php else : ?>
 							<span class="wp-mcp-adapter-hint">&mdash;</span>
 						<?php endif; ?>
+						<?php if ( 'registered_only' === $row['latest_token_state'] ) : ?><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Registered only; no latest token summary.', 'mcp-adapter' ); ?></span><?php elseif ( 'expired' === $row['latest_token_state'] ) : ?><br><span class="wp-mcp-bridges-warning"><?php esc_html_e( 'Latest access token is expired. This summary cannot determine whether a refresh grant remains usable.', 'mcp-adapter' ); ?></span><?php else : ?><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'A non-revoked token summary does not prove current authorization.', 'mcp-adapter' ); ?></span><?php endif; ?></p>
 					</td>
 					<td><?php echo esc_html( self::format_datetime( $row['last_used_at'] ) ); ?></td>
 					<td><?php echo esc_html( self::format_datetime( $row['expires_at'] ) ); ?></td>
@@ -158,15 +169,19 @@ final class ConnectedBridgesTab {
 						<?php endif; ?>
 					</td>
 					<td>
+						<?php if ( is_network_admin() ) : ?>
+							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Read-only in Network Admin.', 'mcp-adapter' ); ?></span>
+						<?php else : ?>
 						<form method="post" action="<?php echo esc_url( $revoke_url ); ?>" class="wp-mcp-adapter-row-form">
 							<?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?>
 							<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_REVOKE ); ?>">
 							<input type="hidden" name="client_id" value="<?php echo esc_attr( $row['client_id'] ); ?>">
 							<button type="submit" class="button button-secondary wp-mcp-adapter-row-button"
-							        onclick="return confirm('<?php echo esc_js( __( 'Revoke this bridge? All its tokens will be invalidated immediately.', 'mcp-adapter' ) ); ?>');">
+							        onclick="return confirm('<?php echo esc_js( sprintf( __( 'Revoke %s? Its registration, access tokens, refresh tokens, and authorization codes will be invalidated immediately.', 'mcp-adapter' ), '' !== $row['client_name'] ? $row['client_name'] : $row['client_id'] ) ); ?>');">
 								<?php esc_html_e( 'Revoke', 'mcp-adapter' ); ?>
 							</button>
 						</form>
+						<?php endif; ?>
 					</td>
 				</tr>
 			<?php endforeach; ?>
@@ -188,7 +203,7 @@ final class ConnectedBridgesTab {
 	private static function render_audit_slice(): void {
 		$entries = BoundaryAuditBuffer::read();
 		?>
-		<h2 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Recent OAuth activity', 'mcp-adapter' ); ?></h2>
+		<h2 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Recent connection activity', 'mcp-adapter' ); ?></h2>
 		<?php if ( empty( $entries ) ) : ?>
 			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'No OAuth events recorded yet.', 'mcp-adapter' ); ?></p>
 			<?php return; ?>
@@ -207,7 +222,7 @@ final class ConnectedBridgesTab {
 			<?php foreach ( array_reverse( $entries ) as $entry ) : ?>
 				<tr>
 					<td><?php echo esc_html( self::format_datetime( gmdate( 'Y-m-d H:i:s', $entry['time'] ) ) ); ?></td>
-					<td><code><?php echo esc_html( $entry['event'] ); ?></code></td>
+					<td><?php echo esc_html( self::event_label( $entry['event'] ) ); ?> <details><summary><?php esc_html_e( 'Identifier', 'mcp-adapter' ); ?></summary><code><?php echo esc_html( $entry['event'] ); ?></code></details></td>
 					<td>
 						<?php
 						echo '' !== $entry['client_id']
@@ -239,7 +254,7 @@ final class ConnectedBridgesTab {
 			<?php
 			echo esc_html( sprintf(
 				/* translators: %d = number of entries */
-				_n( 'Last %d OAuth event.', 'Last %d OAuth events.', count( $entries ), 'mcp-adapter' ),
+				_n( 'Last %d retained event; this is a 25-event buffer, not complete history.', 'Last %d retained events; this is a 25-event buffer, not complete history.', count( $entries ), 'mcp-adapter' ),
 				count( $entries )
 			) );
 			?>
@@ -271,7 +286,7 @@ final class ConnectedBridgesTab {
 		$state_label = $state_labels[ $status['state'] ] ?? $state_labels['unknown'];
 
 		?>
-		<h2 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Authorization header diagnostic', 'mcp-adapter' ); ?></h2>
+		<h2 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Diagnostics', 'mcp-adapter' ); ?></h2>
 		<div class="wp-mcp-adapter-card">
 			<div class="wp-mcp-adapter-status">
 				<span class="wp-mcp-adapter-status-dot <?php echo esc_attr( $dot_class ); ?>"></span>
@@ -280,6 +295,7 @@ final class ConnectedBridgesTab {
 				</strong>
 			</div>
 			<p class="wp-mcp-adapter-hint">
+				<?php esc_html_e( 'This is a passive observation of recent requests, not an on-demand connection test. ', 'mcp-adapter' ); ?>
 				<?php echo esc_html( $status['message'] ); ?>
 				<?php if ( ! empty( $status['docs_url'] ) ) : ?>
 					&mdash;
@@ -296,8 +312,7 @@ final class ConnectedBridgesTab {
 	 * POST handler — revoke a bridge.
 	 */
 	public static function handle_action(): void {
-		$capability = function_exists( 'is_network_admin' ) && is_network_admin() ? 'manage_network_options' : 'manage_options';
-		if ( ! current_user_can( $capability ) ) {
+		if ( is_network_admin() || ! current_user_can( 'manage_options' ) ) {
 			return;
 		}
 
@@ -321,17 +336,23 @@ final class ConnectedBridgesTab {
 		}
 
 		try {
+			// Do not turn an unknown or already-revoked target into a success claim.
+			if ( null === ClientRegistry::find( $client_id ) ) {
+				self::redirect_revoke_result( 'revoke_target_missing' );
+				return;
+			}
 			ClientRegistry::revoke( $client_id );
+			if ( null !== ClientRegistry::find( $client_id ) ) {
+				self::redirect_revoke_result( 'revoke_failed' );
+				return;
+			}
 		} catch ( OAuthStorageException $e ) {
 			\oauth_log_boundary( 'boundary.oauth_token_revoke_failed', array(
 				'client_id' => $client_id,
 				'user_id'   => (int) get_current_user_id(),
 				'operation' => $e->operation,
 			) );
-			if ( function_exists( 'wp_safe_redirect' ) ) {
-				wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'mcp_bridges_flash' => 'revoke_failed' ) ) );
-				exit;
-			}
+			self::redirect_revoke_result( 'revoke_failed' );
 			return;
 		}
 
@@ -341,10 +362,7 @@ final class ConnectedBridgesTab {
 			'reason'    => 'admin_revoked',
 		) );
 
-		if ( function_exists( 'wp_safe_redirect' ) ) {
-			wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'mcp_bridges_flash' => 'revoked' ) ) );
-			exit;
-		}
+		self::redirect_revoke_result( 'revoked' );
 	}
 
 	// ─── Helpers ────────────────────────────────────────────────────────────────
@@ -431,6 +449,7 @@ final class ConnectedBridgesTab {
 
 	/** Render an inline flash message after a revoke. */
 	private static function render_flash( string $flash ): void {
+		if ( 'revoke_target_missing' === $flash ) { ?><div class="notice notice-error"><p><?php esc_html_e( 'The selected client was not active, so no revocation was performed.', 'mcp-adapter' ); ?></p></div><?php return; }
 		if ( 'revoke_failed' === $flash ) {
 			?>
 			<div class="notice notice-error">
@@ -447,5 +466,64 @@ final class ConnectedBridgesTab {
 			<p><?php esc_html_e( 'Bridge revoked. All its tokens have been invalidated.', 'mcp-adapter' ); ?></p>
 		</div>
 		<?php
+	}
+
+	private static function redirect_revoke_result( string $result ): void {
+		if ( function_exists( 'wp_safe_redirect' ) ) {
+			wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'mcp_bridges_flash' => $result ) ) );
+			exit;
+		}
+	}
+
+	/** Human summaries deliberately do not imply scope hierarchy or grants. */
+	private static function render_scope( string $scope ): void {
+		echo '<span>' . esc_html( self::scope_label( $scope ) ) . ' <details><summary>' . esc_html__( 'Identifier', 'mcp-adapter' ) . '</summary><code>' . esc_html( $scope ) . '</code></details></span> ';
+	}
+
+	private static function scope_label( string $scope ): string {
+		if ( 'openid' === $scope ) { return __( 'OpenID identity', 'mcp-adapter' ); }
+		if ( 'profile' === $scope ) { return __( 'Basic profile', 'mcp-adapter' ); }
+		if ( 'abilities:execute' === $scope ) { return __( 'Execute allowed abilities', 'mcp-adapter' ); }
+		if ( ! in_array( $scope, ScopeRegistry::all_scopes(), true ) ) { return __( 'Unrecognized scope', 'mcp-adapter' ); }
+		if ( isset( ScopeRegistry::UMBRELLA_IMPLICATIONS[ $scope ] ) ) {
+			$operation = substr( $scope, strlen( 'abilities:' ) );
+			$categories = array();
+			foreach ( ScopeRegistry::UMBRELLA_IMPLICATIONS[ $scope ] as $implied_scope ) {
+				$parts = explode( ':', $implied_scope );
+				if ( isset( $parts[1] ) ) {
+					$categories[] = ucwords( str_replace( array( '-', '_' ), ' ', $parts[1] ) );
+				}
+			}
+			return sprintf( __( 'Selected routine %1$s categories: %2$s (all other abilities require explicit grants)', 'mcp-adapter' ), $operation, implode( ', ', array_values( array_unique( $categories ) ) ) );
+		}
+		$parts = explode( ':', $scope );
+		$category = isset( $parts[1] ) ? ucwords( str_replace( array( '-', '_' ), ' ', $parts[1] ) ) : __( 'Ability', 'mcp-adapter' );
+		$operation = $parts[2] ?? __( 'access', 'mcp-adapter' );
+		if ( ScopeRegistry::is_sensitive( $scope ) ) {
+			return sprintf( __( '%1$s %2$s abilities (sensitive: explicit grant required)', 'mcp-adapter' ), ucfirst( $operation ), $category );
+		}
+		if ( in_array( $parts[1] ?? '', ScopeRegistry::SUITE_CATEGORIES, true ) ) {
+			return sprintf( __( '%1$s %2$s abilities (suite: explicit grant required)', 'mcp-adapter' ), ucfirst( $operation ), $category );
+		}
+		foreach ( ScopeRegistry::UMBRELLA_IMPLICATIONS as $umbrella => $implied ) {
+			if ( in_array( $scope, $implied, true ) ) {
+				return sprintf( __( '%1$s %2$s abilities (included by the %3$s umbrella)', 'mcp-adapter' ), ucfirst( $operation ), $category, $umbrella );
+			}
+		}
+		return sprintf( __( '%1$s %2$s abilities (explicit grant required)', 'mcp-adapter' ), ucfirst( $operation ), $category );
+	}
+
+	private static function event_label( string $event ): string {
+		$labels = array(
+			'boundary.oauth_token_issued' => __( 'Access token issued', 'mcp-adapter' ),
+			'boundary.oauth_token_refreshed' => __( 'Access token refreshed', 'mcp-adapter' ),
+			'boundary.oauth_token_revoked' => __( 'Access token revoked', 'mcp-adapter' ),
+			'boundary.oauth_authorization_granted' => __( 'Authorization granted', 'mcp-adapter' ),
+			'boundary.oauth_authorization_auto_approved' => __( 'Authorization automatically approved', 'mcp-adapter' ),
+			'boundary.oauth_authorization_denied' => __( 'Authorization denied', 'mcp-adapter' ),
+			'boundary.oauth_authorize_error' => __( 'Authorization request failed', 'mcp-adapter' ),
+			'boundary.oauth_invalid_token' => __( 'Invalid token rejected', 'mcp-adapter' ),
+		);
+		return $labels[ $event ] ?? __( 'Connection event', 'mcp-adapter' );
 	}
 }

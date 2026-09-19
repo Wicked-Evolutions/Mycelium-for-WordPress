@@ -76,7 +76,8 @@ final class BridgeRowProjectorTest extends TestCase {
 		$row = BridgeRowProjector::project( $client, null, null, self::NOW, 365 );
 
 		$this->assertSame( 0, $row['user_id'] );
-		$this->assertSame( array( 'abilities:read' ), $row['scopes'], 'falls back to client.scopes when token absent' );
+		$this->assertSame( array(), $row['scopes'], 'registration scopes are requested, not granted-token evidence' );
+		$this->assertSame( array( 'abilities:read' ), $row['requested_scopes'] );
 		$this->assertNull( $row['last_used_at'] );
 		$this->assertNull( $row['expires_at'] );
 	}
