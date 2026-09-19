@@ -58,6 +58,7 @@ class Observation {
 	 *     @type string $status   Filter by status. Default 'open'.
 	 *     @type string $category Filter by category.
 	 *     @type string $severity Filter by severity.
+	 *     @type int    $document_id Findings from sessions that modified this document.
 	 *     @type int    $per_page Items per page. Default 20.
 	 *     @type int    $page     Page number. Default 1.
 	 * }
@@ -98,6 +99,24 @@ class Observation {
 			}
 		}
 
+		if ( array_key_exists( 'document_id', $args ) ) {
+			$document_ids = Session::normalize_documents_modified( array( $args['document_id'] ) );
+			if ( empty( $document_ids ) ) {
+				// Direct model callers are subject to the same fail-closed posture as
+				// REST validation. Invalid presence must never become an all-findings read.
+				$where[] = '1=0';
+			} else {
+				$document_id = $document_ids[0];
+				// Do not join observations to sessions: a join can multiply rows and
+				// distort totals. This mirrors Session::list_sessions' exact numeric /
+				// legacy-string JSON semantics before either COUNT or LIMIT is applied.
+				$where[]  = '(EXISTS (SELECT 1 FROM %i AS related_sessions WHERE related_sessions.session_id = observations.session_id AND (JSON_CONTAINS(related_sessions.documents_modified, %s) OR JSON_CONTAINS(related_sessions.documents_modified, JSON_QUOTE(%s)))))';
+				$values[] = Session::table();
+				$values[] = wp_json_encode( $document_id );
+				$values[] = (string) $document_id;
+			}
+		}
+
 		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
 		$page     = max( 1, intval( $args['page'] ?? 1 ) );
 		$offset   = ( $page - 1 ) * $per_page;
@@ -105,12 +124,12 @@ class Observation {
 		$where_sql = implode( ' AND ', $where );
 
 		$total = (int) $wpdb->get_var( $wpdb->prepare(
-			"SELECT COUNT(*) FROM %i WHERE {$where_sql}",
+			"SELECT COUNT(*) FROM %i AS observations WHERE {$where_sql}",
 			array_merge( array( $table ), $values )
 		) );
 
 		$rows = $wpdb->get_results( $wpdb->prepare(
-			"SELECT * FROM %i WHERE {$where_sql} ORDER BY created_at DESC LIMIT %d OFFSET %d",
+			"SELECT observations.* FROM %i AS observations WHERE {$where_sql} ORDER BY created_at DESC LIMIT %d OFFSET %d",
 			array_merge( array( $table ), $values, array( $per_page, $offset ) )
 		) );
 

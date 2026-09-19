@@ -6,12 +6,14 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 //   #/documents?record_scope=site       About this site's stored records
 //   #/documents?record_scope=all        complete records browser
 //   #/sessions?document_id=<id>         a document's related sessions
+//   #/sessions?session=<numeric-id>     selected session summary from Overview
 //   #/observations?document_id=<id>     a document's related findings
 // Package E consumes the relationship queries in its own slice. They are kept
 // explicit here so a document view never claims a generic activity page is filtered.
 const routes = [
   { path: '/', redirect: '/documents' },
   { path: '/dashboard', name: 'dashboard', component: () => import('./views/Dashboard.vue') },
+  { path: '/diagnostics', name: 'diagnostics', component: () => import('./views/Diagnostics.vue') },
   { path: '/documents', name: 'documents', component: () => import('./views/Documents.vue') },
   { path: '/documents/:id', name: 'document-detail', component: () => import('./views/DocumentDetail.vue') },
   { path: '/sessions', name: 'sessions', component: () => import('./views/Sessions.vue') },

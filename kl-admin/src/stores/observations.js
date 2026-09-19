@@ -8,38 +8,59 @@ export const useObservationsStore = defineStore('observations', {
     page: 1,
     perPage: 20,
     loading: false,
+    error: '',
+    requestSequence: 0,
     filters: {
       status: 'open',
       category: '',
       severity: '',
+      document_id: '',
+      session_id: '',
     },
   }),
 
   actions: {
     async fetchObservations() {
+      const request = ++this.requestSequence
       this.loading = true
+      this.error = ''
       try {
         const params = { page: this.page, per_page: this.perPage }
         if (this.filters.status) params.status = this.filters.status
         if (this.filters.category) params.category = this.filters.category
         if (this.filters.severity) params.severity = this.filters.severity
+        if (this.filters.document_id) params.document_id = this.filters.document_id
+        if (this.filters.session_id) params.session_id = this.filters.session_id
 
         const result = await api.getCollection('observations', params)
+        if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        return result
+      } catch (error) {
+        if (request !== this.requestSequence) return { stale: true }
+        this.error = error?.message || 'Findings could not be loaded.'
+        throw error
       } finally {
-        this.loading = false
+        if (request === this.requestSequence) this.loading = false
       }
     },
 
+    invalidateReads() {
+      ++this.requestSequence
+      this.loading = false
+      this.error = ''
+      this.items = []
+      this.total = 0
+    },
+
     async resolveObservation(id, note = '') {
-      await api.put(`observations/${id}/resolve`, { note })
-      await this.fetchObservations()
+      const result = await api.put(`observations/${id}/resolve`, { resolution_note: note })
+      return result
     },
 
     async bulkAction(action, ids) {
-      await api.post('observations/bulk-action', { action, ids })
-      await this.fetchObservations()
+      return api.post('observations/bulk-action', { action, ids })
     },
 
     setFilter(key, value) {

@@ -71,6 +71,11 @@ class ObservationsController extends \WP_REST_Controller {
 		if ( $request->get_param( 'session_id' ) ) {
 			$args['session_id'] = $request->get_param( 'session_id' );
 		}
+		// Keep an omitted relationship filter distinct from an invalid present
+		// value. The model fails closed for the latter as a second boundary.
+		if ( null !== $request->get_param( 'document_id' ) ) {
+			$args['document_id'] = $request->get_param( 'document_id' );
+		}
 
 		$result = Observation::list_observations( $args );
 
@@ -147,6 +152,7 @@ class ObservationsController extends \WP_REST_Controller {
 			'category'   => array( 'type' => 'string' ),
 			'severity'   => array( 'type' => 'string' ),
 			'session_id' => array( 'type' => 'string' ),
+			'document_id' => array( 'type' => 'integer', 'minimum' => 1, 'description' => 'Findings from sessions that modified this document.' ),
 		);
 	}
 }
