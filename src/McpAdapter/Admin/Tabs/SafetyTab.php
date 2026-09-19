@@ -40,6 +40,12 @@ final class SafetyTab {
 	/** Nonce action shared by every safety form on the tab. */
 	public const NONCE_FORM = 'mcp_adapter_safety_save';
 
+	/** @var array<string,string> Sanitized values retained after a validation failure. */
+	private static array $draft = array();
+
+	/** Explicit mutation outcome; never inferred from localized display text. */
+	private static string $outcome = 'rejected';
+
 	/**
 	 * Process the multiplexed Safety form submission.
 	 *
@@ -50,13 +56,19 @@ final class SafetyTab {
 		if ( ! isset( $_POST['mcp_safety_action'] ) ) {
 			return;
 		}
-		if ( ! current_user_can( 'manage_options' ) ) {
+		// These are site options; the outer shell's network capability must not
+		// accidentally grant a Network Admin authority over them.
+		if ( is_network_admin() || ! current_user_can( 'manage_options' ) ) {
 			wp_die( esc_html__( 'You do not have permission to manage safety settings.', 'mcp-adapter' ) );
 		}
-		check_admin_referer( self::NONCE_FORM, 'mcp_safety_nonce' );
+		$nonce = isset( $_POST['mcp_safety_nonce'] ) ? sanitize_text_field( wp_unslash( (string) $_POST['mcp_safety_nonce'] ) ) : '';
+		if ( ! wp_verify_nonce( $nonce, self::NONCE_FORM ) ) {
+			wp_die( esc_html__( 'The safety settings request could not be verified.', 'mcp-adapter' ) );
+		}
 
 		$action = sanitize_key( wp_unslash( $_POST['mcp_safety_action'] ) );
 		$notice = '';
+		self::$outcome = 'rejected';
 
 		switch ( $action ) {
 			case 'master_toggle':
@@ -85,12 +97,16 @@ final class SafetyTab {
 				break;
 		}
 
-		wp_safe_redirect(
-			AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, array(
-				'updated' => '1',
-				'msg'     => rawurlencode( $notice ),
-			) )
-		);
+		if ( 'rejected' === self::$outcome && function_exists( 'set_transient' ) ) {
+			set_transient( self::draft_key(), self::safe_draft(), 300 );
+		}
+		$args = array( 'safety_result' => self::$outcome, 'msg' => rawurlencode( $notice ) );
+		// Preserve the shell destination for all Network PRG outcomes.
+		if ( isset( $_POST['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_POST['mcp_section'] ) ) ) {
+			$args['mcp_section'] = 'network';
+			$args['mycelium_area'] = 'settings';
+		}
+		wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, $args ) );
 		exit;
 	}
 
@@ -98,12 +114,21 @@ final class SafetyTab {
 	 * Render the Safety tab body.
 	 */
 	public static function render(): void {
+		if ( is_network_admin() || ! current_user_can( 'manage_options' ) ) {
+			echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'MCP data protection is a site setting and is read-only in this Network Admin context.', 'mcp-adapter' ) . '</p></div>';
+			return;
+		}
+		$draft = function_exists( 'get_transient' ) ? get_transient( self::draft_key() ) : false;
+		self::$draft = is_array( $draft ) ? $draft : array();
+		if ( ! empty( self::$draft ) && function_exists( 'delete_transient' ) ) { delete_transient( self::draft_key() ); }
+		$network_section = isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) );
+		if ( ! $network_section ) { echo '<h1>' . esc_html__( 'Data protection', 'mcp-adapter' ) . '</h1>'; }
 		?>
-		<p><?php esc_html_e( 'Controls the redaction filter that runs at the /mcp response boundary, plus trusted-proxy IP detection used by the rate limiter.', 'mcp-adapter' ); ?></p>
+		<p><?php esc_html_e( 'Controls the response filter that runs at the /mcp response boundary. Trusted-proxy configuration is available in Settings → Network.', 'mcp-adapter' ); ?></p>
 
 		<?php
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Flash flag from PRG redirect.
-		if ( isset( $_GET['updated'] ) && '1' === $_GET['updated'] ) :
+		if ( ( isset( $_GET['safety_result'] ) && in_array( $_GET['safety_result'], array( 'saved', 'unchanged' ), true ) ) || ( isset( $_GET['updated'] ) && '1' === $_GET['updated'] ) ) :
 			?>
 			<div class="notice notice-success is-dismissible">
 				<p><?php
@@ -113,11 +138,20 @@ final class SafetyTab {
 			</div>
 			<?php
 		endif;
-
+		if ( isset( $_GET['safety_result'] ) && 'rejected' === $_GET['safety_result'] ) :
+			?><div class="notice notice-error"><p><?php echo esc_html( isset( $_GET['msg'] ) ? rawurldecode( wp_unslash( (string) $_GET['msg'] ) ) : __( 'Settings were not changed.', 'mcp-adapter' ) ); ?></p></div><?php
+		endif;
+		// Settings → Network intentionally exposes only the advanced proxy
+		// controls; the full safety URL remains the data-protection surface.
+		if ( $network_section ) {
+			echo '<h1>' . esc_html__( 'Network', 'mcp-adapter' ) . '</h1><p>' . esc_html__( 'Advanced trusted-proxy configuration for MCP rate-limit client-IP detection.', 'mcp-adapter' ) . '</p>';
+			self::render_trusted_proxy_section();
+			echo '<p class="wp-mcp-adapter-hint">' . esc_html__( 'License status is informational and deferred for this build.', 'mcp-adapter' ) . '</p>';
+			return;
+		}
 		self::render_master_toggle_section();
 		self::render_keyword_list_section();
 		self::render_exemptions_section();
-		self::render_trusted_proxy_section();
 	}
 
 	// ---------------------------------------------------------------------
@@ -127,7 +161,7 @@ final class SafetyTab {
 	private static function render_master_toggle_section(): void {
 		$enabled = Repo::is_master_enabled();
 		?>
-		<h2><?php esc_html_e( '1. Master Toggle', 'mcp-adapter' ); ?></h2>
+		<h2><?php esc_html_e( '1. Response filtering', 'mcp-adapter' ); ?></h2>
 		<form method="post" action="" class="wp-mcp-adapter-card">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="master_toggle" />
@@ -158,7 +192,7 @@ final class SafetyTab {
 			</div>
 
 			<p class="wp-mcp-adapter-submit-row">
-				<?php submit_button( __( 'Save Master Toggle', 'mcp-adapter' ), 'primary', 'submit', false ); ?>
+				<?php submit_button( __( 'Save response filtering', 'mcp-adapter' ), 'primary', 'submit', false ); ?>
 			</p>
 		</form>
 		<script>
@@ -178,31 +212,35 @@ final class SafetyTab {
 	}
 
 	private static function render_keyword_list_section(): void {
+		$rules = self::filtered_keyword_rules();
 		?>
-		<h2><?php esc_html_e( '2. Redaction Keyword List', 'mcp-adapter' ); ?></h2>
-
-		<h3><?php esc_html_e( 'Bucket 1 — Secrets (always-on)', 'mcp-adapter' ); ?></h3>
-		<p class="wp-mcp-adapter-master-toggle-sub"><?php esc_html_e( 'These secrets are always filtered. They cannot be disabled.', 'mcp-adapter' ); ?></p>
-		<div class="wp-mcp-adapter-secrets-list">
-			<?php echo esc_html( implode( ', ', Repo::bucket1_default_keywords() ) ); ?>
-		</div>
-
-		<h3 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Bucket 2 — Payment / Regulated Identifiers', 'mcp-adapter' ); ?></h3>
-		<p class="wp-mcp-adapter-master-toggle-sub"><?php esc_html_e( 'Configurable via this admin UI ONLY. Cannot be weakened by AI.', 'mcp-adapter' ); ?></p>
-		<?php self::render_bucket_table( Repo::BUCKET_PAYMENT ); ?>
-
-		<h3 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Bucket 3 — Contact PII / Access Labels', 'mcp-adapter' ); ?></h3>
-		<p class="wp-mcp-adapter-master-toggle-sub"><?php esc_html_e( 'Configurable via admin UI or AI ability. Default keyword removal does not require an extra warning here (matches the AI confirmation friction).', 'mcp-adapter' ); ?></p>
-		<?php self::render_bucket_table( Repo::BUCKET_CONTACT ); ?>
+		<h2><?php esc_html_e( 'Redaction rules', 'mcp-adapter' ); ?></h2>
+		<p><?php esc_html_e( 'Payment and contact rules are applied at the MCP response boundary. Removing a default rule weakens filtering; adding a custom rule strengthens it.', 'mcp-adapter' ); ?></p>
+		<details class="wp-mcp-adapter-card"><summary><?php esc_html_e( 'Always-on secrets', 'mcp-adapter' ); ?></summary><p><?php esc_html_e( 'Passwords, tokens, API keys, and similar credentials remain filtered and cannot be exempted or removed.', 'mcp-adapter' ); ?></p><div class="wp-mcp-adapter-secrets-list"><?php echo esc_html( implode( ', ', Repo::bucket1_default_keywords() ) ); ?></div></details>
+		<form method="get" class="wp-mcp-adapter-add-keyword-form">
+			<input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="safety">
+			<label><?php esc_html_e( 'Search rules', 'mcp-adapter' ); ?> <input type="search" name="mcp_rule_query" value="<?php echo esc_attr( $rules['query'] ); ?>"></label>
+			<label><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?> <select name="mcp_rule_group"><option value=""><?php esc_html_e( 'All groups', 'mcp-adapter' ); ?></option><option value="2"<?php echo '2' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Payment / regulated', 'mcp-adapter' ); ?></option><option value="3"<?php echo '3' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Contact PII', 'mcp-adapter' ); ?></option></select></label>
+			<label><?php esc_html_e( 'Rule state', 'mcp-adapter' ); ?> <select name="mcp_rule_state"><option value=""><?php esc_html_e( 'All states', 'mcp-adapter' ); ?></option><option value="default"<?php echo 'default' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Default', 'mcp-adapter' ); ?></option><option value="custom"<?php echo 'custom' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Custom', 'mcp-adapter' ); ?></option><option value="removed"<?php echo 'removed' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Removed', 'mcp-adapter' ); ?></option></select></label>
+			<?php submit_button( __( 'Filter', 'mcp-adapter' ), 'secondary', 'submit', false ); ?>
+		</form>
+		<p class="wp-mcp-adapter-hint"><?php echo esc_html( sprintf( __( '%d matching rules; showing page %d of %d.', 'mcp-adapter' ), $rules['total'], $rules['page'], $rules['pages'] ) ); ?></p>
+		<table class="widefat striped wp-mcp-adapter-table"><thead><tr><th><?php esc_html_e( 'Keyword', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'State', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'Precise action', 'mcp-adapter' ); ?></th></tr></thead><tbody>
+		<?php foreach ( $rules['items'] as $rule ) : ?><tr><td><code><?php echo esc_html( $rule['keyword'] ); ?></code></td><td><?php echo esc_html( Repo::BUCKET_PAYMENT === $rule['bucket'] ? __( 'Payment / regulated', 'mcp-adapter' ) : __( 'Contact PII', 'mcp-adapter' ) ); ?></td><td><?php echo esc_html( ucfirst( $rule['state'] ) ); ?></td><td><?php self::render_keyword_rule_action( $rule ); ?></td></tr><?php endforeach; ?>
+		<?php if ( empty( $rules['items'] ) ) : ?><tr><td colspan="4"><em><?php esc_html_e( 'No rules match this filter.', 'mcp-adapter' ); ?></em></td></tr><?php endif; ?>
+		</tbody></table>
+		<?php self::render_keyword_pagination( $rules ); ?>
 
 		<h3 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Add a custom keyword', 'mcp-adapter' ); ?></h3>
 		<form method="post" action="" class="wp-mcp-adapter-add-keyword-form">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="add_keyword" />
-			<input type="text" name="mcp_keyword" class="wp-mcp-adapter-keyword-input" placeholder="e.g. gravity_forms_secret" required />
-			<select name="mcp_bucket">
-				<option value="3"><?php esc_html_e( 'Bucket 3 (contact PII)', 'mcp-adapter' ); ?></option>
-				<option value="2"><?php esc_html_e( 'Bucket 2 (payment / regulated)', 'mcp-adapter' ); ?></option>
+			<label for="mcp-custom-keyword"><?php esc_html_e( 'Keyword', 'mcp-adapter' ); ?></label>
+			<input id="mcp-custom-keyword" type="text" name="mcp_keyword" class="wp-mcp-adapter-keyword-input" placeholder="e.g. gravity_forms_secret" value="<?php echo esc_attr( self::draft_value( 'mcp_keyword' ) ); ?>" required />
+			<label for="mcp-custom-bucket"><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?></label>
+			<select id="mcp-custom-bucket" name="mcp_bucket">
+				<option value="3"<?php echo '3' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Bucket 3 (contact PII)', 'mcp-adapter' ); ?></option>
+				<option value="2"<?php echo '2' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Bucket 2 (payment / regulated)', 'mcp-adapter' ); ?></option>
 			</select>
 			<?php submit_button( __( 'Add', 'mcp-adapter' ), 'secondary', 'submit', false ); ?>
 		</form>
@@ -224,184 +262,70 @@ final class SafetyTab {
 		<?php
 	}
 
-	private static function render_bucket_table( int $bucket ): void {
-		$active   = Repo::get_active_keywords( $bucket );
-		$customs  = array_flip( Repo::get_custom_keywords( $bucket ) );
-		$defaults = Repo::BUCKET_PAYMENT === $bucket
-			? Repo::bucket2_default_keywords()
-			: Repo::bucket3_default_keywords();
-		$default_set      = array_flip( array_map( 'strtolower', $defaults ) );
-		$removed_defaults = Repo::get_removed_defaults( $bucket );
-
-		?>
-		<table class="widefat striped wp-mcp-adapter-table">
-			<thead>
-				<tr>
-					<th><?php esc_html_e( 'Keyword', 'mcp-adapter' ); ?></th>
-					<th class="wp-mcp-adapter-col-source"><?php esc_html_e( 'Source', 'mcp-adapter' ); ?></th>
-					<th class="wp-mcp-adapter-col-action"><?php esc_html_e( 'Action', 'mcp-adapter' ); ?></th>
-				</tr>
-			</thead>
-			<tbody>
-				<?php foreach ( $active as $kw ) : ?>
-					<tr>
-						<td><code><?php echo esc_html( $kw ); ?></code></td>
-						<td>
-							<?php
-							if ( isset( $customs[ $kw ] ) ) {
-								esc_html_e( 'Custom', 'mcp-adapter' );
-							} elseif ( isset( $default_set[ $kw ] ) ) {
-								esc_html_e( 'Default', 'mcp-adapter' );
-							} else {
-								esc_html_e( 'Active', 'mcp-adapter' );
-							}
-							?>
-						</td>
-						<td>
-							<?php if ( isset( $customs[ $kw ] ) ) : ?>
-								<form method="post" action="" class="wp-mcp-adapter-row-form">
-									<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-									<input type="hidden" name="mcp_safety_action" value="remove_custom_keyword" />
-									<input type="hidden" name="mcp_keyword" value="<?php echo esc_attr( $kw ); ?>" />
-									<input type="hidden" name="mcp_bucket" value="<?php echo esc_attr( (string) $bucket ); ?>" />
-									<button type="submit" class="button-link-delete"><?php esc_html_e( 'Remove (custom)', 'mcp-adapter' ); ?></button>
-								</form>
-							<?php elseif ( isset( $default_set[ $kw ] ) ) : ?>
-								<?php if ( Repo::BUCKET_PAYMENT === $bucket ) : ?>
-									<form method="post" action="" class="wp-mcp-adapter-row-form" onsubmit="return confirm('Remove default Bucket 2 keyword \'<?php echo esc_js( $kw ); ?>\'? This exposes payment / regulated identifiers in matching field names.')">
-										<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-										<input type="hidden" name="mcp_safety_action" value="remove_default_keyword" />
-										<input type="hidden" name="mcp_keyword" value="<?php echo esc_attr( $kw ); ?>" />
-										<input type="hidden" name="mcp_bucket" value="<?php echo esc_attr( (string) $bucket ); ?>" />
-										<input type="hidden" name="mcp_default_confirm" value="1" />
-										<button type="submit" class="button-link-delete">
-											⚠️ <?php esc_html_e( 'Remove default (warning)', 'mcp-adapter' ); ?>
-										</button>
-									</form>
-								<?php else : ?>
-									<form method="post" action="" class="wp-mcp-adapter-row-form">
-										<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-										<input type="hidden" name="mcp_safety_action" value="remove_default_keyword" />
-										<input type="hidden" name="mcp_keyword" value="<?php echo esc_attr( $kw ); ?>" />
-										<input type="hidden" name="mcp_bucket" value="<?php echo esc_attr( (string) $bucket ); ?>" />
-										<button type="submit" class="button-link-delete"><?php esc_html_e( 'Remove default', 'mcp-adapter' ); ?></button>
-									</form>
-								<?php endif; ?>
-							<?php endif; ?>
-						</td>
-					</tr>
-				<?php endforeach; ?>
-				<?php foreach ( $removed_defaults as $kw ) : ?>
-					<tr class="wp-mcp-adapter-removed-row">
-						<td><code class="wp-mcp-adapter-removed-keyword"><?php echo esc_html( $kw ); ?></code></td>
-						<td><em><?php esc_html_e( 'Default removed', 'mcp-adapter' ); ?></em></td>
-						<td>
-							<form method="post" action="" class="wp-mcp-adapter-row-form">
-								<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-								<input type="hidden" name="mcp_safety_action" value="add_keyword" />
-								<input type="hidden" name="mcp_keyword" value="<?php echo esc_attr( $kw ); ?>" />
-								<input type="hidden" name="mcp_bucket" value="<?php echo esc_attr( (string) $bucket ); ?>" />
-								<button type="submit" class="button"><?php esc_html_e( 'Restore', 'mcp-adapter' ); ?></button>
-							</form>
-						</td>
-					</tr>
-				<?php endforeach; ?>
-				<?php if ( empty( $active ) && empty( $removed_defaults ) ) : ?>
-					<tr><td colspan="3"><em><?php esc_html_e( 'No keywords configured.', 'mcp-adapter' ); ?></em></td></tr>
-				<?php endif; ?>
-			</tbody>
-		</table>
-		<?php
-	}
-
 	private static function render_exemptions_section(): void {
 		$abilities = self::list_public_abilities();
 		$exempt_b3 = array_flip( Repo::get_exemptions( Repo::BUCKET_CONTACT ) );
 		$exempt_b2 = array_flip( Repo::get_exemptions( Repo::BUCKET_PAYMENT ) );
-		?>
-		<h2><?php esc_html_e( '3. Per-Ability Exemptions', 'mcp-adapter' ); ?></h2>
-		<p><?php esc_html_e( 'Exempt specific abilities from redaction. Bucket 2 exemptions can only be granted from this admin UI.', 'mcp-adapter' ); ?></p>
+		// Existing exceptions are the operating surface. Keep the full picker in
+		// one searchable datalist instead of rendering every ability twice with
+		// hundreds of immediate POST forms.
+		echo '<h2>' . esc_html__( 'Ability exceptions', 'mcp-adapter' ) . '</h2><p>' . esc_html__( 'Exceptions affect field and pattern filtering for one ability; they do not grant MCP execution access or change WordPress, site-policy, approval, or OAuth scope checks.', 'mcp-adapter' ) . '</p>';
+		foreach ( array( Repo::BUCKET_CONTACT => __( 'Contact data exceptions', 'mcp-adapter' ), Repo::BUCKET_PAYMENT => __( 'Payment and regulated data exceptions', 'mcp-adapter' ) ) as $bucket => $title ) {
+			$existing = Repo::BUCKET_CONTACT === $bucket ? $exempt_b3 : $exempt_b2;
+			echo '<section class="wp-mcp-adapter-exception-group"><h3>' . esc_html( $title ) . ' <span class="wp-mcp-adapter-hint">(' . esc_html( (string) count( $existing ) ) . ')</span></h3>';
+			if ( empty( $existing ) ) { echo '<p class="wp-mcp-adapter-hint">' . esc_html__( 'No exceptions.', 'mcp-adapter' ) . '</p>'; }
+			foreach ( array_keys( $existing ) as $name ) {
+				echo '<form method="post" class="wp-mcp-adapter-inline-row"><code>' . esc_html( $name ) . '</code>'; wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); echo '<input type="hidden" name="mcp_safety_action" value="unset_exemption"><input type="hidden" name="mcp_ability" value="' . esc_attr( $name ) . '"><input type="hidden" name="mcp_bucket" value="' . esc_attr( (string) $bucket ) . '"><button type="submit" class="button-link-delete">' . esc_html__( 'Remove exception', 'mcp-adapter' ) . '</button></form>';
+			}
+			echo '<form method="post" class="wp-mcp-adapter-inline-row">'; wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); echo '<input type="hidden" name="mcp_safety_action" value="set_exemption"><input type="hidden" name="mcp_bucket" value="' . esc_attr( (string) $bucket ) . '"><label>' . esc_html__( 'Add exception', 'mcp-adapter' ) . ' <input name="mcp_ability" list="mcp-public-abilities" required></label>';
+			if ( Repo::BUCKET_PAYMENT === $bucket ) { echo '<label class="wp-mcp-adapter-warning-confirm"><input type="checkbox" name="mcp_exempt_confirm" value="1" required> ' . esc_html__( 'I understand that adding the named ability weakens payment and regulated-data filtering for it.', 'mcp-adapter' ) . '</label>'; }
+			echo '<button type="submit" class="button">' . esc_html__( 'Add', 'mcp-adapter' ) . '</button></form></section>';
+		}
+		echo '<datalist id="mcp-public-abilities">'; foreach ( $abilities as $name ) { echo '<option value="' . esc_attr( $name ) . '">'; } echo '</datalist>';
+	}
 
-		<div class="wp-mcp-adapter-exemptions-grid">
-			<div class="wp-mcp-adapter-exemptions-col">
-				<h3><?php esc_html_e( 'Exempt from Bucket 3 (contact PII)', 'mcp-adapter' ); ?></h3>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th class="wp-mcp-adapter-col-toggle"><?php esc_html_e( 'Exempt', 'mcp-adapter' ); ?></th>
-							<th><?php esc_html_e( 'Ability', 'mcp-adapter' ); ?></th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php foreach ( $abilities as $name ) : ?>
-							<?php $is_exempt = isset( $exempt_b3[ $name ] ); ?>
-							<tr>
-								<td>
-									<form method="post" action="" class="wp-mcp-adapter-row-form">
-										<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-										<input type="hidden" name="mcp_safety_action" value="<?php echo $is_exempt ? 'unset_exemption' : 'set_exemption'; ?>" />
-										<input type="hidden" name="mcp_ability" value="<?php echo esc_attr( $name ); ?>" />
-										<input type="hidden" name="mcp_bucket" value="3" />
-										<button type="submit" class="button wp-mcp-adapter-row-button">
-											<?php echo $is_exempt ? esc_html__( 'Yes ✓', 'mcp-adapter' ) : esc_html__( 'No', 'mcp-adapter' ); ?>
-										</button>
-									</form>
-								</td>
-								<td><code><?php echo esc_html( $name ); ?></code></td>
-							</tr>
-						<?php endforeach; ?>
-					</tbody>
-				</table>
-			</div>
+	/** @return array{items:array<int,array{keyword:string,bucket:int,state:string}>,total:int,page:int,pages:int,query:string,group:string,state:string} */
+	private static function filtered_keyword_rules(): array {
+		$query = isset( $_GET['mcp_rule_query'] ) ? strtolower( trim( wp_unslash( (string) $_GET['mcp_rule_query'] ) ) ) : '';
+		$group = isset( $_GET['mcp_rule_group'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_group'] ) ) : '';
+		$state = isset( $_GET['mcp_rule_state'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_state'] ) ) : '';
+		$items = array();
+		foreach ( array( Repo::BUCKET_PAYMENT, Repo::BUCKET_CONTACT ) as $bucket ) {
+			$defaults = Repo::BUCKET_PAYMENT === $bucket ? Repo::bucket2_default_keywords() : Repo::bucket3_default_keywords();
+			$removed = array_flip( Repo::get_removed_defaults( $bucket ) );
+			foreach ( $defaults as $keyword ) { $items[] = array( 'keyword' => $keyword, 'bucket' => $bucket, 'state' => isset( $removed[ $keyword ] ) ? 'removed' : 'default' ); }
+			foreach ( Repo::get_custom_keywords( $bucket ) as $keyword ) { $items[] = array( 'keyword' => $keyword, 'bucket' => $bucket, 'state' => 'custom' ); }
+		}
+		$items = array_values( array_filter( $items, static function ( array $item ) use ( $query, $group, $state ): bool {
+			return ( '' === $query || false !== strpos( $item['keyword'], $query ) ) && ( '' === $group || (string) $item['bucket'] === $group ) && ( '' === $state || $item['state'] === $state );
+		} ) );
+		usort( $items, static fn( array $a, array $b ): int => $a['bucket'] <=> $b['bucket'] ?: strcmp( $a['keyword'], $b['keyword'] ) );
+		$total = count( $items ); $pages = max( 1, (int) ceil( $total / 20 ) ); $page = max( 1, min( $pages, isset( $_GET['mcp_rule_page'] ) ? (int) $_GET['mcp_rule_page'] : 1 ) );
+		return array( 'items' => array_slice( $items, ( $page - 1 ) * 20, 20 ), 'total' => $total, 'page' => $page, 'pages' => $pages, 'query' => $query, 'group' => $group, 'state' => $state );
+	}
 
-			<div class="wp-mcp-adapter-exemptions-col">
-				<h3><?php esc_html_e( 'Exempt from Bucket 2 (payment / regulated)', 'mcp-adapter' ); ?></h3>
-				<table class="widefat striped">
-					<thead>
-						<tr>
-							<th class="wp-mcp-adapter-col-toggle"><?php esc_html_e( 'Exempt', 'mcp-adapter' ); ?></th>
-							<th><?php esc_html_e( 'Ability', 'mcp-adapter' ); ?></th>
-						</tr>
-					</thead>
-					<tbody>
-						<?php foreach ( $abilities as $name ) : ?>
-							<?php $is_exempt = isset( $exempt_b2[ $name ] ); ?>
-							<tr>
-								<td>
-									<?php if ( $is_exempt ) : ?>
-										<form method="post" action="" class="wp-mcp-adapter-row-form">
-											<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-											<input type="hidden" name="mcp_safety_action" value="unset_exemption" />
-											<input type="hidden" name="mcp_ability" value="<?php echo esc_attr( $name ); ?>" />
-											<input type="hidden" name="mcp_bucket" value="2" />
-											<button type="submit" class="button wp-mcp-adapter-row-button"><?php esc_html_e( 'Yes ✓', 'mcp-adapter' ); ?></button>
-										</form>
-									<?php else : ?>
-										<form method="post" action="" class="wp-mcp-adapter-row-form"
-											onsubmit="return confirm('Are you sure? Exempting <?php echo esc_js( $name ); ?> from Bucket 2 will expose card_number, ssn, etc. for this specific ability.')">
-											<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
-											<input type="hidden" name="mcp_safety_action" value="set_exemption" />
-											<input type="hidden" name="mcp_ability" value="<?php echo esc_attr( $name ); ?>" />
-											<input type="hidden" name="mcp_bucket" value="2" />
-											<input type="hidden" name="mcp_exempt_confirm" value="1" />
-											<button type="submit" class="button wp-mcp-adapter-row-button">⚠️ <?php esc_html_e( 'No', 'mcp-adapter' ); ?></button>
-										</form>
-									<?php endif; ?>
-								</td>
-								<td><code><?php echo esc_html( $name ); ?></code></td>
-							</tr>
-						<?php endforeach; ?>
-					</tbody>
-				</table>
-			</div>
-		</div>
-		<?php
+	/** @param array{keyword:string,bucket:int,state:string} $rule */
+	private static function render_keyword_rule_action( array $rule ): void {
+		$action = 'custom' === $rule['state'] ? 'remove_custom_keyword' : ( 'removed' === $rule['state'] ? 'add_keyword' : 'remove_default_keyword' );
+		$label = 'custom' === $rule['state'] ? __( 'Remove custom rule', 'mcp-adapter' ) : ( 'removed' === $rule['state'] ? __( 'Restore default rule', 'mcp-adapter' ) : __( 'Remove default rule', 'mcp-adapter' ) );
+		echo '<form method="post" class="wp-mcp-adapter-row-form">'; wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); echo '<input type="hidden" name="mcp_safety_action" value="' . esc_attr( $action ) . '"><input type="hidden" name="mcp_keyword" value="' . esc_attr( $rule['keyword'] ) . '"><input type="hidden" name="mcp_bucket" value="' . esc_attr( (string) $rule['bucket'] ) . '">';
+		if ( 'default' === $rule['state'] && Repo::BUCKET_PAYMENT === $rule['bucket'] ) { echo '<label><input type="checkbox" name="mcp_default_confirm" value="1" required> ' . esc_html__( 'Confirm payment-filtering impact', 'mcp-adapter' ) . '</label> '; }
+		echo '<button type="submit" class="button' . ( 'default' === $rule['state'] ? ' button-link-delete' : '' ) . '">' . esc_html( $label ) . '</button></form>';
+	}
+
+	/** @param array{page:int,pages:int,query:string,group:string,state:string} $rules */
+	private static function render_keyword_pagination( array $rules ): void {
+		if ( $rules['pages'] < 2 ) { return; }
+		for ( $page = 1; $page <= $rules['pages']; $page++ ) {
+			$args = array( 'tab' => 'safety', 'mcp_rule_page' => $page, 'mcp_rule_query' => $rules['query'], 'mcp_rule_group' => $rules['group'], 'mcp_rule_state' => $rules['state'] );
+			echo $page === $rules['page'] ? ' <strong>' . esc_html( (string) $page ) . '</strong>' : ' <a href="' . esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, $args ) ) . '">' . esc_html( (string) $page ) . '</a>';
+		}
 	}
 
 	private static function render_trusted_proxy_section(): void {
-		$enabled   = Repo::is_trusted_proxy_enabled();
-		$mode      = Repo::get_trusted_proxy_mode();
-		$allowlist = Repo::get_trusted_proxy_allowlist_raw();
+		$enabled   = '1' === self::draft_value( 'mcp_proxy_enabled', Repo::is_trusted_proxy_enabled() ? '1' : '0' );
+		$mode      = self::draft_value( 'mcp_proxy_mode', Repo::get_trusted_proxy_mode() );
+		$allowlist = self::draft_value( 'mcp_proxy_allowlist', Repo::get_trusted_proxy_allowlist_raw() );
 		?>
 		<h2><?php esc_html_e( '4. Trusted Proxy', 'mcp-adapter' ); ?></h2>
 		<p><?php esc_html_e( 'Configure how the rate limiter detects the real client IP when your site is behind a CDN or load balancer.', 'mcp-adapter' ); ?></p>
@@ -409,6 +333,7 @@ final class SafetyTab {
 		<form method="post" action="" class="wp-mcp-adapter-card">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="trusted_proxy" />
+			<input type="hidden" name="mcp_section" value="network" />
 
 			<label class="wp-mcp-adapter-radio-row">
 				<input type="checkbox" name="mcp_proxy_enabled" value="1" <?php checked( $enabled ); ?> />
@@ -454,19 +379,26 @@ final class SafetyTab {
 	// ---------------------------------------------------------------------
 
 	private static function handle_master_toggle(): string {
-		$desired   = isset( $_POST['mcp_master_enabled'] ) ? '1' === $_POST['mcp_master_enabled'] : true;
+		$desired   = isset( $_POST['mcp_master_enabled'] ) && '1' === $_POST['mcp_master_enabled'];
 		$confirmed = isset( $_POST['mcp_master_confirm'] ) && '1' === $_POST['mcp_master_confirm'];
 
 		$current = Repo::is_master_enabled();
 		if ( $desired === $current ) {
+			self::$outcome = 'unchanged';
 			return __( 'No change to master toggle.', 'mcp-adapter' );
 		}
 
 		if ( ! $desired && ! $confirmed ) {
+			self::$outcome = 'rejected';
 			return __( 'Disabling personal-data filtering requires confirming the warning checkbox.', 'mcp-adapter' );
 		}
 
 		Repo::set_master_enabled( $desired );
+		if ( Repo::is_master_enabled() !== $desired ) {
+			self::$outcome = 'rejected';
+			return __( 'The requested filtering state could not be saved. Existing protection remains active.', 'mcp-adapter' );
+		}
+		self::$outcome = 'saved';
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -488,13 +420,20 @@ final class SafetyTab {
 		$bucket  = isset( $_POST['mcp_bucket'] ) ? (int) $_POST['mcp_bucket'] : 0;
 
 		if ( Repo::BUCKET_PAYMENT !== $bucket && Repo::BUCKET_CONTACT !== $bucket ) {
+			self::$outcome = 'rejected';
 			return __( 'Bucket must be 2 or 3.', 'mcp-adapter' );
 		}
 
 		$result = Repo::add_custom_keyword( $bucket, $keyword );
 		if ( is_wp_error( $result ) ) {
+			self::$outcome = 'rejected';
 			return $result->get_error_message();
 		}
+		if ( ! self::keyword_is_active( $bucket, $keyword ) ) {
+			return self::write_not_confirmed( __( 'The keyword change could not be confirmed after saving.', 'mcp-adapter' ) );
+		}
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) { return __( 'Keyword already present.', 'mcp-adapter' ); }
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -519,8 +458,14 @@ final class SafetyTab {
 
 		$result = Repo::remove_custom_keyword( $bucket, $keyword );
 		if ( is_wp_error( $result ) ) {
+			self::$outcome = 'rejected';
 			return $result->get_error_message();
 		}
+		if ( self::keyword_is_custom( $bucket, $keyword ) ) {
+			return self::write_not_confirmed( __( 'The custom-keyword removal could not be confirmed after saving.', 'mcp-adapter' ) );
+		}
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) { return __( 'Keyword was not in the custom list.', 'mcp-adapter' ); }
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -545,13 +490,20 @@ final class SafetyTab {
 		$confirmed = isset( $_POST['mcp_default_confirm'] ) && '1' === $_POST['mcp_default_confirm'];
 
 		if ( Repo::BUCKET_PAYMENT === $bucket && ! $confirmed ) {
+			self::$outcome = 'rejected';
 			return __( 'Removing a Bucket 2 default keyword requires confirming the warning checkbox.', 'mcp-adapter' );
 		}
 
 		$result = Repo::remove_default_keyword( $bucket, $keyword );
 		if ( is_wp_error( $result ) ) {
+			self::$outcome = 'rejected';
 			return $result->get_error_message();
 		}
+		if ( ! self::keyword_is_removed_default( $bucket, $keyword ) ) {
+			return self::write_not_confirmed( __( 'The default-keyword removal could not be confirmed after saving.', 'mcp-adapter' ) );
+		}
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) { return __( 'Keyword was already removed.', 'mcp-adapter' ); }
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -572,6 +524,10 @@ final class SafetyTab {
 
 	private static function handle_restore_defaults(): string {
 		Repo::restore_defaults();
+		if ( ! self::defaults_restored() ) {
+			return self::write_not_confirmed( __( 'Default restoration was not confirmed. Some custom or removed-default settings may remain.', 'mcp-adapter' ) );
+		}
+		self::$outcome = 'saved';
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -592,13 +548,20 @@ final class SafetyTab {
 		$confirmed = isset( $_POST['mcp_exempt_confirm'] ) && '1' === $_POST['mcp_exempt_confirm'];
 
 		if ( Repo::BUCKET_PAYMENT === $bucket && ! $confirmed ) {
+			self::$outcome = 'rejected';
 			return __( 'Exempting an ability from Bucket 2 requires confirming the warning checkbox.', 'mcp-adapter' );
 		}
 
 		$result = Repo::add_exemption( $bucket, $ability );
 		if ( is_wp_error( $result ) ) {
+			self::$outcome = 'rejected';
 			return $result->get_error_message();
 		}
+		if ( ! self::exemption_exists( $bucket, $ability ) ) {
+			return self::write_not_confirmed( __( 'The exemption could not be confirmed after saving.', 'mcp-adapter' ) );
+		}
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) { return __( 'Ability was already exempt.', 'mcp-adapter' ); }
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -623,8 +586,14 @@ final class SafetyTab {
 
 		$result = Repo::remove_exemption( $bucket, $ability );
 		if ( is_wp_error( $result ) ) {
+			self::$outcome = 'rejected';
 			return $result->get_error_message();
 		}
+		if ( self::exemption_exists( $bucket, $ability ) ) {
+			return self::write_not_confirmed( __( 'The exemption removal could not be confirmed after saving.', 'mcp-adapter' ) );
+		}
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) { return __( 'Ability was not exempt.', 'mcp-adapter' ); }
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -647,6 +616,10 @@ final class SafetyTab {
 		$enabled   = isset( $_POST['mcp_proxy_enabled'] ) && '1' === $_POST['mcp_proxy_enabled'];
 		$mode      = isset( $_POST['mcp_proxy_mode'] ) ? sanitize_key( wp_unslash( $_POST['mcp_proxy_mode'] ) ) : Repo::PROXY_MODE_CLOUDFLARE;
 		$allowlist = isset( $_POST['mcp_proxy_allowlist'] ) ? (string) wp_unslash( $_POST['mcp_proxy_allowlist'] ) : '';
+		if ( ! in_array( $mode, array( Repo::PROXY_MODE_CLOUDFLARE, Repo::PROXY_MODE_CUSTOM ), true ) ) {
+			self::$outcome = 'rejected';
+			return __( 'Choose a valid trusted-proxy mode.', 'mcp-adapter' );
+		}
 		$lines     = preg_split( "/\r?\n/", $allowlist ) ?: array();
 		$clean     = array();
 		foreach ( $lines as $line ) {
@@ -654,18 +627,64 @@ final class SafetyTab {
 			if ( '' === $line || str_starts_with( $line, '#' ) ) {
 				continue;
 			}
-			$line = preg_replace( '/[^0-9a-fA-F:.\\/]/', '', $line ) ?? '';
-			if ( '' !== $line ) {
-				$clean[] = $line;
+			if ( ! self::valid_ip_or_cidr( $line ) ) {
+				self::$outcome = 'rejected';
+				return __( 'Each trusted-proxy entry must be a valid IP address or CIDR range.', 'mcp-adapter' );
 			}
+			$clean[] = $line;
 		}
 		$allowlist = implode( "\n", $clean );
 
 		Repo::set_trusted_proxy_enabled( $enabled );
 		Repo::set_trusted_proxy_mode( $mode );
 		Repo::set_trusted_proxy_allowlist_raw( $allowlist );
+		if ( Repo::is_trusted_proxy_enabled() !== $enabled || Repo::get_trusted_proxy_mode() !== $mode || Repo::get_trusted_proxy_allowlist_raw() !== $allowlist ) {
+			self::$outcome = 'rejected';
+			return __( 'Trusted proxy settings could not be verified after saving.', 'mcp-adapter' );
+		}
+		self::$outcome = 'saved';
 
 		return __( 'Trusted proxy settings saved.', 'mcp-adapter' );
+	}
+
+	private static function valid_ip_or_cidr( string $value ): bool {
+		$parts = explode( '/', $value, 2 );
+		$ip = $parts[0];
+		if ( false === filter_var( $ip, FILTER_VALIDATE_IP ) ) { return false; }
+		if ( 1 === count( $parts ) ) { return true; }
+		if ( '' === $parts[1] || ! ctype_digit( $parts[1] ) ) { return false; }
+		$max = false !== strpos( $ip, ':' ) ? 128 : 32;
+		return (int) $parts[1] >= 0 && (int) $parts[1] <= $max;
+	}
+
+	private static function draft_key(): string { return 'mcp_safety_draft_' . (string) get_current_user_id(); }
+	private static function draft_value( string $key, string $fallback = '' ): string { return self::$draft[ $key ] ?? $fallback; }
+	/** @return array<string,string> */
+	private static function safe_draft(): array {
+		$out = array();
+		// An unchecked checkbox is absent from POST, but still represents the
+		// operator's explicit false choice for this form after validation fails.
+		if ( isset( $_POST['mcp_safety_action'] ) && 'trusted_proxy' === $_POST['mcp_safety_action'] ) {
+			$out['mcp_proxy_enabled'] = isset( $_POST['mcp_proxy_enabled'] ) && '1' === $_POST['mcp_proxy_enabled'] ? '1' : '0';
+		}
+		foreach ( array( 'mcp_keyword', 'mcp_bucket', 'mcp_proxy_enabled', 'mcp_proxy_mode', 'mcp_proxy_allowlist' ) as $key ) {
+			if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) { $out[ $key ] = wp_unslash( $_POST[ $key ] ); }
+		}
+		return $out;
+	}
+
+	private static function write_not_confirmed( string $message ): string { self::$outcome = 'rejected'; return $message; }
+	private static function normalized_keyword( string $value ): string { return substr( preg_replace( '/[^a-z0-9_\-\.]/', '', strtolower( trim( $value ) ) ) ?? '', 0, 64 ); }
+	private static function normalized_ability( string $value ): string { return substr( preg_replace( '/[^a-zA-Z0-9_\-\/]/', '', trim( $value ) ) ?? '', 0, 191 ); }
+	private static function keyword_is_active( int $bucket, string $keyword ): bool { return in_array( self::normalized_keyword( $keyword ), Repo::get_active_keywords( $bucket ), true ); }
+	private static function keyword_is_custom( int $bucket, string $keyword ): bool { return in_array( self::normalized_keyword( $keyword ), Repo::get_custom_keywords( $bucket ), true ); }
+	private static function keyword_is_removed_default( int $bucket, string $keyword ): bool { return in_array( self::normalized_keyword( $keyword ), Repo::get_removed_defaults( $bucket ), true ); }
+	private static function exemption_exists( int $bucket, string $ability ): bool { return in_array( self::normalized_ability( $ability ), Repo::get_exemptions( $bucket ), true ); }
+	private static function defaults_restored(): bool {
+		return array() === Repo::get_custom_keywords( Repo::BUCKET_PAYMENT )
+			&& array() === Repo::get_custom_keywords( Repo::BUCKET_CONTACT )
+			&& array() === Repo::get_removed_defaults( Repo::BUCKET_PAYMENT )
+			&& array() === Repo::get_removed_defaults( Repo::BUCKET_CONTACT );
 	}
 
 	/**

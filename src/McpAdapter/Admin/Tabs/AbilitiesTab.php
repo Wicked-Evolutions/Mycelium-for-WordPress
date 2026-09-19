@@ -40,6 +40,7 @@ namespace WickedEvolutions\McpAdapter\Admin\Tabs;
 
 use WickedEvolutions\McpAdapter\Admin\AdapterAdminPage;
 use WickedEvolutions\McpAdapter\Admin\PermissionManager;
+use WickedEvolutions\Mycelium\Admin\AbilityExplorer;
 
 /**
  * Abilities tab renderer + form handlers.
@@ -49,6 +50,13 @@ final class AbilitiesTab {
 	/** Sub-tab ids inside the Abilities tab. */
 	public const SUBTAB_ABILITIES = 'abilities';
 	public const SUBTAB_LICENSE   = 'license';
+	/** Explicit, filtered-safe MCP execution-policy editor. */
+	public const SUBTAB_MCP_ACCESS = 'mcp-access';
+	public const ACCESS_NONCE_ACTION = 'mcp_adapter_patch_access';
+	public const ACCESS_NONCE_FIELD  = 'mcp_adapter_access_nonce';
+	public const ACCESS_CHANGES_FIELD = 'mcp_adapter_access_changes';
+	/** Browser-generated token binding a successful PRG acknowledgement to one draft. */
+	public const ACCESS_TRANSACTION_FIELD = 'mcp_adapter_access_transaction';
 
 	/** Nonce action for the per-ability save form. */
 	public const NONCE_ACTION = 'mcp_adapter_save_abilities';
@@ -123,6 +131,84 @@ final class AbilitiesTab {
 	}
 
 	/**
+	 * Apply only the named MCP execution-policy changes. This intentionally
+	 * differs from handle_save_abilities(): legacy whole-catalog POSTs retain
+	 * their omission-means-blocked compatibility contract.
+	 */
+	public static function handle_patch_access(): void {
+		$valid_nonce = isset( $_POST[ self::ACCESS_NONCE_FIELD ] )
+			&& wp_verify_nonce( sanitize_text_field( wp_unslash( (string) $_POST[ self::ACCESS_NONCE_FIELD ] ) ), self::ACCESS_NONCE_ACTION );
+		$can_edit = ! is_network_admin() && current_user_can( 'manage_options' );
+		$raw = isset( $_POST[ self::ACCESS_CHANGES_FIELD ] ) ? wp_unslash( (string) $_POST[ self::ACCESS_CHANGES_FIELD ] ) : '';
+		$transaction = isset( $_POST[ self::ACCESS_TRANSACTION_FIELD ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ self::ACCESS_TRANSACTION_FIELD ] ) ) : '';
+		$result = self::patch_access( $raw, $valid_nonce, $can_edit );
+		$args = array(
+			'subtab' => self::SUBTAB_MCP_ACCESS,
+			'mcp_access_result' => $result,
+		);
+		if ( 'saved' === $result && self::valid_access_transaction( $transaction ) ) {
+			$ack = self::normalized_access_changes( $raw );
+			if ( null !== $ack ) {
+				$encoded = base64_encode( wp_json_encode( array( 'transaction' => $transaction, 'changes' => $ack ) ) );
+				$args['mcp_access_ack'] = rawurlencode( $encoded );
+				$args['mcp_access_ack_nonce'] = wp_create_nonce( 'mcp_adapter_access_ack_' . hash( 'sha256', $encoded ) );
+			}
+		}
+		wp_safe_redirect( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_ABILITIES, $args ) );
+		exit;
+	}
+
+	/** @return string A whitelisted, operator-safe PRG result code. */
+	public static function patch_access( string $raw, bool $valid_nonce, bool $can_edit ): string {
+		if ( ! $valid_nonce ) {
+			return 'invalid_nonce';
+		}
+		if ( ! $can_edit ) {
+			return 'forbidden';
+		}
+		$changes = self::normalized_access_changes( $raw );
+		if ( null === $changes || empty( $changes ) ) {
+			return 'invalid_payload';
+		}
+		$catalog = array_flip( self::catalog_names() );
+		foreach ( $changes as $name => $state ) {
+			if ( ! isset( $catalog[ $name ] ) ) {
+				return 'invalid_payload';
+			}
+		}
+		$enabled_changes = array(); foreach ( $changes as $name => $state ) { $enabled_changes[ $name ] = 'allowed' === $state; }
+		if ( ! PermissionManager::patch_enabled( $enabled_changes ) ) {
+			return 'save_failed';
+		}
+		// A verified manager write rereads the complete option. Check only the
+		// requested entries so unrelated concurrent settings remain preserved.
+		foreach ( $enabled_changes as $name => $enabled ) {
+			if ( PermissionManager::is_enabled( $name ) !== $enabled ) {
+				return 'readback_failed';
+			}
+		}
+		return 'saved';
+	}
+
+	/** @return array<string,string>|null Canonical, server-verifiable submitted snapshot. */
+	private static function normalized_access_changes( string $raw ): ?array {
+		$decoded = json_decode( $raw, true );
+		if ( ! is_array( $decoded ) ) { return null; }
+		$out = array();
+		foreach ( $decoded as $name => $state ) {
+			if ( ! is_string( $name ) || '' === $name || ! is_string( $state ) || ! in_array( $state, array( 'allowed', 'blocked' ), true ) ) { return null; }
+			$out[ $name ] = $state;
+		}
+		ksort( $out, SORT_STRING );
+		return $out;
+	}
+
+	/** A receipt is only meaningful for the opaque, client-created draft token. */
+	private static function valid_access_transaction( string $transaction ): bool {
+		return 1 === preg_match( '/^[A-Za-z0-9_-]{16,128}$/', $transaction );
+	}
+
+	/**
 	 * Handle license activate / deactivate / remove submissions.
 	 *
 	 * Behaviour identical to AbilitySettingsPage::handle_license_actions().
@@ -179,23 +265,12 @@ final class AbilitiesTab {
 	 */
 	public static function render(): void {
 		$active_subtab = self::active_subtab();
-
-		?>
-		<h2 class="nav-tab-wrapper wp-mcp-adapter-subtabs">
-			<a href="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_ABILITIES, array( 'subtab' => self::SUBTAB_ABILITIES ) ) ); ?>"
-			   class="nav-tab <?php echo self::SUBTAB_ABILITIES === $active_subtab ? 'nav-tab-active' : ''; ?>">
-				<?php esc_html_e( 'Abilities', 'mcp-adapter' ); ?>
-			</a>
-			<a href="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_ABILITIES, array( 'subtab' => self::SUBTAB_LICENSE ) ) ); ?>"
-			   class="nav-tab <?php echo self::SUBTAB_LICENSE === $active_subtab ? 'nav-tab-active' : ''; ?>">
-				<?php esc_html_e( 'License', 'mcp-adapter' ); ?>
-			</a>
-		</h2>
-
-		<?php
 		if ( self::SUBTAB_LICENSE === $active_subtab ) {
 			self::render_license_subtab();
+		} elseif ( self::SUBTAB_MCP_ACCESS === $active_subtab ) {
+			self::render_mcp_access();
 		} else {
+			// Retained legacy URL/form: omissions intentionally remain blocked.
 			self::render_abilities_subtab();
 		}
 	}
@@ -205,8 +280,95 @@ final class AbilitiesTab {
 	 */
 	public static function active_subtab(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only sub-tab switch.
-		$requested = isset( $_GET['subtab'] ) ? sanitize_key( wp_unslash( (string) $_GET['subtab'] ) ) : self::SUBTAB_ABILITIES;
-		return self::SUBTAB_LICENSE === $requested ? self::SUBTAB_LICENSE : self::SUBTAB_ABILITIES;
+		$requested = isset( $_GET['subtab'] ) ? sanitize_key( wp_unslash( (string) $_GET['subtab'] ) ) : self::SUBTAB_MCP_ACCESS;
+		// Old shared links used subtab=abilities. Keep their POST handler and
+		// omission semantics, but project every GET onto the current safe editor.
+		if ( self::SUBTAB_LICENSE === $requested ) { return self::SUBTAB_LICENSE; }
+		return self::SUBTAB_MCP_ACCESS;
+	}
+
+	/** Render the single shared registry catalog as MCP execution policy. */
+	private static function render_mcp_access(): void {
+		$editable = ! is_network_admin() && current_user_can( 'manage_options' );
+		$catalog = self::filtered_catalog();
+		$result = isset( $_GET['mcp_access_result'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_access_result'] ) ) : '';
+		echo '<h1>' . esc_html__( 'MCP access', 'mcp-adapter' ) . '</h1>';
+		echo '<p>' . esc_html__( 'Allowed and Blocked describe the MCP execution policy. They do not hide registered abilities from discovery, and WordPress capabilities, site policy, approvals, and OAuth or agent scope can still deny execution.', 'mcp-adapter' ) . '</p>';
+		if ( 'saved' === $result ) { echo '<div class="notice notice-success inline"><p>' . esc_html__( 'MCP access changes were saved and read back.', 'mcp-adapter' ) . '</p></div>'; }
+		if ( isset( $_GET['save_error'] ) && '1' === $_GET['save_error'] ) { echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Ability settings could not be saved. The previous settings remain active.', 'mcp-adapter' ) . '</p></div>'; }
+		if ( in_array( $result, array( 'invalid_nonce', 'forbidden', 'invalid_payload', 'save_failed', 'readback_failed' ), true ) ) { echo '<div class="notice notice-error inline"><p>' . esc_html__( 'MCP access changes were not confirmed.', 'mcp-adapter' ) . '</p></div>'; }
+		if ( ! $editable ) { echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'MCP access is a site setting. It is read-only in Network Admin; switch to the site dashboard with manage_options to change it.', 'mcp-adapter' ) . '</p></div>'; }
+		self::render_filters();
+		$ack = self::verified_access_acknowledgement();
+		echo '<form method="post" action="" data-mcp-access-form data-mcp-access-scope="' . esc_attr( self::draft_scope() ) . '"' . ( $editable ? '' : ' data-mcp-access-readonly="true"' ) . ( null !== $ack ? ' data-mcp-access-ack="' . esc_attr( wp_json_encode( $ack ) ) . '"' : '' ) . '>';
+		wp_nonce_field( self::ACCESS_NONCE_ACTION, self::ACCESS_NONCE_FIELD );
+		echo '<input type="hidden" name="' . esc_attr( self::ACCESS_CHANGES_FIELD ) . '" value="">';
+		echo '<input type="hidden" name="' . esc_attr( self::ACCESS_TRANSACTION_FIELD ) . '" value="">';
+		echo '<p class="wp-mcp-adapter-hint">' . esc_html( sprintf( __( 'Page %1$d of %2$d (%3$d abilities)', 'mcp-adapter' ), $catalog['page'], $catalog['pages'], $catalog['total'] ) ) . '</p>';
+		echo '<table class="widefat striped wp-mcp-adapter-table"><thead><tr><th>' . esc_html__( 'Ability', 'mcp-adapter' ) . '</th><th>' . esc_html__( 'MCP access', 'mcp-adapter' ) . '</th><th>' . esc_html__( 'Registry and site policy', 'mcp-adapter' ) . '</th></tr></thead><tbody>';
+		foreach ( $catalog['items'] as $ability ) {
+			$name = $ability['name']; $enabled = PermissionManager::is_enabled( $name );
+			$control_label = sprintf( __( 'MCP access for %s', 'mcp-adapter' ), $ability['label'] );
+			echo '<tr><td><strong>' . esc_html( $ability['label'] ) . '</strong><br><code>' . esc_html( $name ) . '</code><details><summary>' . esc_html__( 'Description and schemas', 'mcp-adapter' ) . '</summary><p>' . esc_html( $ability['description'] ) . '</p><p><strong>' . esc_html__( 'Input schema', 'mcp-adapter' ) . '</strong></p><pre>' . esc_html( wp_json_encode( $ability['input_schema'], JSON_PRETTY_PRINT ) ) . '</pre><p><strong>' . esc_html__( 'Output schema', 'mcp-adapter' ) . '</strong></p><pre>' . esc_html( wp_json_encode( $ability['output_schema'], JSON_PRETTY_PRINT ) ) . '</pre></details></td><td><label class="screen-reader-text">' . esc_html( $control_label ) . '</label><select aria-label="' . esc_attr( $control_label ) . '" data-mcp-access-ability="' . esc_attr( $name ) . '" data-mcp-access-before="' . ( $enabled ? 'allowed' : 'blocked' ) . '"' . ( $editable ? '' : ' disabled' ) . '><option value="allowed"' . ( $enabled ? ' selected' : '' ) . '>' . esc_html__( 'Allowed', 'mcp-adapter' ) . '</option><option value="blocked"' . ( $enabled ? '' : ' selected' ) . '>' . esc_html__( 'Blocked', 'mcp-adapter' ) . '</option></select></td><td><strong>' . esc_html__( 'Registry:', 'mcp-adapter' ) . '</strong> ' . esc_html__( 'published', 'mcp-adapter' ) . '<br><strong>' . esc_html__( 'Site policy:', 'mcp-adapter' ) . '</strong> ' . esc_html( $ability['managed'] ? __( 'separately managed', 'mcp-adapter' ) : __( 'outside Mycelium site-policy', 'mcp-adapter' ) ) . '<br><strong>' . esc_html__( 'MCP execution:', 'mcp-adapter' ) . '</strong> ' . esc_html( $enabled ? __( 'allowed', 'mcp-adapter' ) : __( 'blocked', 'mcp-adapter' ) ) . '</td></tr>';
+		}
+		echo '</tbody></table>';
+		self::render_pagination( $catalog );
+		echo '<p><button type="button" class="button button-secondary" data-mcp-access-review disabled>' . esc_html__( 'Review changes', 'mcp-adapter' ) . '</button> <span data-mcp-access-feedback role="status" aria-live="polite"></span></p><dialog data-mcp-access-dialog><h2>' . esc_html__( 'Review MCP access changes', 'mcp-adapter' ) . '</h2><div data-mcp-access-review-list></div><p><button type="button" class="button" data-mcp-access-cancel>' . esc_html__( 'Cancel', 'mcp-adapter' ) . '</button> <button type="button" class="button button-link-delete" data-mcp-access-discard>' . esc_html__( 'Discard edits', 'mcp-adapter' ) . '</button> <button type="submit" class="button button-primary" data-mcp-access-save>' . esc_html__( 'Save changes', 'mcp-adapter' ) . '</button></p></dialog></form>';
+	}
+
+	/** @return array{transaction:string,changes:array<string,string>}|null Only a nonce-backed receipt may clear its matching draft. */
+	private static function verified_access_acknowledgement(): ?array {
+		if ( ! isset( $_GET['mcp_access_ack'], $_GET['mcp_access_ack_nonce'] ) ) { return null; }
+		$encoded = rawurldecode( wp_unslash( (string) $_GET['mcp_access_ack'] ) );
+		$nonce = sanitize_text_field( wp_unslash( (string) $_GET['mcp_access_ack_nonce'] ) );
+		if ( ! wp_verify_nonce( $nonce, 'mcp_adapter_access_ack_' . hash( 'sha256', $encoded ) ) ) { return null; }
+		$decoded = base64_decode( $encoded, true );
+		if ( false === $decoded ) { return null; }
+		$receipt = json_decode( $decoded, true );
+		if ( ! is_array( $receipt ) || ! isset( $receipt['transaction'], $receipt['changes'] ) || ! is_string( $receipt['transaction'] ) || ! is_array( $receipt['changes'] ) || ! self::valid_access_transaction( $receipt['transaction'] ) ) { return null; }
+		$changes = self::normalized_access_changes( wp_json_encode( $receipt['changes'] ) );
+		return null === $changes ? null : array( 'transaction' => $receipt['transaction'], 'changes' => $changes );
+	}
+
+	/** @return array<int,array<string,mixed>> */
+	private static function catalog(): array {
+		if ( function_exists( 'mycelium_module_registry' ) && function_exists( 'mycelium_permission_store' ) ) {
+			return AbilityExplorer::from_runtime()->catalog();
+		}
+		$out = array(); foreach ( function_exists( 'wp_get_abilities' ) ? wp_get_abilities() : array() as $name => $ability ) { $out[] = array( 'name' => $ability->get_name(), 'label' => $ability->get_name(), 'description' => $ability->get_description(), 'category' => $ability->get_category(), 'module' => '', 'operation' => '', 'managed' => false, 'input_schema' => array(), 'output_schema' => null ); } return $out;
+	}
+
+	/** @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int} */
+	private static function filtered_catalog(): array {
+		$query = isset( $_GET['ability_query'] ) ? strtolower( trim( wp_unslash( (string) $_GET['ability_query'] ) ) ) : '';
+		$module = isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '';
+		$operation = isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '';
+		$items = array_values( array_filter( self::catalog(), static function ( array $item ) use ( $query, $module, $operation ): bool {
+			$haystack = strtolower( (string) $item['name'] . ' ' . (string) $item['label'] . ' ' . (string) $item['description'] );
+			return ( '' === $query || false !== strpos( $haystack, $query ) ) && ( '' === $module || $module === sanitize_key( (string) ( $item['module'] ?: $item['category'] ) ) ) && ( '' === $operation || $operation === (string) $item['operation'] );
+		} ) );
+		$page = max( 1, isset( $_GET['ability_page'] ) ? (int) $_GET['ability_page'] : 1 ); $pages = max( 1, (int) ceil( count( $items ) / 20 ) ); $page = min( $page, $pages );
+		return array( 'items' => array_slice( $items, ( $page - 1 ) * 20, 20 ), 'total' => count( $items ), 'page' => $page, 'pages' => $pages );
+	}
+
+	private static function render_filters(): void {
+		$query = isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : ''; $module = isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : ''; $operation = isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '';
+		$options = array(); foreach ( self::catalog() as $item ) { $key = sanitize_key( (string) ( $item['module'] ?: $item['category'] ) ); if ( '' !== $key ) { $options[ $key ] = (string) ( $item['module'] ?: $item['category'] ); } }
+		echo '<form method="get" class="mycelium-ability-filters"><input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="abilities"><input type="hidden" name="subtab" value="mcp-access"><label>' . esc_html__( 'Search', 'mcp-adapter' ) . ' <input type="search" name="ability_query" value="' . esc_attr( $query ) . '"></label><label>' . esc_html__( 'Module or category', 'mcp-adapter' ) . ' <select name="ability_module"><option value="">' . esc_html__( 'All', 'mcp-adapter' ) . '</option>';
+		foreach ( $options as $key => $label ) { echo '<option value="' . esc_attr( $key ) . '"' . ( $module === $key ? ' selected' : '' ) . '>' . esc_html( $label ) . '</option>'; }
+		echo '</select></label><label>' . esc_html__( 'Operation', 'mcp-adapter' ) . ' <select name="ability_operation"><option value="">' . esc_html__( 'All', 'mcp-adapter' ) . '</option>'; foreach ( array( 'read', 'write', 'delete' ) as $value ) { echo '<option value="' . esc_attr( $value ) . '"' . ( $operation === $value ? ' selected' : '' ) . '>' . esc_html( ucfirst( $value ) ) . '</option>'; } echo '</select></label> <button class="button" type="submit">' . esc_html__( 'Filter', 'mcp-adapter' ) . '</button></form>';
+	}
+
+	private static function render_pagination( array $catalog ): void {
+		if ( $catalog['pages'] < 2 ) { return; }
+		$base = array( 'page' => 'mcp-adapter', 'tab' => 'abilities', 'subtab' => 'mcp-access', 'ability_query' => isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : '', 'ability_module' => isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '', 'ability_operation' => isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '' );
+		echo '<p class="mycelium-ability-pagination">'; if ( $catalog['page'] > 1 ) { echo '<a href="' . esc_url( AdapterAdminPage::page_url( array_merge( $base, array( 'ability_page' => $catalog['page'] - 1 ) ) ) ) . '">' . esc_html__( 'Previous', 'mcp-adapter' ) . '</a> '; } if ( $catalog['page'] < $catalog['pages'] ) { echo '<a href="' . esc_url( AdapterAdminPage::page_url( array_merge( $base, array( 'ability_page' => $catalog['page'] + 1 ) ) ) ) . '">' . esc_html__( 'Next', 'mcp-adapter' ) . '</a>'; } echo '</p>';
+	}
+	/** @return string[] */
+	private static function catalog_names(): array { return array_column( self::catalog(), 'name' ); }
+	private static function draft_scope(): string {
+		$context = is_network_admin() ? 'network-readonly' : 'site-' . (string) get_current_blog_id();
+		return hash( 'sha256', (string) ( function_exists( 'home_url' ) ? home_url( '/' ) : '' ) . '|' . $context . '|' . (string) get_current_user_id() );
 	}
 
 	/**
@@ -292,6 +454,7 @@ final class AbilitiesTab {
 	 * Render the license sub-tab.
 	 */
 	private static function render_license_subtab(): void {
+		echo '<h1>' . esc_html__( 'License', 'mcp-adapter' ) . '</h1>';
 		// Deferred license seam (Slot 3): when the manager class is absent, render
 		// an informational notice instead of the status card. The card reads
 		// ::get_status() + ::PRODUCT_ID, both fatal without the class (issue #13 F1).

@@ -40,6 +40,8 @@ final class BridgeRowProjector {
 	 *   software:string,
 	 *   user_id:int,
 	 *   scopes:string[],
+	 *   requested_scopes:string[],
+	 *   latest_token_state:string,
 	 *   last_used_at:?string,
 	 *   expires_at:?string,
 	 *   last_consent_days:?int,
@@ -60,8 +62,12 @@ final class BridgeRowProjector {
 		$software_v  = (string) ( $client->software_version ?? '' );
 		$software    = trim( $software_id . ( '' !== $software_v ? ' ' . $software_v : '' ) );
 
-		$scope_str = (string) ( $latest_token->scope ?? $client->scopes ?? '' );
+		// Registration scopes are requested scopes, never token evidence. A
+		// registered client without a token must not appear to hold a grant.
+		$scope_str = null === $latest_token ? '' : (string) ( $latest_token->scope ?? '' );
 		$scopes    = '' === $scope_str ? array() : array_values( array_filter( explode( ' ', $scope_str ) ) );
+		$requested_scope_str = (string) ( $client->scopes ?? '' );
+		$requested_scopes = '' === $requested_scope_str ? array() : array_values( array_filter( explode( ' ', $requested_scope_str ) ) );
 
 		$user_id = (int) ( $latest_token->user_id ?? 0 );
 
@@ -72,6 +78,7 @@ final class BridgeRowProjector {
 		$expires = isset( $latest_token->expires_at ) && '' !== (string) $latest_token->expires_at
 			? (string) $latest_token->expires_at
 			: null;
+		$token_state = null === $latest_token ? 'registered_only' : ( null !== $expires && strtotime( $expires . ' UTC' ) < $now_unix ? 'expired' : 'nonrevoked' );
 
 		$days_since = null;
 		if ( null !== $last_interactive_unix ) {
@@ -91,6 +98,8 @@ final class BridgeRowProjector {
 			'software'            => $software,
 			'user_id'             => $user_id,
 			'scopes'              => $scopes,
+			'requested_scopes'    => $requested_scopes,
+			'latest_token_state'  => $token_state,
 			'last_used_at'        => $last_used,
 			'expires_at'          => $expires,
 			'last_consent_days'   => $days_since,

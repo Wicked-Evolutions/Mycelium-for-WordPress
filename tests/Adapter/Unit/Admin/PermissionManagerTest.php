@@ -19,12 +19,14 @@ class PermissionManagerTest extends TestCase {
 		$GLOBALS['wp_test_options'] = array();
 		unset( $GLOBALS['wp_test_fail_add_option'], $GLOBALS['wp_test_fail_update_option'] );
 		unset( $GLOBALS['wp_test_filters'][ 'pre_option_' . PermissionManager::OPTION_NAME ] );
+		unset( $GLOBALS['wpdb'] );
 	}
 
 	protected function tear_down(): void {
 		unset( $GLOBALS['wp_test_fail_add_option'], $GLOBALS['wp_test_fail_update_option'] );
 		unset( $GLOBALS['wp_test_filters'][ 'pre_option_' . PermissionManager::OPTION_NAME ] );
 		PermissionManager::clear_cache();
+		unset( $GLOBALS['wpdb'] );
 		parent::tear_down();
 	}
 
@@ -118,6 +120,74 @@ class PermissionManagerTest extends TestCase {
 		PermissionManager::set_enabled( 'test/two', false );
 		$this->assertTrue( PermissionManager::is_enabled( 'test/one' ) );
 		$this->assertFalse( PermissionManager::is_enabled( 'test/two' ) );
+	}
+
+	public function test_explicit_patch_preserves_unseen_blocked_siblings(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/visible' => array( 'enabled' => true ),
+			'test/unseen'  => array( 'enabled' => false ),
+		);
+		PermissionManager::clear_cache();
+
+		$this->assertTrue( PermissionManager::patch_enabled( array( 'test/visible' => false ) ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/visible' ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/unseen' ) );
+	}
+
+	public function test_explicit_patch_rejects_a_stale_cached_snapshot_without_overwriting_an_unseen_block(): void {
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
+			'test/a' => array( 'enabled' => true ),
+			'test/b' => array( 'enabled' => true ),
+		);
+		PermissionManager::clear_cache();
+		PermissionManager::get_settings(); // Request A's read.
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['test/b']['enabled'] = false; // Request B.
+
+		$this->assertFalse( PermissionManager::patch_enabled( array( 'test/a' => false ) ) );
+		$this->assertFalse( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['test/b']['enabled'] );
+	}
+
+	public function test_sql_cas_uses_direct_raw_row_identity_invalidates_autoload_caches_and_reads_back(): void {
+		$before = array( 'test/a' => array( 'enabled' => true ), 'test/b' => array( 'enabled' => false ) );
+		$database = new class( maybe_serialize( $before ) ) {
+			public string $options = 'wp_options'; public string $raw; public bool $interleave = false; public int $id = 42;
+			public function __construct( string $raw ) { $this->raw = $raw; }
+			public function prepare( $sql, ...$args ) { return array( $sql, $args ); }
+			public function get_row( $prepared ) { return (object) array( 'option_id' => $this->id, 'option_value' => $this->raw, 'autoload' => 'yes' ); }
+			public function query( $prepared ) { $args = $prepared[1]; if ( $this->interleave ) { $this->raw = maybe_serialize( array( 'test/a' => array( 'enabled' => true ), 'test/b' => array( 'enabled' => true ) ) ); $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = maybe_unserialize( $this->raw ); } if ( (int) $args[1] !== $this->id || $args[3] !== $this->raw ) { return 0; } $this->raw = $args[0]; $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = maybe_unserialize( $this->raw ); return 1; }
+			public function get_var( $prepared ) { return $this->raw; }
+		};
+		$GLOBALS['wpdb'] = $database;
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = $before;
+		$GLOBALS['wp_test_object_cache']['options'] = array( PermissionManager::OPTION_NAME => $before, 'alloptions' => array( PermissionManager::OPTION_NAME => $before ), 'notoptions' => array( PermissionManager::OPTION_NAME => true ) );
+
+		$this->assertTrue( PermissionManager::patch_enabled( array( 'test/a' => false ) ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/a' ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/b' ) );
+		$this->assertArrayNotHasKey( PermissionManager::OPTION_NAME, $GLOBALS['wp_test_object_cache']['options'] );
+		$this->assertArrayNotHasKey( 'alloptions', $GLOBALS['wp_test_object_cache']['options'] );
+		$this->assertArrayNotHasKey( 'notoptions', $GLOBALS['wp_test_object_cache']['options'] );
+
+		PermissionManager::clear_cache(); $database->interleave = true;
+		$this->assertFalse( PermissionManager::patch_enabled( array( 'test/a' => false ) ) );
+		$this->assertTrue( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['test/b']['enabled'] );
+	}
+
+	public function test_sql_cas_accepts_an_exactly_verified_noop_with_changed_row_semantics(): void {
+		$already_saved = array( 'test/a' => array( 'enabled' => false ) );
+		$database = new class( maybe_serialize( $already_saved ) ) {
+			public string $options = 'wp_options'; public string $raw; public int $id = 42;
+			public function __construct( string $raw ) { $this->raw = $raw; }
+			public function prepare( $sql, ...$args ) { return array( $sql, $args ); }
+			public function get_row( $prepared ) { return (object) array( 'option_id' => $this->id, 'option_value' => $this->raw ); }
+			public function get_var( $prepared ) { return $this->raw; }
+			public function query( $prepared ) { return 0; }
+		};
+		$GLOBALS['wpdb'] = $database;
+		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = $already_saved;
+
+		$this->assertTrue( PermissionManager::patch_enabled( array( 'test/a' => false ) ) );
+		$this->assertFalse( PermissionManager::is_enabled( 'test/a' ) );
 	}
 
 	// --- Validation tests ---

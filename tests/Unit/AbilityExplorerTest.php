@@ -158,7 +158,8 @@ class AbilityExplorerTest extends TestCase {
 		$html = (string) ob_get_clean();
 		$this->assertStringContainsString( 'Explorer', $html );
 		$this->assertStringContainsString( 'Permissions', $html );
-		$this->assertStringContainsString( 'MCP data protection', $html );
+		$this->assertStringContainsString( 'MCP access', $html );
+		$this->assertStringContainsString( 'Data protection', $html );
 		$this->assertStringContainsString( 'Registry: published', $html );
 		$this->assertStringContainsString( 'MCP execution access: separately managed', $html );
 		$this->assertStringContainsString( 'OAuth / agent scope: additional restriction', $html );

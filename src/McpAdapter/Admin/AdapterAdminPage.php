@@ -24,6 +24,7 @@ namespace WickedEvolutions\McpAdapter\Admin;
 
 use WickedEvolutions\Mycelium\Admin\NoticeIsolation;
 use WickedEvolutions\Mycelium\Admin\CockpitShell;
+use WickedEvolutions\Mycelium\Admin\AbilityExplorer;
 use WickedEvolutions\McpAdapter\Admin\Tabs\AbilitiesTab;
 use WickedEvolutions\McpAdapter\Admin\Tabs\ConnectedBridgesTab;
 use WickedEvolutions\McpAdapter\Admin\Tabs\SafetyTab;
@@ -130,6 +131,9 @@ final class AdapterAdminPage {
 		if ( isset( $_POST['mcp_adapter_abilities_nonce'] ) ) {
 			AbilitiesTab::handle_save_abilities();
 		}
+		if ( isset( $_POST[ AbilitiesTab::ACCESS_NONCE_FIELD ] ) ) {
+			AbilitiesTab::handle_patch_access();
+		}
 
 		// Abilities tab: license activate/deactivate.
 		if ( isset( $_POST['mcp_adapter_license_activate'] ) || isset( $_POST['mcp_adapter_license_deactivate'] ) ) {
@@ -157,7 +161,9 @@ final class AdapterAdminPage {
 			return;
 		}
 		$rel = 'assets/admin.css';
-		$ver = defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? ABILITIES_MCP_ADAPTER_VERSION : false;
+		// Mycelium owns this bundled asset. Keep the legacy constant only as a
+		// standalone fallback so an established Mycelium site receives fresh CSS.
+		$ver = defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : ( defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? ABILITIES_MCP_ADAPTER_VERSION : false );
 		$url = function_exists( 'plugins_url' ) && defined( 'ABILITIES_MCP_ADAPTER_PATH' )
 			? plugins_url( $rel, ABILITIES_MCP_ADAPTER_PATH . 'abilities-mcp-adapter.php' )
 			: '';
@@ -165,6 +171,11 @@ final class AdapterAdminPage {
 			return;
 		}
 		wp_enqueue_style( self::STYLE_HANDLE, $url, array(), $ver );
+		$script_url = function_exists( 'plugins_url' ) && defined( 'ABILITIES_MCP_ADAPTER_PATH' )
+			? plugins_url( 'assets/mcp-access.js', ABILITIES_MCP_ADAPTER_PATH . 'abilities-mcp-adapter.php' ) : '';
+		if ( '' !== $script_url ) {
+			wp_enqueue_script( 'mcp-adapter-access', $script_url, array(), $ver, true );
+		}
 	}
 
 	/**
@@ -177,32 +188,10 @@ final class AdapterAdminPage {
 		}
 
 		$active_tab = self::active_tab();
-		$version    = defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? ABILITIES_MCP_ADAPTER_VERSION : '';
-
 		CockpitShell::render_shell_start();
 		?>
-			<h1><?php esc_html_e( 'Abilities MCP Adapter', 'mcp-adapter' ); ?></h1>
 			<?php NoticeIsolation::render_owned_notice_region( static function (): void { settings_errors( 'mcp_adapter_license' ); } ); ?>
-			<p class="wp-mcp-adapter-subtitle">
-				<?php
-				echo esc_html(
-					sprintf(
-						/* translators: %s: plugin version */
-						__( 'v%s — connector for WordPress abilities over MCP', 'mcp-adapter' ),
-						$version
-					)
-				);
-				?>
-			</p>
-
-			<nav class="nav-tab-wrapper wp-mcp-adapter-tabs">
-				<?php foreach ( self::tab_definitions() as $id => $label ) : ?>
-					<a href="<?php echo esc_url( self::tab_url( $id ) ); ?>"
-					   class="nav-tab <?php echo $id === $active_tab ? 'nav-tab-active' : ''; ?>">
-						<?php echo esc_html( $label ); ?>
-					</a>
-				<?php endforeach; ?>
-			</nav>
+			<?php AbilityExplorer::render_context_navigation( self::context_key( $active_tab ) ); ?>
 
 			<?php
 			switch ( $active_tab ) {
@@ -228,10 +217,19 @@ final class AdapterAdminPage {
 	 * @return array<string,string>
 	 */
 	private static function tab_definitions(): array {
-		return array(
-			self::TAB_ABILITIES => __( 'Abilities', 'mcp-adapter' ),
-			self::TAB_SAFETY    => __( 'Safety', 'mcp-adapter' ),
-			self::TAB_BRIDGES   => __( 'Connected Bridges', 'mcp-adapter' ),
-		);
+		return array();
+	}
+
+	/** Map legacy adapter routes to the shared native context row. */
+	private static function context_key( string $tab ): string {
+		if ( self::TAB_BRIDGES === $tab ) {
+			$view = isset( $_GET['connections_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['connections_view'] ) ) : 'clients';
+			return in_array( $view, array( 'clients', 'activity', 'diagnostics' ), true ) ? $view : 'clients';
+		}
+		if ( self::TAB_SAFETY === $tab ) {
+			return isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) ) ? 'network' : 'data-protection';
+		}
+		$subtab = AbilitiesTab::active_subtab();
+		return AbilitiesTab::SUBTAB_LICENSE === $subtab ? 'license' : ( AbilitiesTab::SUBTAB_MCP_ACCESS === $subtab ? 'mcp-access' : 'mcp-access' );
 	}
 }

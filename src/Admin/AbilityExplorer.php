@@ -185,19 +185,43 @@ final class AbilityExplorer {
 	/** Render Explorer or Permissions inside CockpitShell's existing main region. */
 	public function render(): void {
 		$view = $this->requested_view();
-		echo '<nav class="mycelium-ability-subnav" aria-label="' . esc_attr__( 'Abilities navigation', 'mycelium' ) . '">';
-		$this->nav_link( 'explorer', __( 'Explorer', 'mycelium' ), $view );
-		$this->nav_link( 'permissions', __( 'Permissions', 'mycelium' ), $view );
-		if ( CockpitShell::adapter_is_available() ) {
-			echo '<a href="' . esc_url( self::mcp_data_protection_url() ) . '">' . esc_html__( 'MCP data protection', 'mycelium' ) . '</a>';
-		}
-		echo '</nav>';
+		self::render_context_navigation( 'permissions' === $view ? 'permissions' : 'explorer' );
 
 		if ( 'permissions' === $view ) {
 			$this->render_permissions();
 			return;
 		}
 		$this->render_explorer();
+	}
+
+	/** Render the one contextual row shared by native Mycelium surfaces. */
+	public static function render_context_navigation( string $current ): void {
+		$links = array();
+		if ( in_array( $current, array( 'explorer', 'permissions', 'mcp-access', 'data-protection' ), true ) ) {
+			$links = array(
+				'explorer' => array( __( 'Explorer', 'mycelium' ), self::page_url( 'explorer' ) ),
+				'permissions' => array( __( 'Permissions', 'mycelium' ), self::page_url( 'permissions' ) ),
+				'mcp-access' => array( __( 'MCP access', 'mycelium' ), self::mcp_access_url() ),
+				'data-protection' => array( __( 'Data protection', 'mycelium' ), self::mcp_data_protection_url() ),
+			);
+		} elseif ( in_array( $current, array( 'clients', 'activity', 'diagnostics' ), true ) ) {
+			$links = array(
+				'clients' => array( __( 'Clients', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges' ) ) ),
+				'activity' => array( __( 'Connection activity', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges', 'connections_view' => 'activity' ) ) ),
+				'diagnostics' => array( __( 'Diagnostics', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges', 'connections_view' => 'diagnostics' ) ) ),
+			);
+		} elseif ( in_array( $current, array( 'network', 'license' ), true ) ) {
+			$links = array(
+				'network' => array( __( 'Network', 'mycelium' ), self::adapter_url( array( 'tab' => 'safety', 'mcp_section' => 'network', 'mycelium_area' => 'settings' ) ) ),
+				'license' => array( __( 'License', 'mycelium' ), self::adapter_url( array( 'tab' => 'abilities', 'subtab' => 'license', 'mycelium_area' => 'settings' ) ) ),
+			);
+		}
+		if ( empty( $links ) ) { return; }
+		echo '<nav class="mycelium-ability-subnav" aria-label="' . esc_attr__( 'Section navigation', 'mycelium' ) . '">';
+		foreach ( $links as $key => $link ) {
+			echo '<a href="' . esc_url( $link[1] ) . '"' . ( $key === $current ? ' aria-current="page"' : '' ) . '>' . esc_html( $link[0] ) . '</a>';
+		}
+		echo '</nav>';
 	}
 
 	/** @return array<int,array<string,mixed>> Full live catalog, before presentation filters. */
@@ -238,6 +262,9 @@ final class AbilityExplorer {
 		$filtered = $this->filtered_catalog();
 		echo '<h1>' . esc_html__( 'Ability explorer', 'mycelium' ) . '</h1>';
 		echo '<p class="mycelium-ability-intro">' . esc_html__( 'Inspect abilities published by this site. Publication, site permission, MCP execution access, and OAuth or agent scope are separate checks.', 'mycelium' ) . '</p>';
+		if ( CockpitShell::adapter_is_available() ) {
+			echo '<p><a class="button" href="' . esc_url( self::mcp_access_url() ) . '">' . esc_html__( 'Manage MCP access', 'mycelium' ) . '</a></p>';
+		}
 		$this->render_filters();
 		$this->render_catalog_table( $filtered['items'], false );
 		$this->render_pagination( $filtered );
@@ -376,10 +403,11 @@ final class AbilityExplorer {
 	}
 
 	private function page_with( int $page ): string { return add_query_arg( array_merge( $this->query_filters(), array( 'ability_page' => $page ) ), self::page_url( $this->requested_view() ) ); }
-	private function nav_link( string $view, string $label, string $current ): void { echo '<a href="' . esc_url( self::page_url( $view ) ) . '"' . ( $view === $current ? ' aria-current="page"' : '' ) . '>' . esc_html( $label ) . '</a>'; }
 	private function requested_view(): string { return isset( $_GET['abilities_view'] ) && 'permissions' === sanitize_key( wp_unslash( (string) $_GET['abilities_view'] ) ) ? 'permissions' : 'explorer'; }
 	private static function page_url( string $view ): string { return add_query_arg( array( 'page' => 'mycelium', 'mycelium_area' => 'abilities', 'abilities_view' => $view ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function mcp_data_protection_url(): string { return add_query_arg( array( 'page' => 'mcp-adapter', 'tab' => 'safety', 'mycelium_area' => 'abilities' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
+	private static function mcp_access_url(): string { return add_query_arg( array( 'page' => 'mcp-adapter', 'tab' => 'abilities', 'subtab' => 'mcp-access', 'mycelium_area' => 'abilities' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
+	private static function adapter_url( array $args ): string { return add_query_arg( array_merge( array( 'page' => 'mcp-adapter' ), $args ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function admin_post_url(): string {
 		if ( is_network_admin() ) {
 			// network/edit.php dispatches its action from the query string before

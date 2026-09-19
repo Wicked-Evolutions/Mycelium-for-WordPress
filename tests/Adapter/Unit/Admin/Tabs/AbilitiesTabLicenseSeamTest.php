@@ -109,22 +109,19 @@ class AbilitiesTabLicenseSeamTest extends TestCase {
 
 	// ── The guard is the gate (negative control on the deferred state) ────────
 
-	public function test_abilities_subtab_is_unaffected_by_the_license_guard(): void {
-		// Negative control: the License guard must not bleed into the default
-		// (Abilities) sub-tab. With no subtab, render() goes to the per-ability
-		// grid, which never touches the license class. A green here alongside the
-		// notice-on-license assertion proves the guard is scoped to the License
-		// path, not a blanket render short-circuit.
+	public function test_legacy_abilities_get_projects_the_current_access_editor_without_touching_license(): void {
+		// Legacy GET links are intentionally projected onto the current filtered
+		// editor. The retained legacy POST handler is covered separately; this is
+		// the view-equivalence assertion and a guard against the License seam.
 		$GLOBALS['wp_test_abilities'] = array(); // no abilities registered.
-		// No subtab => default Abilities sub-tab.
+		$_GET['subtab'] = AbilitiesTab::SUBTAB_ABILITIES;
 
 		ob_start();
 		AbilitiesTab::render();
 		$html = (string) ob_get_clean();
 
-		// The Abilities sub-tab renders its save form (nonce field present) and
-		// does NOT render the deferred-license notice.
-		$this->assertStringContainsString( 'mcp_adapter_abilities_nonce', $html );
+		$this->assertStringContainsString( 'mcp_adapter_access_nonce', $html );
+		$this->assertStringContainsString( 'MCP access', $html );
 		$this->assertStringNotContainsString( 'Licensing is not configured for this build', $html );
 	}
 }
