@@ -101,7 +101,6 @@ final class ConnectedBridgesTab {
 		$now        = time();
 		$revoke_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES );
 		?>
-		<h2><?php esc_html_e( 'Clients', 'mcp-adapter' ); ?></h2>
 		<table class="widefat striped wp-mcp-adapter-table wp-mcp-bridges-table">
 			<thead>
 				<tr>
@@ -286,7 +285,6 @@ final class ConnectedBridgesTab {
 		$state_label = $state_labels[ $status['state'] ] ?? $state_labels['unknown'];
 
 		?>
-		<h2 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Diagnostics', 'mcp-adapter' ); ?></h2>
 		<div class="wp-mcp-adapter-card">
 			<div class="wp-mcp-adapter-status">
 				<span class="wp-mcp-adapter-status-dot <?php echo esc_attr( $dot_class ); ?>"></span>
