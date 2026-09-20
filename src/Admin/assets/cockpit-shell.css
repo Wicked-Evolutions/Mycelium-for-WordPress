@@ -13,6 +13,7 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	--mycelium-shell-line: #303337;
 	--mycelium-shell-active: #e7e8df;
 	--mycelium-shell-accent: #ffee58;
+	--mycelium-shell-accent-text: #ffee58;
 	--mycelium-shell-active-bg: #33311b;
 	--mycelium-shell-chat-width: 320px;
 	container-type: inline-size;
@@ -29,7 +30,8 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	--mycelium-shell-muted: #697064;
 	--mycelium-shell-line: #dfe2d9;
 	--mycelium-shell-active: #252922;
-	--mycelium-shell-accent: #8b6914;
+	--mycelium-shell-accent: #ffee58;
+	--mycelium-shell-accent-text: #514a00;
 	--mycelium-shell-active-bg: #fff8c7;
 }
 
@@ -52,6 +54,7 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	font-size: 14px;
 	font-weight: 500;
 	letter-spacing: -.025em;
+	gap: 8px;
 	margin-right: 4px;
 	text-decoration: none;
 }
@@ -66,6 +69,8 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 
 .mycelium-admin-shell .mycelium-shell-primary { flex: 1 1 420px; }
 .mycelium-admin-shell .mycelium-shell-utilities { margin-left: auto; }
+.mycelium-admin-shell .mycelium-shell-brand .dashicons { font-size: 20px; }
+.mycelium-admin-shell .mycelium-shell-utilities .dashicons { font-size: 17px; height: 17px; width: 17px; }
 
 .mycelium-admin-shell .mycelium-shell-primary a,
 .mycelium-admin-shell .mycelium-shell-utilities > a,
@@ -102,7 +107,7 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 .mycelium-admin-shell .mycelium-shell-primary a:focus-visible,
 .mycelium-admin-shell .mycelium-shell-utilities > a:focus-visible,
 .mycelium-admin-shell .mycelium-shell-theme-toggle:focus-visible {
-	outline: 2px solid var(--mycelium-shell-accent);
+	outline: 2px solid var(--mycelium-shell-accent-text);
 	outline-offset: 2px;
 }
 
@@ -124,10 +129,8 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 }
 
 .mycelium-admin-shell .mycelium-shell-center {
-	/* Native screens retain their paired light colours until their design pass.
-	 * The Knowledge application supplies its own scoped light/dark surface. */
-	background: #fff;
-	color: #1d2327;
+	background: var(--mycelium-shell-workspace);
+	color: var(--mycelium-shell-active);
 	container-name: mycelium-center;
 	container-type: inline-size;
 	display: flex;
@@ -142,7 +145,7 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	min-height: inherit;
 }
 
-.mycelium-admin-shell .mycelium-shell-center:not(:has(#abilities-kl-app)) { padding: 0 20px 20px; }
+.mycelium-admin-shell .mycelium-shell-center:not(:has(#abilities-kl-app)) { padding: 0; }
 
 .mycelium-admin-shell .mycelium-chat-companion {
 	background: var(--mycelium-shell-surface);
@@ -179,7 +182,7 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	.mycelium-admin-shell .mycelium-shell-header { padding: 10px 14px; }
 	.mycelium-admin-shell .mycelium-shell-primary { flex-basis: 100%; order: 3; }
 	.mycelium-admin-shell .mycelium-shell-primary a { flex: 1 1 auto; text-align: center; }
-	.mycelium-admin-shell .mycelium-shell-utilities { margin-left: 0; }
+	.mycelium-admin-shell .mycelium-shell-utilities { margin-left: auto; }
 }
 
 @container (width < 762px) {

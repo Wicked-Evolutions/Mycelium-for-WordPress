@@ -66,8 +66,12 @@ final class ConnectedBridgesTab {
 
 		$clients = ClientRegistry::list_active( 100, 0 );
 		$view = isset( $_GET['connections_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['connections_view'] ) ) : 'clients';
-		$headings = array( 'clients' => __( 'Clients', 'mcp-adapter' ), 'activity' => __( 'Connection activity', 'mcp-adapter' ), 'diagnostics' => __( 'Diagnostics', 'mcp-adapter' ) );
-		echo '<h1>' . esc_html( $headings[ $view ] ?? $headings['clients'] ) . '</h1>';
+		if ( ! in_array( $view, array( 'clients', 'activity', 'diagnostics' ), true ) ) {
+			$view = 'clients';
+		}
+		$headings = array( 'clients' => __( 'AI Connections', 'mcp-adapter' ), 'activity' => __( 'Connection activity', 'mcp-adapter' ), 'diagnostics' => __( 'Diagnostics', 'mcp-adapter' ) );
+		$subtitles = array( 'clients' => __( 'See the registered AI clients and the limited authorization evidence available for each.', 'mcp-adapter' ), 'activity' => __( 'Recent retained OAuth boundary events. This is not a complete audit history.', 'mcp-adapter' ), 'diagnostics' => __( 'Passive observations of how MCP authorization reaches this site.', 'mcp-adapter' ) );
+		echo '<header class="wp-mcp-adapter-page-heading"><h1>' . esc_html( $headings[ $view ] ?? $headings['clients'] ) . '</h1><p>' . esc_html( $subtitles[ $view ] ?? $subtitles['clients'] ) . '</p></header>';
 
 		if ( 'clients' === $view && empty( $clients ) ) {
 			?>
@@ -81,7 +85,22 @@ final class ConnectedBridgesTab {
 			</div>
 			<?php
 		} elseif ( 'clients' === $view ) {
+			$selected_id = isset( $_GET['mcp_client'] ) ? sanitize_text_field( wp_unslash( (string) $_GET['mcp_client'] ) ) : '';
+			$selected_client = null;
+			if ( '' !== $selected_id ) {
+				foreach ( $clients as $client ) {
+					if ( hash_equals( (string) $client->client_id, $selected_id ) ) {
+						$selected_client = $client;
+						break;
+					}
+				}
+			}
+			echo '<div class="wp-mcp-connection-layout' . ( null !== $selected_client ? ' has-inspector' : '' ) . '">';
 			self::render_table( $clients );
+			if ( null !== $selected_client ) {
+				self::render_client_inspector( $selected_client );
+			}
+			echo '</div>';
 		}
 
 		if ( 'activity' === $view ) {
@@ -104,12 +123,10 @@ final class ConnectedBridgesTab {
 		<table class="widefat striped wp-mcp-adapter-table wp-mcp-bridges-table">
 			<thead>
 				<tr>
-					<th><?php esc_html_e( 'Bridge', 'mcp-adapter' ); ?></th>
-					<th><?php esc_html_e( 'User', 'mcp-adapter' ); ?></th>
-					<th><?php esc_html_e( 'Requested / latest granted scopes', 'mcp-adapter' ); ?></th>
+					<th><?php esc_html_e( 'Client', 'mcp-adapter' ); ?></th>
+					<th><?php esc_html_e( 'Authorization', 'mcp-adapter' ); ?></th>
 					<th><?php esc_html_e( 'Last used', 'mcp-adapter' ); ?></th>
-					<th><?php esc_html_e( 'Expires', 'mcp-adapter' ); ?></th>
-					<th><?php esc_html_e( 'Last consent', 'mcp-adapter' ); ?></th>
+					<th><?php esc_html_e( 'State', 'mcp-adapter' ); ?></th>
 					<th class="wp-mcp-adapter-col-action"><?php esc_html_e( 'Action', 'mcp-adapter' ); ?></th>
 				</tr>
 			</thead>
@@ -122,50 +139,25 @@ final class ConnectedBridgesTab {
 				?>
 				<tr>
 					<td>
-						<strong><?php echo esc_html( '' !== $row['client_name'] ? $row['client_name'] : __( 'Unnamed bridge', 'mcp-adapter' ) ); ?></strong>
+						<a class="wp-mcp-adapter-inspect-link" data-mcp-inspect-client="<?php echo esc_attr( $row['client_id'] ); ?>" href="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'connections_view' => 'clients', 'mcp_client' => $row['client_id'] ) ) ); ?>"><strong><?php echo esc_html( '' !== $row['client_name'] ? $row['client_name'] : __( 'Unnamed client', 'mcp-adapter' ) ); ?></strong></a>
 						<?php if ( '' !== $row['software'] ) : ?>
 							<br><span class="wp-mcp-adapter-hint"><?php echo esc_html( $row['software'] ); ?></span>
 						<?php endif; ?>
 					</td>
 					<td>
 						<?php if ( $row['user_id'] > 0 ) : ?>
-							<?php echo esc_html( '' !== $user_login ? $user_login : '#' . $row['user_id'] ); ?>
+							<strong><?php echo esc_html( '' !== $user_login ? $user_login : '#' . $row['user_id'] ); ?></strong><br>
+							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Latest non-revoked token only', 'mcp-adapter' ); ?></span>
 						<?php else : ?>
-							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'No active token', 'mcp-adapter' ); ?></span>
+							<span class="wp-mcp-adapter-badge wp-mcp-adapter-badge--muted"><?php esc_html_e( 'Registered', 'mcp-adapter' ); ?></span><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'No latest token summary', 'mcp-adapter' ); ?></span>
 						<?php endif; ?>
-					</td>
-					<td>
-						<p><strong><?php esc_html_e( 'Requested:', 'mcp-adapter' ); ?></strong>
-						<?php if ( ! empty( $row['requested_scopes'] ) ) : foreach ( $row['requested_scopes'] as $scope ) : self::render_scope( $scope ); endforeach; else : ?><span class="wp-mcp-adapter-hint">&mdash;</span><?php endif; ?></p>
-						<p><strong><?php esc_html_e( 'Latest non-revoked token:', 'mcp-adapter' ); ?></strong>
-						<?php if ( ! empty( $row['scopes'] ) ) : ?>
-							<ul class="wp-mcp-bridges-scope-list">
-								<?php foreach ( $row['scopes'] as $scope ) : ?>
-									<li><?php self::render_scope( $scope ); ?></li>
-								<?php endforeach; ?>
-							</ul>
-						<?php else : ?>
-							<span class="wp-mcp-adapter-hint">&mdash;</span>
-						<?php endif; ?>
-						<?php if ( 'registered_only' === $row['latest_token_state'] ) : ?><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Registered only; no latest token summary.', 'mcp-adapter' ); ?></span><?php elseif ( 'expired' === $row['latest_token_state'] ) : ?><br><span class="wp-mcp-bridges-warning"><?php esc_html_e( 'Latest access token is expired. This summary cannot determine whether a refresh grant remains usable.', 'mcp-adapter' ); ?></span><?php else : ?><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'A non-revoked token summary does not prove current authorization.', 'mcp-adapter' ); ?></span><?php endif; ?></p>
+						<details class="wp-mcp-bridges-scope-summary"><summary><?php esc_html_e( 'Requested / latest granted scopes', 'mcp-adapter' ); ?></summary><p><strong><?php esc_html_e( 'Requested:', 'mcp-adapter' ); ?></strong> <?php if ( empty( $row['requested_scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['requested_scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></p><p><strong><?php esc_html_e( 'Latest non-revoked token:', 'mcp-adapter' ); ?></strong> <?php if ( empty( $row['scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></p></details>
 					</td>
 					<td><?php echo esc_html( self::format_datetime( $row['last_used_at'] ) ); ?></td>
-					<td><?php echo esc_html( self::format_datetime( $row['expires_at'] ) ); ?></td>
 					<td>
-						<?php if ( null === $row['last_consent_days'] ) : ?>
-							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Never', 'mcp-adapter' ); ?></span>
-						<?php else : ?>
-							<?php
-							echo esc_html( sprintf(
-								/* translators: %d = number of days */
-								_n( '%d day ago', '%d days ago', (int) $row['last_consent_days'], 'mcp-adapter' ),
-								(int) $row['last_consent_days']
-							) );
-							?>
-							<?php if ( $row['show_silent_warning'] ) : ?>
-								<span class="wp-mcp-bridges-warning" title="<?php esc_attr_e( 'Within 30 days of the silent-consent cap. Bridge will require re-confirmation soon.', 'mcp-adapter' ); ?>">&#9888;</span>
-							<?php endif; ?>
-						<?php endif; ?>
+						<?php $state = $row['latest_token_state']; ?><span class="wp-mcp-adapter-badge wp-mcp-adapter-badge--<?php echo esc_attr( 'nonrevoked' === $state ? 'allowed' : ( 'expired' === $state ? 'warning' : 'muted' ) ); ?>"><?php echo esc_html( 'nonrevoked' === $state ? __( 'Latest token recorded', 'mcp-adapter' ) : ( 'expired' === $state ? __( 'Latest token expired', 'mcp-adapter' ) : __( 'Registered only', 'mcp-adapter' ) ) ); ?></span>
+						<?php if ( $row['show_silent_warning'] ) : ?><br><span class="wp-mcp-bridges-warning"><?php esc_html_e( 'Interactive consent is due for reconfirmation soon.', 'mcp-adapter' ); ?></span><?php endif; ?>
+						<?php if ( 'expired' === $state ) : ?><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'A refresh grant may remain usable.', 'mcp-adapter' ); ?></span><?php endif; ?>
 					</td>
 					<td>
 						<?php if ( is_network_admin() ) : ?>
@@ -195,6 +187,39 @@ final class ConnectedBridgesTab {
 			) );
 			?>
 		</p>
+		<?php
+	}
+
+	/** Render the selected registered-client record without ever exposing credentials. */
+	private static function render_client_inspector( object $client ): void {
+		$now = time();
+		$token = self::latest_token_for( (string) $client->client_id );
+		$row = BridgeRowProjector::project( $client, $token, LastConsentLookup::timestamp_for( (string) $client->client_id, (int) ( $token->user_id ?? 0 ) ), $now, PolicyStore::consent_max_silent_days() );
+		$close_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'connections_view' => 'clients' ) );
+		$redirects = json_decode( (string) ( $client->redirect_uris ?? '' ), true );
+		$redirects = is_array( $redirects ) ? $redirects : array();
+		?>
+		<aside class="wp-mcp-client-inspector" data-mcp-client-inspector tabindex="-1" aria-label="<?php esc_attr_e( 'Client inspector', 'mcp-adapter' ); ?>">
+			<header><div><span class="wp-mcp-adapter-kicker"><?php esc_html_e( 'Registered client', 'mcp-adapter' ); ?></span><h2><?php echo esc_html( '' !== $row['client_name'] ? $row['client_name'] : __( 'Unnamed client', 'mcp-adapter' ) ); ?></h2></div><a class="button-link" href="<?php echo esc_url( $close_url ); ?>" data-mcp-inspector-close aria-label="<?php esc_attr_e( 'Close client inspector', 'mcp-adapter' ); ?>">&times;</a></header>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Registration and the latest non-revoked token are distinct records. This does not enumerate every historic grant.', 'mcp-adapter' ); ?></p>
+			<dl class="wp-mcp-client-metadata">
+				<dt><?php esc_html_e( 'Client ID', 'mcp-adapter' ); ?></dt><dd><code><?php echo esc_html( $row['client_id'] ); ?></code></dd>
+				<dt><?php esc_html_e( 'Software', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( '' !== $row['software'] ? $row['software'] : '—' ); ?></dd>
+				<dt><?php esc_html_e( 'Registered', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( self::format_datetime( $row['registered_at'] ) ); ?></dd>
+				<dt><?php esc_html_e( 'Registered network', 'mcp-adapter' ); ?></dt><dd><code><?php echo esc_html( (string) ( $client->registered_ip ?? '—' ) ); ?></code></dd>
+				<dt><?php esc_html_e( 'Latest token user', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( $row['user_id'] > 0 ? ( self::user_login( $row['user_id'] ) ?: '#' . $row['user_id'] ) : __( 'No latest token', 'mcp-adapter' ) ); ?></dd>
+				<dt><?php esc_html_e( 'Last used / expiry', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( self::format_datetime( $row['last_used_at'] ) . ' / ' . self::format_datetime( $row['expires_at'] ) ); ?></dd>
+				<dt><?php esc_html_e( 'Last consent', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( null === $row['last_consent_days'] ? __( 'No recorded interactive consent', 'mcp-adapter' ) : sprintf( _n( '%d day ago', '%d days ago', (int) $row['last_consent_days'], 'mcp-adapter' ), (int) $row['last_consent_days'] ) ); ?></dd>
+			</dl>
+			<?php if ( $row['show_silent_warning'] ) : ?><p class="wp-mcp-bridges-warning"><?php esc_html_e( 'Interactive consent is due for reconfirmation soon.', 'mcp-adapter' ); ?></p><?php endif; ?>
+			<?php if ( 'expired' === $row['latest_token_state'] ) : ?><p class="wp-mcp-bridges-warning"><?php esc_html_e( 'Latest access token is expired. This summary cannot determine whether a refresh grant remains usable.', 'mcp-adapter' ); ?></p><?php endif; ?>
+			<h3><?php esc_html_e( 'Redirect URIs', 'mcp-adapter' ); ?></h3>
+			<?php if ( empty( $redirects ) ) : ?><p class="wp-mcp-adapter-hint">&mdash;</p><?php else : ?><ul class="wp-mcp-client-uri-list"><?php foreach ( $redirects as $uri ) : ?><li><code><?php echo esc_html( is_string( $uri ) ? $uri : '' ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
+			<h3><?php esc_html_e( 'Requested scopes', 'mcp-adapter' ); ?></h3><div class="wp-mcp-client-scopes"><?php if ( empty( $row['requested_scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['requested_scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></div>
+			<h3><?php esc_html_e( 'Latest granted scopes', 'mcp-adapter' ); ?></h3><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Shown from one latest non-revoked token only; it is not a complete grant inventory.', 'mcp-adapter' ); ?></p><div class="wp-mcp-client-scopes"><?php if ( empty( $row['scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></div>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Scopes never bypass MCP access, Mycelium policy, approvals, or WordPress permissions.', 'mcp-adapter' ); ?></p>
+			<?php if ( ! is_network_admin() ) : ?><form method="post" action="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES ) ); ?>" class="wp-mcp-client-revoke"><?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?><input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_REVOKE ); ?>"><input type="hidden" name="client_id" value="<?php echo esc_attr( $row['client_id'] ); ?>"><button type="submit" class="button button-secondary" onclick="return confirm('<?php echo esc_js( __( 'Revoke this client? Its registration, access tokens, refresh tokens, and authorization codes will be invalidated immediately.', 'mcp-adapter' ) ); ?>');"><?php esc_html_e( 'Revoke client', 'mcp-adapter' ); ?></button></form><?php endif; ?>
+		</aside>
 		<?php
 	}
 

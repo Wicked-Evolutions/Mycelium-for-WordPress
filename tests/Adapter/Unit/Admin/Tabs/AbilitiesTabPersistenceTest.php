@@ -124,4 +124,13 @@ final class AbilitiesTabPersistenceTest extends TestCase {
 		$this->assertStringContainsString( 'disabled', $network );
 		$this->assertNotSame( $site_scope[1] ?? '', $network_scope[1] ?? '' );
 	}
+
+	public function test_mcp_access_catalog_has_selectable_rows_and_a_reviewable_bulk_control_surface(): void {
+		ob_start(); AbilitiesTab::render(); $html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'data-mcp-access-select-page', $html );
+		$this->assertStringContainsString( 'data-mcp-access-select="test/ability"', $html );
+		$this->assertStringContainsString( 'data-mcp-access-bulk="allowed"', $html );
+		$this->assertStringContainsString( 'data-mcp-access-review', $html );
+		$this->assertStringContainsString( 'Blocked', $html );
+	}
 }

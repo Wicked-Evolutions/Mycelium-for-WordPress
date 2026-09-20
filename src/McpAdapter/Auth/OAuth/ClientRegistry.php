@@ -385,7 +385,7 @@ final class ClientRegistry {
 		global $wpdb;
 		return $wpdb->get_results(
 			$wpdb->prepare(
-				'SELECT client_id, client_name, software_id, software_version, scopes, registered_ip, registered_at
+				'SELECT client_id, client_name, software_id, software_version, scopes, registered_ip, registered_at, redirect_uris
 				 FROM `' . self::table() . '`
 				 WHERE revoked_at IS NULL
 				 ORDER BY registered_at DESC

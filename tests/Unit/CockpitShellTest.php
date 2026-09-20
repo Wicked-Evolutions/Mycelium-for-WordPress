@@ -239,7 +239,7 @@ class CockpitShellTest extends TestCase {
 		CockpitShell::render_shell_start();
 		$shell = (string) ob_get_clean();
 		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $shell );
-		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics"', $shell );
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/settings"', $shell );
 
 		$_GET = array( 'page' => 'plugins' );
 		$GLOBALS['wp_test_current_screen'] = (object) array( 'id' => 'plugins' );
@@ -546,17 +546,17 @@ class CockpitShellTest extends TestCase {
 		CockpitShell::render_shell_start();
 		$html = (string) ob_get_clean();
 		$this->assertStringNotContainsString( 'data-mycelium-area="connections"', $html );
-		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics"', $html );
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/settings"', $html );
 	}
 
-	public function test_settings_uses_the_existing_knowledge_diagnostics_route_and_marks_the_shared_primary_area(): void {
+	public function test_settings_has_its_own_landing_route_and_marks_the_shared_primary_area(): void {
 		$_GET = array( 'page' => CockpitShell::SUBPAGE_KNOWLEDGE, 'mycelium_area' => 'settings' );
 
 		ob_start();
 		CockpitShell::render_shell_start();
 		$html = (string) ob_get_clean();
 
-		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/diagnostics" aria-current="page"', $html );
+		$this->assertStringContainsString( 'data-mycelium-area="settings" href="https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=settings#/settings" title="Settings" aria-label="Settings" aria-current="page"', $html );
 	}
 
 	public function test_knowledge_mount_provides_server_authoritative_settings_destinations_only_when_mcp_is_available(): void {

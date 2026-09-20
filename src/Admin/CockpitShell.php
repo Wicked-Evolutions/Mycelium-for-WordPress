@@ -270,8 +270,13 @@ final class CockpitShell {
 		if ( self::PAGE_SLUG === $page && 'abilities' === self::current_area() ) {
 			return 'permissions' === ( $_GET['abilities_view'] ?? '' ) ? self::SUBPAGE_PERMISSIONS : self::SUBPAGE_ABILITIES;
 		}
-		if ( self::SUBPAGE_ADAPTER === $page && 'safety' === ( $_GET['tab'] ?? '' ) && 'abilities' === self::current_area() ) {
-			return self::SUBPAGE_MCP_DATA_PROTECTION;
+		if ( self::SUBPAGE_ADAPTER === $page ) {
+			if ( 'settings' === self::current_area() ) {
+				return self::SUBPAGE_KNOWLEDGE;
+			}
+			if ( 'abilities' === self::current_area() ) {
+				return 'safety' === ( $_GET['tab'] ?? '' ) ? self::SUBPAGE_MCP_DATA_PROTECTION : self::SUBPAGE_ABILITIES;
+			}
 		}
 		return $submenu_file;
 	}
@@ -514,7 +519,7 @@ final class CockpitShell {
 	public static function render_shell_start(): void {
 		echo '<div class="wrap mycelium-admin-shell" data-chat-mode="hidden" data-theme="dark">';
 		echo '<header class="mycelium-shell-header">';
-		echo '<a class="mycelium-shell-brand" href="' . esc_url( self::area_url( 'overview' ) ) . '">' . esc_html__( 'Mycelium', 'mycelium' ) . '</a>';
+		echo '<a class="mycelium-shell-brand" href="' . esc_url( self::area_url( 'overview' ) ) . '"><span class="dashicons dashicons-networking" aria-hidden="true"></span>' . esc_html__( 'Mycelium', 'mycelium' ) . '</a>';
 		echo '<nav class="mycelium-shell-primary" aria-label="' . esc_attr__( 'Mycelium work areas', 'mycelium' ) . '">';
 		foreach ( self::primary_navigation() as $area => $label ) {
 			$current = self::current_area() === $area ? ' aria-current="page"' : '';
@@ -523,9 +528,9 @@ final class CockpitShell {
 		echo '</nav>';
 		echo '<div class="mycelium-shell-utilities">';
 		$current = self::current_area() === 'settings' ? ' aria-current="page"' : '';
-		echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '"' . $current . '>' . esc_html__( 'Settings', 'mycelium' ) . '</a>';
+		echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '" title="' . esc_attr__( 'Settings', 'mycelium' ) . '" aria-label="' . esc_attr__( 'Settings', 'mycelium' ) . '"' . $current . '><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></a>';
 		echo '<button class="mycelium-shell-chat-status" type="button" disabled aria-label="' . esc_attr__( 'Chat is planned', 'mycelium' ) . '">' . esc_html__( 'Chat planned', 'mycelium' ) . '</button>';
-		echo '<button class="mycelium-shell-theme-toggle" type="button" data-mycelium-theme-toggle aria-label="' . esc_attr__( 'Switch appearance', 'mycelium' ) . '">' . esc_html__( 'Appearance', 'mycelium' ) . '</button>';
+		echo '<button class="mycelium-shell-theme-toggle" type="button" data-mycelium-theme-toggle title="' . esc_attr__( 'Switch appearance', 'mycelium' ) . '" aria-label="' . esc_attr__( 'Switch appearance', 'mycelium' ) . '"><span class="dashicons dashicons-lightbulb" aria-hidden="true"></span></button>';
 		echo '</div></header>';
 		echo '<div class="mycelium-shell-workspace" data-chat-mode="hidden"><main class="mycelium-shell-center">';
 	}
@@ -579,9 +584,9 @@ final class CockpitShell {
 			case 'connections-diagnostics':
 				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'bridges', 'connections_view' => 'diagnostics', self::AREA_QUERY => 'connections' ), $base );
 			case 'activity':
-				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/activity';
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/sessions';
 			case 'settings':
-				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'settings' ), $base ) . '#/diagnostics';
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'settings' ), $base ) . '#/settings';
 			case 'settings-network':
 				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'safety', 'mcp_section' => 'network', self::AREA_QUERY => 'settings' ), $base );
 			case 'settings-license':

@@ -837,6 +837,14 @@ if ( ! function_exists( 'settings_errors' ) ) {
 	}
 }
 
+if ( ! function_exists( 'selected' ) ) {
+	function selected( $selected, $current = true, $echo = true ) {
+		$result = (string) $selected === (string) $current ? ' selected="selected"' : '';
+		if ( $echo ) { echo $result; }
+		return $result;
+	}
+}
+
 if ( ! function_exists( 'checked' ) ) {
 	function checked( $checked, $current = true, $echo = true ) {
 		$result = (string) $checked === (string) $current ? ' checked="checked"' : '';

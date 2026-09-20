@@ -21,13 +21,13 @@
 
     <div class="kl-toolbar">
       <select v-model="store.filters.status" class="kl-filter" aria-label="Filter findings by status" @change="applyFilters">
-        <option value="all">All statuses</option><option value="open">open</option><option value="resolved">resolved</option><option value="deferred">deferred</option><option value="wont_fix">wont_fix</option>
+        <option value="all">All statuses</option><option value="open">Open</option><option value="resolved">Resolved</option><option value="deferred">Deferred</option><option value="wont_fix">Won’t fix</option>
       </select>
       <select v-model="store.filters.category" class="kl-filter" aria-label="Filter findings by category" @change="applyFilters">
         <option value="">All categories</option><option v-for="category in categories" :key="category" :value="category">{{ category }}</option>
       </select>
       <select v-model="store.filters.severity" class="kl-filter" aria-label="Filter findings by severity" @change="applyFilters">
-        <option value="">All severities</option><option value="action_needed">action_needed</option><option value="attention">attention</option><option value="info">info</option>
+        <option value="">All severities</option><option value="action_needed">Action needed</option><option value="attention">Attention</option><option value="info">Info</option>
       </select>
     </div>
 
@@ -50,10 +50,10 @@
             <tr :style="{ opacity: isClosed(finding) ? .65 : 1 }">
               <td @click.stop><input :aria-label="`Select finding ${finding.id}`" type="checkbox" :disabled="mutationPending" :checked="selectedIds.includes(finding.id)" @change="toggleSelect(finding.id)"></td>
               <td><button class="kl-btn kl-btn-sm" :aria-label="`${expandedId === finding.id ? 'Collapse' : 'Expand'} finding ${finding.id}`" :aria-expanded="expandedId === finding.id" @click="toggleExpand(finding.id)">{{ expandedId === finding.id ? '−' : '+' }}</button></td>
-              <td><span class="kl-badge" :class="`badge-${finding.severity || 'info'}`">{{ finding.severity || 'info' }}</span></td>
+              <td><span class="kl-badge" :class="`badge-${finding.severity || 'info'}`">{{ (finding.severity || 'info').replace(/_/g, ' ') }}</span></td>
               <td><span class="kl-badge badge-agent-type">{{ finding.category || 'general' }}</span></td>
               <td>{{ truncate(finding.description, 90) }}</td>
-              <td><span class="kl-badge" :class="`badge-${finding.status || 'open'}`">{{ finding.status || 'open' }}</span></td>
+              <td><span class="kl-badge" :class="`badge-${finding.status || 'open'}`">{{ (finding.status || 'open').replace(/_/g, ' ') }}</span></td>
               <td class="kl-cell-mono">#{{ finding.session_id || '—' }}</td>
               <td class="kl-cell-mono kl-cell-muted">{{ formatDate(finding.created_at) }}</td>
               <td>

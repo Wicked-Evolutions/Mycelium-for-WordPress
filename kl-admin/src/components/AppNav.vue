@@ -31,24 +31,26 @@ const route = useRoute()
 const mountLinks = document.getElementById('abilities-kl-app')?.dataset || {}
 const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
 const isDashboard = computed(() => route.name === 'dashboard')
-const isSettings = computed(() => route.name === 'diagnostics' || (route.name === 'documents' && route.query.record_scope === 'all'))
+const isSettings = computed(() => route.name === 'diagnostics' || (route.name === 'documents' && route.query.record_scope === 'all') || ['settings', 'agent-resources'].includes(route.name) || (route.name === 'document-detail' && ['agent-resources', 'all'].includes(route.query.record_scope)))
 
 const knowledgeItems = [
-  { to: { name: 'documents' }, label: 'Documents', active: (current) => (current.name === 'documents' && !current.query.record_scope) || current.name === 'document-detail' },
-  { to: { name: 'documents', query: { record_scope: 'site' } }, label: 'About this site', active: (current) => current.name === 'documents' && current.query.record_scope === 'site' },
+  { to: { name: 'documents' }, label: 'Documents', active: (current) => ['documents', 'document-detail'].includes(current.name) && !current.query.record_scope },
+  { to: { name: 'documents', query: { record_scope: 'site' } }, label: 'About this site', active: (current) => ['documents', 'document-detail'].includes(current.name) && current.query.record_scope === 'site' },
   { to: { name: 'tags' }, label: 'Tags', active: (current) => current.name === 'tags' },
 ]
 
 const activityItems = [
-  { to: { name: 'sessions' }, label: 'Sessions', active: (current) => current.name === 'sessions' },
+  { to: { name: 'sessions' }, label: 'Work history', active: (current) => current.name === 'sessions' },
   { to: { name: 'observations' }, label: 'Findings', active: (current) => current.name === 'observations' },
-  { to: { name: 'activity', query: { mode: 'activity' } }, label: 'Events', active: (current) => current.name === 'activity' },
+  { to: { name: 'activity', query: { mode: 'activity' } }, label: 'Ability events', active: (current) => current.name === 'activity' },
 ]
 
 const settingsItems = computed(() => [
-  { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
-  { to: { name: 'documents', query: { record_scope: 'all' } }, label: 'All records', active: (current) => current.name === 'documents' && current.query.record_scope === 'all' },
+  { to: { name: 'settings' }, label: 'General', active: (current) => current.name === 'settings' },
   ...(mountLinks.myceliumSettingsNetworkUrl ? [{ href: mountLinks.myceliumSettingsNetworkUrl, label: 'Network', active: () => false }] : []),
+  { to: { name: 'agent-resources' }, label: 'Agent resources', active: (current) => current.name === 'agent-resources' || (current.name === 'document-detail' && current.query.record_scope === 'agent-resources') },
+  { to: { name: 'diagnostics' }, label: 'Diagnostics', active: (current) => current.name === 'diagnostics' },
+  { to: { name: 'documents', query: { record_scope: 'all' } }, label: 'All records', active: (current) => ['documents', 'document-detail'].includes(current.name) && current.query.record_scope === 'all' },
   ...(mountLinks.myceliumSettingsLicenseUrl ? [{ href: mountLinks.myceliumSettingsLicenseUrl, label: 'License', active: () => false }] : []),
 ])
 

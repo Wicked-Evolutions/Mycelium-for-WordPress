@@ -1,52 +1,58 @@
-# Admin design correction: first implementation slice
+# Mycelium admin design correction — founder review candidate
 
-Issue: [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95). This is a reviewable first slice, not completion of the issue or sprint.
+Issue [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95), PR [#96](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/96), development version `0.2.0-dev.8`.
 
-**final result: blocked**
+**Result: ready for founder review.** The previous first slice was incomplete. Native screens, a proper Settings landing and Agent resources are now implemented. This report is not J’s acceptance or a public release.
 
-## Evidence and comparison limits
+## Reference and evidence
 
-- Source visual truth: `docs/design/admin-ui-2026-09-18/prototype.html` and `chat-pinned-desktop.png`, preserved from base commit `6e42fe69d11fd09428a6a2f2604b9c5f2fb102e2`.
-- Source image: 1058 × 1103 pixels. The active preview occupies roughly the upper-left half of the canvas. Its CSS viewport and capture density are not recorded. It shows the course document with pinned Chat.
-- Implementation: disposable WordPress 6.9.4 / PHP 8.2, with this worktree mounted at `http://127.0.0.1:8795`. Desktop browser viewport 1280 × 720; narrow check 390 × 844. Synthetic documents only. The production companion remains hidden; no functional Chat is represented.
-- Implementation screenshot path: unavailable. The supported browser tool returned inline screenshots in the Codex conversation rather than export paths. Desktop Dashboard, full document, metadata, properties/publishing, native screen checks and narrow light/dark states were captured there.
-- Full-view comparison input: the saved reference PNG and actual dark document screenshot were emitted together in one browser-tool result. This supports a structural comparison only: the source is scaled and pinned; the implementation has a wider center and hidden Chat. **These are not equivalent states or normalized captures.**
-- Focused region comparison: no equivalent, normalized crops are available. Typography, badge colors, icon style and exact spacing cannot receive a fidelity pass from the coarse comparison.
-- The interactive reference was blocked by Browser Use URL policy. It was not served through another origin, browser or renderer to bypass that block. Missing reference states remain unverified.
+- Current rendered guide: [published Mycelium prototype](https://mycelium-admin-unified.wickedevolutions.chatgpt.site/), left unchanged. The earlier URL-policy limitation no longer prevents comparison with this published page.
+- Later Knowledge refinements remain authoritative: [Concept 05 source](docs/design/admin-ui-2026-09-18/prototype.html). Compact colored Type/Tags/Status/Source/Updated columns, inline quick views and full metadata/history remain beyond the older published sample.
+- Actual runtime: disposable WordPress 6.9.4, PHP 8.2, MariaDB 11.4, localhost:8795, synthetic documents, sessions, findings and OAuth clients; worktree mounted read-only into WordPress.
+- Parent comparisons: desktop 1280×900; about 692px matched center width using an 868px reference host and 707px actual viewport; light/dark. The reference has a fixed 736px outer iframe, so browser widths alone are not equivalent. Earlier document checks include 390×844 and the collapsed WordPress menu.
+- Screenshots are inline in the Codex task. The browser API returned no image-file paths; no local screenshot files or pixel-diff score are claimed.
 
-## Findings
+## Independent verdicts
 
-- **P1 — Visual acceptance remains unverified.** Same-viewport/theme/state reference captures for Dashboard, document properties/publication and narrow/light states are missing. Obtain usable reference captures or J's explicit review of classified differences before extending the pattern or claiming acceptance.
-- **P2 — The remaining product screens still use their existing layouts.** Abilities, Permissions, MCP Data Protection, AI Connections, Knowledge listing/quick view, Activity and Settings have not received their issue95 visual redesign. Native screens deliberately retain readable paired light colors in both shell appearances. Their compact tables, inspectors and exact contextual navigation remain subsequent work.
-- **P2 — Detailed visual differences are not yet accepted.** The document's hierarchy now follows the reference, but native Dashicons, existing type/status palettes, action styling, and responsive spacing still need the equivalent-state comparison. The source's functional-looking Chat/Ask controls are intentionally absent; the issue explicitly defers functional Chat.
+**Functional preservation: ready for founder review.** Separate Astra/high source review found four regressions and confirmed their correction: consent-age warnings, Exceptions post-save navigation, editable-copy context and reserved width without an inspector. Final source review also checked callback-address projection and focus behavior. Its final client-hover contrast finding is corrected to the readable accent-text token.
 
-## Required fidelity surfaces
+**Visual fidelity: ready for founder review, bounded pass.** A separate Astra/high reviewer with browser access reported no P1/P2 visual, readability, ordering or navigation defects. It viewed these actual states:
 
-| Surface | Evidence / assessment |
+- Abilities: light desktop list; dark Activate Plugin inspector with policy and schemas.
+- Permissions: dark desktop Module defaults.
+- Data Protection: dark desktop and 707px narrow contact rules.
+- Settings General and Network: dark 707px; proxy off, Cloudflare preset.
+- Agent resources: dark 707px Agents list and Concierge full Content/Metadata; light Metadata.
+
+Reference screenshots inspected: Permissions, Abilities/List content inspector, Data Protection, Network and Agent resources. The reviewer found the inline right inspectors readable and usable, with real policy/resource controls fitting the hierarchy. This independent collaboration invocation applied the configured reviewer’s role text because the CLI adapter lacked browser tools; it was not native exact custom-role dispatch. It made no code changes or policy saves and closed only its own tabs.
+
+## Parent interaction checks
+
+| Surface | Observed result |
 |---|---|
-| Fonts and typography | System sans stack; document heading and prose hierarchy translated from the reference. Monospace retained for source/JSON. Exact glyph weight/wrapping is unverified because capture scale and center width differ. |
-| Spacing and layout rhythm | Horizontal shell, compact contextual navigation, two-column Dashboard and plain document article now exist in actual WordPress. WordPress gutters are removed only on resolved Mycelium screens. Desktop/collapsed and narrow controls were exercised. Exact reference rhythm and pinned-state comparison remain outstanding. |
-| Colors and tokens | Neutral dark/light Vue surfaces and restrained accent applied. Corrected white-on-white/dark-on-dark native inheritance. Existing badge palettes still differ from parts of the reference and need explicit visual review. |
-| Image quality and assets | These screens have no photographic assets. Existing WordPress Dashicons are used instead of adding an icon package; this differs from the prototype's Lucide family and is not claimed as pixel fidelity. |
-| Copy and content | Dashboard/AI Connections naming follows J's amendments. Existing APIs supply genuine counts and previews; older actionable findings remain reachable. Synthetic sample values differ in dates, IDs and publication state. Publication copy distinguishes saving a draft from publishing. |
+| Shell / Dashboard | Five WordPress shortcuts; horizontal navigation; Continue working / Recent work / Needs attention / Administration; genuine session/finding records and Agent resources entry. |
+| Abilities | Real Site/MCP states, filters and counts, complete schemas, filtered editor links; desktop/narrow inspectors; Close returns focus. |
+| Permissions | A staged Content Write restriction survives switching from module defaults to refinements; review lists it correctly; discard restores saved state. No browser policy save. |
+| MCP access | Selected two abilities, staged bulk Block MCP, reviewed exactly those changes, discarded them. Conditional-save/error/conflict tests pass. |
+| Protection / Network | Secrets remain always on. Both configurable groups, keyword disclosure, rule filters, custom keywords, exceptions and payment warning remain. Network preview/cancel tested without saving; reset and invalid drafts have executable tests. |
+| Connections | Full-width unselected list; right inspector for real synthetic registered/current/expired clients; requested/granted scopes, expiry caveat and actual callback URI; close/Escape restores focus. |
+| Knowledge | Compact columns, colored types and long title; inline course quick view with content and complete nested metadata including zero/false/null. Full view retains all five sections and edit/property/WordPress actions. Properties drawer and focus return; All records → full document keeps its scoped back destination. |
+| Activity | Work history first; inline session ID, timestamps, model, duration, summary, modified documents and next step. Findings retain filters/actions; execution log retains ability/boundary/combined modes. Empty evidence is honest. |
+| Settings / Resources | Appearance synchronizes with toolbar; Diagnostics is a separate view with retained disclosures; real agents/skills and locked detail/metadata/history. Scalar queries, paging, retry, stale responses and copy context have regression coverage. |
 
-## Iterations and repairs
+Actual WordPress menu-hook/notice checks pass for all six owned slugs, including the hidden Knowledge hook; unauthorized renderers emit no protected output. An older disposable probe assumed the previous parent hook and was corrected before rerunning. The design-network volume did not contain WordPress, so full multisite installation was not tested; its empty temporary volume was removed. Site/network restrictions remain covered by unit suites.
 
-1. Initial browser pass: root Dashboard showed an unmounted placeholder, the hidden Knowledge route returned 403, and the Dashboard missed the intended administration links. Corrected routing/registration and composition; the revised actual Dashboard and document route rendered successfully.
-2. Document pass: inspector heading overlapped WordPress's toolbar and native input styling made dark fields white. Corrected overlay inset and field styles; revised desktop and 390px captures show reachable heading, fields, close and footer controls. Escape restores focus to the invoking button.
-3. Independent review: MCP shortcut lacked adapter assets; dark shell inheritance broke native contrast; recent-only findings obscured older urgent work; explicit legacy Explorer URL selected the wrong renderer. Corrected all four, added mounted six-record and legacy-link regressions, and retested the actual shortcut destinations. Independent follow-up found no remaining actionable findings in those fixes.
+## Deliberate differences and limits
 
-## Interactions tested
+- Real rows, counts, dates and metadata differ from sample data. No fake metrics, consent state or agent runtime.
+- Dashboard/AI Connections follow J’s naming. Settings General exposes the existing appearance preference; Agent resources groups existing agent/skill/config records.
+- WordPress Dashicons avoid another dependency. Later Knowledge badge colors remain. Exact glyph/pixel equivalence is not claimed.
+- Native inspectors use a real desktop right column and stack narrowly. Knowledge quick views stay beneath rows; document properties/publication use the existing drawer.
+- MCP bulk access remains in its guarded editor reached from Explorer; Permissions uses internal defaults/refinements tabs. No new top-level category or parallel save mechanism.
+- Functional Chat remains a later phase. Production says “Chat planned.” Its docking seam and development fixture remain. Browser security policy blocked the local fixture file during final review; no alternate URL/browser workaround was used. Automated layout-state tests pass; a newly rendered Chat-fixture check is not claimed.
 
-- Five WordPress shortcuts; root Dashboard redirect; bare AI Connections → Clients; legacy root Explorer link; correct primary/WordPress selection.
-- Settings → All records and browser Back, retaining correct contextual selection.
-- Library quick view unfolds beneath the row, retains metadata and full/history destinations.
-- Full document Content, Metadata, Revisions, Sessions and Findings; nested zero/false/null values retained.
-- Edit then Cancel preserves content; locked original disables edit/publication and retains Fork.
-- Tags/status drawer opens, closes with Escape and restores focus. Existing tag/status mutation handlers are unchanged; tag/status writes were not exercised in the browser this pass.
-- Publishing sidebar created a synthetic local WordPress draft, post ID 6; updated document displays its existing-post action. No live site publication occurred.
-- Desktop light/dark, WordPress menu expanded/collapsed, narrow document/inspector layout; no horizontal overflow at 390px. Browser error log was empty at the final legacy-route check.
+## Checks and handoff
 
-## Remaining gate
+Full suites on **PHP 8.2 and 8.5** pass: 1,161 unit tests / 5,985 assertions; 1,352 adapter tests / 3,549 assertions. Frontend: 66 passed, zero failed/skipped. Contracts pass; 42 red/green cases behave as expected. Notices, generated-asset reproducibility, PHP/JS syntax and diff checks pass. See [completion evidence](docs/reviews/admin-design-completion-2026-09-20.md).
 
-Compare equivalent source and implementation states, resolve or explicitly accept differences, then propagate the pattern to the remaining issue95 coverage table. Future pinned Chat fixture verification, full live multisite/denied-user checks and final commit-attributed package testing remain for the combined candidate. No merge, founder ZIP, live installation or release is represented by this first pass.
+GitHub Actions is disabled (`enabled:false`); no hosted green run is claimed and that setting was not changed. Exact commit/ZIP hash, deterministic comparison and WordPress MCP/OAuth package-smoke outcome are recorded on PR #96 before handoff. J retains manual upload, live visual/functional acceptance and later publication. Issues #95 and #78 stay open until acceptance.

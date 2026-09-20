@@ -76,7 +76,7 @@ final class SafetyTabTest extends TestCase {
 		try { SafetyTab::handle_save(); $this->fail( 'Expected redirect sentinel.' ); } catch ( RedirectException $e ) { $this->assertStringContainsString( 'mcp_section=network', $e->getMessage() ); $this->assertStringContainsString( 'mycelium_area=settings', $e->getMessage() ); }
 		$_GET = array( 'mcp_section' => 'network', 'safety_result' => 'rejected' );
 		ob_start(); SafetyTab::render(); $html = (string) ob_get_clean();
-		$this->assertStringContainsString( 'name="mcp_proxy_enabled" value="1"  checked="checked"', $html );
+		$this->assertMatchesRegularExpression( '/name="mcp_proxy_enabled"[^>]+checked="checked"/', $html );
 		$this->assertStringNotContainsString( 'Redaction rules', $html );
 	}
 
@@ -87,7 +87,22 @@ final class SafetyTabTest extends TestCase {
 		$_GET = array( 'mcp_section' => 'network', 'safety_result' => 'rejected' );
 		ob_start(); SafetyTab::render(); $html = (string) ob_get_clean();
 		$this->assertStringContainsString( 'name="mcp_proxy_enabled" value="1" ', $html );
-		$this->assertStringNotContainsString( 'name="mcp_proxy_enabled" value="1"  checked="checked"', $html );
+		$this->assertDoesNotMatchRegularExpression( '/name="mcp_proxy_enabled"[^>]+checked="checked"/', $html );
+	}
+
+	public function test_data_protection_uses_compact_rule_and_exception_destinations_without_exposing_network_controls(): void {
+		$_GET = array( 'mcp_protection_view' => 'rules' );
+		ob_start(); SafetyTab::render(); $rules = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Filtering rules', $rules );
+		$this->assertStringContainsString( 'Ability exceptions', $rules );
+		$this->assertStringContainsString( 'Secrets are always filtered', $rules );
+		$this->assertStringNotContainsString( 'Trusted proxy', $rules );
+
+		$_GET = array( 'mcp_protection_view' => 'exceptions' );
+		ob_start(); SafetyTab::render(); $exceptions = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Ability exceptions', $exceptions );
+		$this->assertStringContainsString( 'Add exception', $exceptions );
+		$this->assertStringNotContainsString( 'Redaction rules', $exceptions );
 	}
 
 	/** @dataProvider failed_mutation_provider */
@@ -96,6 +111,30 @@ final class SafetyTabTest extends TestCase {
 		$GLOBALS['wp_test_fail_update_option'][ $option ] = true;
 		$_POST = array_merge( array( 'mcp_safety_nonce' => 'test-nonce' ), $post );
 		try { SafetyTab::handle_save(); $this->fail( 'Expected redirect sentinel.' ); } catch ( RedirectException $e ) { $this->assertStringContainsString( 'safety_result=rejected', $e->getMessage() ); }
+	}
+
+	/** @dataProvider exception_redirect_provider */
+	public function test_exception_outcomes_return_to_the_exception_controls( string $action, bool $reject ): void {
+		$GLOBALS['wp_test_options'][ Repo::OPTION_BUCKET3_EXEMPTIONS ] = 'unset_exemption' === $action ? array( 'demo/read' ) : array();
+		$GLOBALS['wp_test_fail_update_option'][ Repo::OPTION_BUCKET3_EXEMPTIONS ] = $reject;
+		$_POST = array( 'mcp_safety_action' => $action, 'mcp_safety_nonce' => 'test-nonce', 'mcp_ability' => 'demo/read', 'mcp_bucket' => '3' );
+		try { SafetyTab::handle_save(); $this->fail( 'Expected redirect sentinel.' ); } catch ( RedirectException $e ) {
+			$this->assertStringContainsString( 'safety_result=' . ( $reject ? 'rejected' : 'saved' ), $e->getMessage() );
+			parse_str( (string) parse_url( $e->getMessage(), PHP_URL_QUERY ), $_GET );
+			$this->assertSame( 'exceptions', $_GET['mcp_protection_view'] ?? '' );
+		}
+		ob_start(); SafetyTab::render(); $html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'Add exception', $html );
+		$this->assertStringNotContainsString( 'Redaction rules', $html );
+		if ( ( 'set_exemption' === $action && ! $reject ) || ( 'unset_exemption' === $action && $reject ) ) {
+			$this->assertStringContainsString( '<code>demo/read</code>', $html );
+		} else {
+			$this->assertStringNotContainsString( '<code>demo/read</code>', $html );
+		}
+	}
+
+	public static function exception_redirect_provider(): array {
+		return array( 'add' => array( 'set_exemption', false ), 'remove' => array( 'unset_exemption', false ), 'rejected add' => array( 'set_exemption', true ), 'rejected remove' => array( 'unset_exemption', true ) );
 	}
 
 	public static function failed_mutation_provider(): array {

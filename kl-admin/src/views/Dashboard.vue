@@ -33,6 +33,11 @@
             </span>
             <span class="kl-dashboard-action">View</span>
           </router-link>
+          <router-link class="kl-work-row" :to="{ name: 'agent-resources' }">
+            <span class="dashicons dashicons-admin-users kl-work-icon" aria-hidden="true"></span>
+            <span class="kl-work-copy"><strong>Agent resources</strong><small>Review the agents and skills available to support your work.</small></span>
+            <span class="kl-dashboard-action">Inspect</span>
+          </router-link>
         </div>
 
         <div class="kl-dashboard-section">

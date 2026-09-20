@@ -22,7 +22,7 @@ const { api } = await import('../src/api.js')
 const { bulkActionOutcome, useDocumentsStore } = await import('../src/stores/documents.js')
 const { useTagsStore } = await import('../src/stores/tags.js')
 const { documentScope, CREATABLE_DOCUMENT_TYPES } = await import('../src/utils/documentRecords.js')
-const { confirmedPublishResult, revisionChangedBy } = await import('../src/utils/documentDetail.js')
+const { confirmedPublishResult, documentContextQuery, revisionChangedBy } = await import('../src/utils/documentDetail.js')
 const { useSessionsStore } = await import('../src/stores/sessions.js')
 const { useObservationsStore } = await import('../src/stores/observations.js')
 const { useActivityStore } = await import('../src/stores/activity.js')
@@ -750,9 +750,9 @@ test('activity navigation keeps its existing source modes in the activity screen
 	const activity = await readFile(new URL('../src/views/Activity.vue', import.meta.url), 'utf8')
 	const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
 	const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
-	assert.match(nav, /label: 'Sessions'/)
+	assert.match(nav, /label: 'Work history'/)
 	assert.match(nav, /label: 'Findings'/)
-	assert.match(nav, /label: 'Events'/)
+	assert.match(nav, /label: 'Ability events'/)
 	assert.match(activity, /'activity', 'boundary', 'both'/)
   assert.match(sessions, /route\.query\.document_id/)
   assert.match(observations, /route\.query\.document_id/)
@@ -809,7 +809,7 @@ test('Dashboard retains older actionable findings beyond its five recent informa
   Dashboard.render = new Function('Vue', template.code)(Vue)
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: ['dashboard', 'observations', 'documents', 'sessions'].map(name => ({ path: `/${name}`, name, component: Dashboard })),
+    routes: ['dashboard', 'observations', 'documents', 'sessions', 'agent-resources'].map(name => ({ path: `/${name}`, name, component: Dashboard })),
   })
   await router.push('/dashboard')
   const container = { type: 'root', props: {}, children: [], parent: null }
@@ -1190,7 +1190,7 @@ test('document list keeps creation errors in the active dialog, limits site scop
   assert.match(source, /const request = \+\+quickRequest/)
   assert.match(source, /request !== quickRequest \|\| expandedId\.value !== id/)
   assert.match(source, /quickDocument\.content \|\| 'No content\.'/)
-  assert.match(source, /query: \{ tab: 'revisions' \}/)
+  assert.match(source, /detailRoute\(doc.id, 'revisions'\)/)
   assert.match(source, /background: var\(--bg-overlay\)/)
 })
 
@@ -1198,6 +1198,25 @@ test('only confirmed publish responses render success', () => {
   assert.equal(confirmedPublishResult({ post_id: 88 }), true)
   assert.equal(confirmedPublishResult({ error: 'forbidden' }), false)
   assert.equal(confirmedPublishResult(null), false)
+})
+
+test('editable copies retain only the validated resource or record context', async () => {
+  const source = await readFile(new URL('../src/views/DocumentDetail.vue', import.meta.url), 'utf8')
+  for (const query of [
+    ...['agent', 'skill', 'config'].map(resource_type => ({ record_scope: 'agent-resources', resource_type })),
+    { record_scope: 'all' }, { record_scope: 'site' },
+  ]) {
+    const destinations = []
+    const forkDoc = await documentDetailAction(source, 'forkDoc', 'async function removeTag', {
+      route: { params: { id: 12 }, query: { ...query, stale: 'discard-me' } },
+      store: { forkDocument: async id => { assert.equal(id, 12); return { id: 34 } } },
+      router: { push: route => destinations.push(route) }, documentMutation: action => action(), documentContextQuery,
+    })
+    await forkDoc()
+    assert.deepEqual(destinations, [{ name: 'document-detail', params: { id: 34 }, query }])
+  }
+  assert.deepEqual(documentContextQuery({ record_scope: 'agent-resources', resource_type: 'unknown' }), { record_scope: 'agent-resources', resource_type: 'agent' })
+  assert.deepEqual(documentContextQuery({ record_scope: ['all'], resource_type: 'skill' }), {})
 })
 
 test('post-publication refresh preserves the selected history pages and unsaved editor version', async () => {
@@ -1386,4 +1405,56 @@ test('scoped reference-theme controls use readable tokens and resist WordPress f
   assert.match(source, /#abilities-kl-app \.kl-search::placeholder \{ color: var\(--text-muted\); opacity: 1;/)
   assert.match(source, /#abilities-kl-app \.kl-filter \{[\s\S]*background: var\(--bg-raised\);[\s\S]*color: var\(--text-secondary\)/)
 	assert.match(source, /#abilities-kl-app\.light-theme \{[\s\S]*--bg-base:\s+#f5f5f2/)
+})
+
+test('Agent resources uses scalar type queries, ignores late responses, and keeps resource context in full view', async () => {
+  const source = await readFile(new URL('../src/views/AgentResources.vue', import.meta.url), 'utf8')
+  const { descriptor } = parse(source, { filename: 'AgentResources.vue' })
+  const script = compileScript(descriptor, { id: 'resources-navigation-test' })
+  const template = compileTemplate({ source: descriptor.template.content, filename: 'AgentResources.vue', id: 'resources-navigation-test', compilerOptions: { mode: 'function', bindingMetadata: script.bindings } })
+  assert.deepEqual(template.errors, [])
+  const componentSource = script.content
+    .replace(/import\s+\{([^}]+)\}\s+from\s+['"]vue['"]/, 'const {$1} = Vue')
+    .replace(/import\s+\{([^}]+)\}\s+from\s+['"]vue-router['"]/, 'const {$1} = VueRouter')
+    .replace(/import\s+\{\s*api\s*\}\s+from\s+['"][^'"]+['"]/, 'const { api } = dependencies')
+    .replace(/import\s+(Pagination|TypeBadge|StatusBadge)\s+from\s+['"][^'"]+['"]/g, '')
+    .replace('export default', 'return')
+  const requests = []
+  const deps = { api: { getCollection: (endpoint, params) => { const pending = deferred(); requests.push({ endpoint, params, ...pending }); return pending.promise } } }
+  const Blank = defineComponent({ render: () => null })
+  const Pager = defineComponent({ emits: ['update:page'], setup: (_, { emit }) => () => h('button', { onClick: () => emit('update:page', 2) }, 'Next resource page') })
+  const Resources = new Function('Vue', 'VueRouter', 'dependencies', 'Pagination', 'TypeBadge', 'StatusBadge', componentSource)(Vue, VueRouter, deps, Pager, Blank, Blank)
+  Resources.render = new Function('Vue', template.code)(Vue)
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/agent-resources', name: 'agent-resources', component: Resources },
+    { path: '/documents/:id', name: 'document-detail', component: Blank },
+    { path: '/documents', name: 'documents', component: Blank },
+  ] })
+  await router.push('/agent-resources')
+  const container = { type: 'root', props: {}, children: [], parent: null }
+  const app = hostRenderer.createApp(Resources); app.use(router); app.directive('loading', {}); app.mount(container)
+  try {
+    await flushView()
+    assert.equal(requests[0].endpoint, 'documents')
+    assert.equal(requests[0].params.doc_type, 'agent')
+    assert.equal(requests[0].params.status, 'all')
+    await router.push('/agent-resources?type=skill'); await flushView()
+    assert.equal(requests[1].params.doc_type, 'skill')
+    requests[1].resolve({ items: [{ id: 12, title: 'Editing guide', doc_type: 'skill', status: 'active' }], total: 11 })
+    await flushView()
+    requests[0].resolve({ items: [{ id: 1, title: 'Stale agent' }], total: 1 }); await flushView()
+    assert.match(hostText(container), /Editing guide/)
+    assert.doesNotMatch(hostText(container), /Stale agent/)
+    const full = hostNodes(container, node => node.type === 'a' && hostText(node) === 'Editing guide')[0]
+    assert.equal(full.props.href, '/documents/12?record_scope=agent-resources&resource_type=skill')
+    clickHostNode(hostNodes(container, node => node.type === 'button' && hostText(node) === 'Next resource page')[0]); await flushView()
+    assert.equal(requests[2].params.page, 2)
+    requests[2].reject(new Error('Resource connection failed')); await flushView()
+    assert.match(hostText(container), /Resource connection failed/)
+    assert.doesNotMatch(hostText(container), /Editing guide/)
+    clickHostNode(hostNodes(container, node => node.type === 'button' && hostText(node) === 'Retry')[0]); await flushView()
+    assert.equal(requests[3].params.page, 2)
+    requests[3].resolve({ items: [], total: 0 }); await flushView()
+    assert.match(hostText(container), /No skills match this view/)
+  } finally { app.unmount() }
 })

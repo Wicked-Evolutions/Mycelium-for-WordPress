@@ -4,7 +4,7 @@
       <!-- Detail Header -->
       <div class="kl-detail-header">
         <div class="kl-reader-breadcrumb">
-          <RouterLink class="kl-back" to="/documents"><span class="dashicons dashicons-arrow-left-alt2" aria-hidden="true"></span> Back to documents</RouterLink>
+          <RouterLink class="kl-back" :to="backRoute"><span class="dashicons dashicons-arrow-left-alt2" aria-hidden="true"></span> {{ backLabel }}</RouterLink>
           <span>Full document</span>
         </div>
         <TypeBadge :type="doc.doc_type" />
@@ -333,10 +333,16 @@ import TypeBadge from '../components/TypeBadge.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TagChip from '../components/TagChip.vue'
 import Pagination from '../components/Pagination.vue'
-import { confirmedPublishResult, revisionChangedBy } from '../utils/documentDetail.js'
+import { confirmedPublishResult, documentContextQuery, revisionChangedBy } from '../utils/documentDetail.js'
 
 const route = useRoute()
 const router = useRouter()
+const backRoute = computed(() => {
+  if (route.query.record_scope === 'agent-resources') return { name: 'agent-resources', query: { type: ['agent', 'skill', 'config'].includes(route.query.resource_type) ? route.query.resource_type : 'agent' } }
+  if (['all', 'site'].includes(route.query.record_scope)) return { name: 'documents', query: { record_scope: route.query.record_scope } }
+  return { name: 'documents' }
+})
+const backLabel = computed(() => route.query.record_scope === 'agent-resources' ? 'Back to agent resources' : route.query.record_scope === 'all' ? 'Back to all records' : route.query.record_scope === 'site' ? 'Back to about this site' : 'Back to documents')
 const store = useDocumentsStore()
 const tagsStore = useTagsStore()
 
@@ -484,7 +490,7 @@ function cancelContentEdit() {
 async function forkDoc() {
   const forked = await documentMutation(() => store.forkDocument(route.params.id))
   if (forked?.id) {
-    router.push(`/documents/${forked.id}`)
+    router.push({ name: 'document-detail', params: { id: forked.id }, query: documentContextQuery(route.query) })
   }
 }
 

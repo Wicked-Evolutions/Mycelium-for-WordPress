@@ -33,6 +33,7 @@ function applyTheme(val) {
 
 function primaryAreaForRoute(current) {
   if (current.name === 'dashboard') return 'overview'
+  if (['settings', 'agent-resources'].includes(current.name) || (current.name === 'document-detail' && ['agent-resources', 'all'].includes(current.query.record_scope))) return 'settings'
   if (current.name === 'diagnostics' || (current.name === 'documents' && current.query.record_scope === 'all')) return 'settings'
   if (current.name === 'activity') return 'activity'
   if (current.name === 'sessions' || current.name === 'observations') return 'activity'
@@ -131,11 +132,11 @@ onMounted(() => {
   /* Layout */
   --sidebar-width:   220px;
   --topbar-height:   52px;
-  --content-pad:     24px;
+  --content-pad:     26px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --radius-sm:  4px;
-  --radius-md:  6px;
+  --radius-md:  7px;
   --radius-lg:  10px;
 
   /* Reset within our app scope */
@@ -156,6 +157,9 @@ onMounted(() => {
 
 #abilities-kl-app a { color: var(--accent-text); text-decoration: none; transition: opacity .15s; }
 #abilities-kl-app a:hover { opacity: .8; }
+#abilities-kl-app h1, #abilities-kl-app h2, #abilities-kl-app h3, #abilities-kl-app h4 { color: var(--text-primary); }
+#abilities-kl-app .el-loading-mask { background-color: var(--bg-base); opacity: .85; }
+#abilities-kl-app .el-loading-spinner .path { stroke: var(--accent-text); }
 
 /* ── Shell Layout ── */
 .kl-shell {
@@ -183,16 +187,16 @@ onMounted(() => {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 18px;
 }
 
 #abilities-kl-app .kl-context-nav-item {
   display: flex;
   align-items: center;
   border-bottom: 2px solid transparent;
-  padding: 11px 9px 9px;
+  padding: 11px 0 9px;
   font-family: var(--font-display);
-  font-size: .8125rem;
+  font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
   transition: color .15s, background .15s, border-color .15s;
@@ -213,7 +217,7 @@ onMounted(() => {
 
 .kl-context-nav-item:focus-visible,
 .kl-theme-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 
@@ -227,8 +231,8 @@ onMounted(() => {
 
 /* ── Page Header Bar ── */
 .kl-page-header {
-  padding: 22px var(--content-pad) 16px;
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 26px var(--content-pad) 20px;
+  border-bottom: 0;
   display: flex;
   align-items: center;
   gap: 16px;
@@ -242,6 +246,7 @@ onMounted(() => {
   color: var(--text-primary);
   letter-spacing: -.04em;
 }
+.kl-page-subtitle { color: var(--text-muted); font-size: 12px; margin: 7px 0 0; }
 
 /* ── View Body ── */
 .kl-view-body {
@@ -344,10 +349,10 @@ onMounted(() => {
   --text-primary:   #252922;
   --text-secondary: #4f574d;
   --text-muted:     #697064;
-  --accent:         #8B6914;
-  --accent-dim:     rgba(139,105,20,0.10);
-  --accent-glow:    rgba(139,105,20,0.06);
-  --accent-text:    #7A5C10;
+  --accent:         #ffee58;
+  --accent-dim:     #fff8c7;
+  --accent-glow:    rgba(255,238,88,0.06);
+  --accent-text:    #514a00;
   --type-skill:#1A7A6E; --type-agent:#BF5A30; --type-knowledge:#1A6E9A; --type-course:#2E7D32;
   --type-config:#7B1FA2; --type-diagnostic:#9A7B00; --type-boot:#C62828; --type-essence:#AD1457;
   --type-template:#546E7A; --type-site-identity:#5E35B1; --type-site-state:#3949AB; --type-capabilities:#0277BD;
@@ -361,7 +366,7 @@ onMounted(() => {
 #abilities-kl-app.light-theme .kl-field-select {
   background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='rgba(50,44,36,0.45)' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
 }
-#abilities-kl-app.light-theme .kl-btn-primary { color: #fff; }
+#abilities-kl-app.light-theme .kl-btn-primary { color: #252922; }
 #abilities-kl-app.light-theme .kl-publish-sidebar { box-shadow: -8px 0 32px rgba(0,0,0,.1); }
 
 /* Theme transition */
@@ -378,12 +383,12 @@ onMounted(() => {
 
 /* ── Toolbar ── */
 .kl-toolbar {
-  padding: 16px var(--content-pad);
+  padding: 0 var(--content-pad) 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 0;
 }
 #abilities-kl-app .kl-search {
   background: var(--bg-raised);
@@ -391,8 +396,8 @@ onMounted(() => {
   color: var(--text-primary);
   padding: 7px 12px;
   border-radius: var(--radius-md);
-  font-family: var(--font-mono);
-  font-size: .8125rem;
+  font-family: var(--font-body);
+  font-size: 12px;
   width: 240px;
   outline: none;
   transition: border-color .2s;
@@ -407,8 +412,8 @@ onMounted(() => {
   padding: 7px 12px;
   border-radius: var(--radius-md);
   font-family: var(--font-display);
-  font-size: .8125rem;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
@@ -428,8 +433,8 @@ onMounted(() => {
   padding: 7px 14px;
   border-radius: var(--radius-md);
   font-family: var(--font-display);
-  font-size: .8125rem;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
   transition: all .15s;
@@ -478,10 +483,10 @@ table.kl-table {
 }
 table.kl-table thead th {
   font-family: var(--font-display);
-  font-size: .6875rem;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text-muted);
   padding: 10px 12px;
   text-align: left;
@@ -500,7 +505,7 @@ table.kl-table tbody tr:hover { background: var(--bg-hover); }
 table.kl-table tbody td {
   padding: 10px 12px;
   color: var(--text-secondary);
-  font-size: .875rem;
+  font-size: 13px;
   vertical-align: middle;
   line-height: 1.45;
 }

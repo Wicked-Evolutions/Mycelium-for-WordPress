@@ -20,7 +20,7 @@ function control(dataset = {}) {
   }
 }
 
-function harness({ scope = 'installation-a-network-0-user-7', action = 'https://example.test/wp-admin/admin-post.php', storage = new Map() } = {}) {
+function harness({ scope = 'installation-a-network-0-user-7', action = 'https://example.test/wp-admin/admin-post.php', storage = new Map(), narrow = false } = {}) {
   const module = control({ myceliumModule: 'content', myceliumOperation: 'read', myceliumBefore: '1' })
   const payload = control()
   const review = control()
@@ -35,6 +35,20 @@ function harness({ scope = 'installation-a-network-0-user-7', action = 'https://
   const save = control()
   dialog.contains = (target) => [dialog, cancel, discard, save].includes(target)
   const children = []
+	const inspector = {
+		hidden: true,
+		focused: false,
+		scrolled: false,
+		focus() { this.focused = true },
+		scrollIntoView() { this.scrolled = true },
+	}
+	const workspace = {
+		listeners: {},
+		classList: { active: false, add() { this.active = true }, remove() { this.active = false } },
+		addEventListener(type, callback) { this.listeners[type] = callback },
+		querySelectorAll(selector) { return selector === '[data-mycelium-inspector]' ? [inspector] : [] },
+		querySelector(selector) { return selector === '[data-mycelium-inspector]:not([hidden])' && !inspector.hidden ? inspector : null },
+	}
   const form = {
     // A native form can have this property clobbered by its hidden action input.
     action: { name: 'action', value: 'mycelium_save_permission_changes' },
@@ -66,7 +80,8 @@ function harness({ scope = 'installation-a-network-0-user-7', action = 'https://
   const document = {
     listeners: {},
     addEventListener(type, callback) { this.listeners[type] = callback },
-    querySelectorAll: (selector) => selector === '[data-mycelium-permission-form]' ? [form] : [],
+    querySelectorAll: (selector) => selector === '[data-mycelium-permission-form]' ? [form] : selector === '[data-mycelium-ability-workspace]' ? [workspace] : [],
+		getElementById: (id) => id === 'ability-inspector' ? inspector : null,
     createElement: () => ({ textContent: '', children: [], appendChild(child) { this.children.push(child) } }),
   }
   const requests = []
@@ -79,6 +94,7 @@ function harness({ scope = 'installation-a-network-0-user-7', action = 'https://
     },
     FormData: class { constructor(value) { this.form = value } },
     URL,
+		matchMedia: () => ({ matches: narrow }),
     location: {
       href: 'https://example.test/wp-admin/admin.php?page=mycelium',
       assign: (url) => { window.location.assigned = url },
@@ -89,7 +105,7 @@ function harness({ scope = 'installation-a-network-0-user-7', action = 'https://
 
   vm.runInNewContext(source, { window, document })
   return {
-    document, form, module, payload, review, dialog, list, cancel, discard, save, storage, requests,
+    document, form, module, payload, review, dialog, list, cancel, discard, save, storage, requests, workspace, inspector,
     setFetch: (value) => { fetchImpl = value },
     change: () => form.listeners.change({ target: module }),
     reviewChanges: () => review.listeners.click(event()),
@@ -111,6 +127,42 @@ test('permission drafts are isolated by the server-provided installation, networ
   assert.match(first.payload.value, /"read":"0"/)
   assert.equal(storage.has('mycelium-ability-permission-draft:installation-a-network-0-user-7'), true)
   assert.equal(storage.has('mycelium-ability-permission-draft'), false)
+})
+
+test('ability inspector opens beside the table, closes on Escape, and restores opener focus', () => {
+  const page = harness()
+  let openerFocused = false
+  const opener = {
+    matches: (selector) => selector === '[data-mycelium-inspect]',
+    getAttribute: (name) => name === 'aria-controls' ? 'ability-inspector' : null,
+    focus: () => { openerFocused = true },
+  }
+
+  page.workspace.listeners.click({ target: opener })
+  assert.equal(page.inspector.hidden, false)
+  assert.equal(page.inspector.focused, true)
+  assert.equal(page.workspace.classList.active, true)
+
+  const escape = event()
+  escape.key = 'Escape'
+  page.workspace.listeners.keydown(escape)
+  assert.equal(escape.defaultPrevented, true)
+  assert.equal(page.inspector.hidden, true)
+  assert.equal(page.workspace.classList.active, false)
+  assert.equal(openerFocused, true)
+})
+
+test('a narrow one-column explorer scrolls the selected inspector into view', () => {
+  const page = harness({ narrow: true })
+  const opener = {
+    matches: (selector) => selector === '[data-mycelium-inspect]',
+    getAttribute: () => 'ability-inspector',
+    focus() {},
+  }
+
+  page.workspace.listeners.click({ target: opener })
+
+  assert.equal(page.inspector.scrolled, true)
 })
 
 test('permission saving uses the attribute endpoint when a hidden action input clobbers form.action', async () => {

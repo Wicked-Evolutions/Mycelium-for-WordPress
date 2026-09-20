@@ -116,5 +116,44 @@
 		update();
 	}
 
+	function initializeInspector( workspace ) {
+		let opener = null;
+		function close( panel ) {
+			if ( ! panel ) { return; }
+			panel.hidden = true;
+			workspace.classList.remove( 'mycelium-inspector-open' );
+			if ( opener && typeof opener.focus === 'function' ) { opener.focus(); }
+			opener = null;
+		}
+		workspace.addEventListener( 'click', ( event ) => {
+			const target = event.target;
+			if ( target && target.matches && target.matches( '[data-mycelium-inspect]' ) ) {
+				const id = target.getAttribute( 'aria-controls' );
+				const panel = id ? document.getElementById( id ) : null;
+				if ( ! panel ) { return; }
+				workspace.querySelectorAll( '[data-mycelium-inspector]' ).forEach( ( candidate ) => { candidate.hidden = true; } );
+				opener = target;
+				panel.hidden = false;
+				workspace.classList.add( 'mycelium-inspector-open' );
+				if ( typeof panel.focus === 'function' ) { panel.focus( { preventScroll: true } ); }
+				// When the grid has collapsed to one column, bring the selected
+				// inspector into the reading order instead of leaving it below rows.
+				if ( window.matchMedia && window.matchMedia( '(max-width: 900px)' ).matches && typeof panel.scrollIntoView === 'function' ) {
+					panel.scrollIntoView( { block: 'start', behavior: 'smooth' } );
+				}
+			}
+			if ( target && target.matches && target.matches( '[data-mycelium-inspector-close]' ) ) {
+				close( target.closest( '[data-mycelium-inspector]' ) );
+			}
+		} );
+		workspace.addEventListener( 'keydown', ( event ) => {
+			if ( event.key === 'Escape' ) {
+				const panel = workspace.querySelector( '[data-mycelium-inspector]:not([hidden])' );
+				if ( panel ) { event.preventDefault(); close( panel ); }
+			}
+		} );
+	}
+
 	document.querySelectorAll( '[data-mycelium-permission-form]' ).forEach( initialize );
+	document.querySelectorAll( '[data-mycelium-ability-workspace]' ).forEach( initializeInspector );
 }( window, document ) );
