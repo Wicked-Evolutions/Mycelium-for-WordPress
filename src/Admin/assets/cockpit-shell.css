@@ -35,6 +35,15 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	--mycelium-shell-active-bg: #fff8c7;
 }
 
+/* Theme native feedback while retaining WordPress's colored status border. */
+.mycelium-admin-shell .notice {
+	background: var(--mycelium-shell-surface);
+	border-block-color: var(--mycelium-shell-line);
+	border-inline-end-color: var(--mycelium-shell-line);
+	box-shadow: none;
+	color: var(--mycelium-shell-active);
+}
+
 .mycelium-admin-shell .mycelium-shell-header {
 	align-items: center;
 	background: var(--mycelium-shell-surface);
