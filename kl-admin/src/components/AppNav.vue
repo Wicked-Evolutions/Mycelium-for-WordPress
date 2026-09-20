@@ -1,5 +1,5 @@
 <template>
-  <nav v-if="navItems.length" class="kl-context-nav" :aria-label="navigationLabel">
+  <nav v-if="navItems.length" ref="contextNavigation" class="kl-context-nav" :aria-label="navigationLabel">
     <div class="kl-context-nav-links">
       <template v-for="item in navItems" :key="item.label">
         <a
@@ -24,10 +24,11 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 
 const route = useRoute()
+const contextNavigation = ref(null)
 const mountLinks = document.getElementById('abilities-kl-app')?.dataset || {}
 const isActivity = computed(() => ['activity', 'sessions', 'observations'].includes(route.name))
 const isDashboard = computed(() => route.name === 'dashboard')
@@ -70,4 +71,28 @@ const navigationLabel = computed(() => {
 function isActive(item) {
   return item.active(route)
 }
+
+let contextNavigationObserver = null
+
+function updateContextNavigationHeight() {
+  const shell = document.getElementById('abilities-kl-app')?.closest('.mycelium-admin-shell')
+  if (!shell) return
+  const height = contextNavigation.value ? Math.ceil(contextNavigation.value.getBoundingClientRect().height) : 0
+  shell.style.setProperty('--mycelium-shell-context-height', `${height}px`)
+}
+
+function observeContextNavigation() {
+  contextNavigationObserver?.disconnect()
+  contextNavigationObserver = null
+
+  if (contextNavigation.value && 'ResizeObserver' in window) {
+    contextNavigationObserver = new window.ResizeObserver(updateContextNavigationHeight)
+    contextNavigationObserver.observe(contextNavigation.value)
+  }
+  updateContextNavigationHeight()
+}
+
+watch(contextNavigation, observeContextNavigation, { flush: 'post' })
+onMounted(observeContextNavigation)
+onBeforeUnmount(() => contextNavigationObserver?.disconnect())
 </script>

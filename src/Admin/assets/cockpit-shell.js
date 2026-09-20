@@ -30,9 +30,38 @@
 		}
 	}
 
+	function initializeStickyNavigation( root ) {
+		const header = root.querySelector( '.mycelium-shell-header' );
+		const contextNavigation = root.querySelector( '.mycelium-ability-subnav' );
+		if ( ! header ) {
+			return;
+		}
+
+		const measure = () => {
+			root.style.setProperty( '--mycelium-shell-header-height', `${ Math.ceil( header.getBoundingClientRect().height ) }px` );
+			// Vue owns its contextual row's height across route changes.
+			if ( contextNavigation ) {
+				root.style.setProperty( '--mycelium-shell-context-height', `${ Math.ceil( contextNavigation.getBoundingClientRect().height ) }px` );
+			}
+		};
+
+		measure();
+		if ( 'ResizeObserver' in window ) {
+			const observer = new window.ResizeObserver( measure );
+			observer.observe( header );
+			if ( contextNavigation ) {
+				observer.observe( contextNavigation );
+			}
+			return;
+		}
+
+		window.addEventListener( 'resize', measure );
+	}
+
 	function initialize() {
 		document.querySelectorAll( '.mycelium-admin-shell' ).forEach( ( root ) => {
 			apply( root, read() );
+			initializeStickyNavigation( root );
 			const mount = root.querySelector ? root.querySelector( '[data-mycelium-default-dashboard="true"]' ) : null;
 			if ( mount && window.location && ! window.location.hash ) {
 				window.location.hash = '/dashboard';

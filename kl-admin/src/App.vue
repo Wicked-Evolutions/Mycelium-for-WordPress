@@ -179,7 +179,9 @@ onMounted(() => {
   justify-content: space-between;
   min-height: 42px;
   padding: 0 var(--content-pad);
-  position: static;
+  position: sticky;
+  top: var(--mycelium-shell-sticky-stack);
+  z-index: 25;
 }
 
 .kl-context-nav-links,
@@ -1022,11 +1024,5 @@ table.kl-table .col-check input[type="checkbox"] {
   .kl-stats-grid { grid-template-columns: 1fr; }
 }
 
-/* A wrapping contextual nav has no stable height. Keep narrow headers in flow. */
-@media (max-width: 960px) {
-  .kl-context-nav,
-  .kl-page-header {
-    position: static;
-  }
-}
+/* The shell measures a wrapping contextual row, so it remains sticky at every width. */
 </style>

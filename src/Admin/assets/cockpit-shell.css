@@ -16,6 +16,13 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	--mycelium-shell-accent-text: #ffee58;
 	--mycelium-shell-active-bg: #33311b;
 	--mycelium-shell-chat-width: 320px;
+	/* The header and contextual navigation can wrap, so their measured heights
+	 * keep each sticky layer and in-page focus targets clear of the next. */
+	--mycelium-shell-sticky-top: 32px;
+	--mycelium-shell-header-height: 54px;
+	--mycelium-shell-context-height: 0px;
+	--mycelium-shell-sticky-stack: calc(var(--mycelium-shell-sticky-top) + var(--mycelium-shell-header-height));
+	--mycelium-shell-focus-offset: calc(var(--mycelium-shell-sticky-stack) + var(--mycelium-shell-context-height) + 16px);
 	container-type: inline-size;
 	margin: 0;
 	max-width: none;
@@ -54,6 +61,23 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	gap: 6px 14px;
 	min-height: 54px;
 	padding: 0 16px;
+	position: sticky;
+	top: var(--mycelium-shell-sticky-top);
+	z-index: 30;
+}
+
+/* WordPress enlarges its fixed toolbar at this breakpoint, then makes it
+ * absolute on phones, where it scrolls away with the document. */
+@media screen and (max-width: 782px) {
+	.mycelium-admin-shell { --mycelium-shell-sticky-top: 46px; }
+}
+
+@media screen and (max-width: 600px) {
+	.mycelium-admin-shell { --mycelium-shell-sticky-top: 0px; }
+}
+
+.mycelium-admin-shell :is([id], :target, :focus) {
+	scroll-margin-block-start: var(--mycelium-shell-focus-offset);
 }
 
 .mycelium-admin-shell .mycelium-pagination {

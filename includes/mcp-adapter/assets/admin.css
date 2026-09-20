@@ -384,7 +384,7 @@
 .mycelium-admin-shell .wp-mcp-connection-layout > .wp-mcp-bridges-table { grid-column: 1; }
 .mycelium-admin-shell .wp-mcp-connection-layout > .wp-mcp-adapter-hint { grid-column: 1; }
 .mycelium-admin-shell .wp-mcp-bridges-warning { color: var(--mycelium-shell-accent-text); font-size: 12px; margin-left: 0; cursor: auto; }
-.mycelium-admin-shell .wp-mcp-client-inspector { grid-column: 2; grid-row: 1 / span 2; max-height: calc(100vh - 120px); overflow: auto; padding: 18px; position: sticky; top: 18px; }
+.mycelium-admin-shell .wp-mcp-client-inspector { grid-column: 2; grid-row: 1 / span 2; box-sizing: border-box; max-height: calc(100vh - var(--mycelium-shell-focus-offset) - 16px); overflow: auto; padding: 18px; position: sticky; top: var(--mycelium-shell-focus-offset); }
 .mycelium-admin-shell .wp-mcp-client-inspector header { align-items: start; display: flex; justify-content: space-between; gap: 10px; }
 .mycelium-admin-shell .wp-mcp-client-inspector h2 { font-size: 18px; font-weight: 500; margin: 3px 0 0; }
 .mycelium-admin-shell .wp-mcp-client-inspector h3 { border-top: 1px solid var(--mycelium-shell-line, #dcdcde); font-size: 12px; margin: 16px 0 7px; padding-top: 15px; }

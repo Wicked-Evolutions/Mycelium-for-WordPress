@@ -1339,7 +1339,7 @@ test('shared shell follows Knowledge hash history and uses the shared selected-t
 
 test('shared shell helper restores the saved native theme and selects a safe narrow fixture mode', async () => {
   const helper = await readFile(new URL('../../src/Admin/assets/cockpit-shell.js', import.meta.url), 'utf8')
-  const root = { dataset: {} }
+  const root = { dataset: {}, querySelector: () => null }
   const storage = new Map([['abilities-kl-theme', 'light']])
   const window = {
     localStorage: {
