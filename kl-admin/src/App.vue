@@ -1,6 +1,6 @@
 <template>
   <div class="kl-shell">
-    <AppNav :theme="theme" @toggle-theme="toggleTheme" />
+    <AppNav />
     <main class="kl-main">
       <router-view />
     </main>
@@ -16,10 +16,6 @@ const STORAGE_KEY = 'abilities-kl-theme'
 const shellTheme = window.MyceliumAdminShellTheme
 const theme = ref(shellTheme?.read() || localStorage.getItem(STORAGE_KEY) || 'dark')
 const route = useRoute()
-
-function toggleTheme() {
-  theme.value = theme.value === 'dark' ? 'light' : 'dark'
-}
 
 function applyTheme(val) {
   const el = document.getElementById('abilities-kl-app')
@@ -37,7 +33,8 @@ function applyTheme(val) {
 
 function primaryAreaForRoute(current) {
   if (current.name === 'dashboard') return 'overview'
-  if (current.name === 'diagnostics') return 'settings'
+  if (['settings', 'agent-resources'].includes(current.name) || (current.name === 'document-detail' && ['agent-resources', 'all'].includes(current.query.record_scope))) return 'settings'
+  if (current.name === 'diagnostics' || (current.name === 'documents' && current.query.record_scope === 'all')) return 'settings'
   if (current.name === 'activity') return 'activity'
   if (current.name === 'sessions' || current.name === 'observations') return 'activity'
   return 'knowledge'
@@ -55,10 +52,18 @@ function applyPrimaryArea(current) {
       link.removeAttribute('aria-current')
     }
   })
+  // WordPress cannot see hash navigation; keep its Dashboard shortcut honest.
+  const dashboardShortcut = document.querySelector('#toplevel_page_mycelium .wp-submenu a[href="admin.php?page=mycelium"]')
+  if (dashboardShortcut) {
+    dashboardShortcut.classList.toggle('current', area === 'overview')
+    dashboardShortcut.parentElement.classList.toggle('current', area === 'overview')
+    if (area === 'overview') dashboardShortcut.setAttribute('aria-current', 'page')
+    else dashboardShortcut.removeAttribute('aria-current')
+  }
 }
 
 watch(theme, applyTheme)
-watch(() => route.name, () => applyPrimaryArea(route))
+watch(() => route.fullPath, () => applyPrimaryArea(route))
 onMounted(() => {
   applyTheme(theme.value)
   applyPrimaryArea(route)
@@ -69,19 +74,19 @@ onMounted(() => {
 /* ── Scope all KL styles under #abilities-kl-app to avoid WP admin conflicts ── */
 #abilities-kl-app {
   /* Tokens */
-  --bg-base:       #111111;
-  --bg-surface:    #161618;
-  --bg-raised:     #1c1c20;
-  --bg-overlay:    #242428;
-  --bg-hover:      #2a2a30;
+  --bg-base:       #111213;
+  --bg-surface:    #18191b;
+  --bg-raised:     #202225;
+  --bg-overlay:    #25282b;
+  --bg-hover:      #25282b;
 
-  --border-subtle:  rgba(255,255,255,0.06);
-  --border-default: rgba(255,255,255,0.10);
-  --border-strong:  rgba(255,255,255,0.18);
+  --border-subtle:  #303337;
+  --border-default: #303337;
+  --border-strong:  #4a4e52;
 
-  --text-primary:   rgba(224,221,213,0.87);
-  --text-secondary: rgba(224,221,213,0.65);
-  --text-muted:     rgba(224,221,213,0.52);
+  --text-primary:   #e7e8df;
+  --text-secondary: #c8ccc4;
+  --text-muted:     #a0a69b;
 
   --accent:         #FFEE58;
   --accent-dim:     rgba(255,238,88,0.10);
@@ -127,11 +132,11 @@ onMounted(() => {
   /* Layout */
   --sidebar-width:   220px;
   --topbar-height:   52px;
-  --content-pad:     28px;
+  --content-pad:     26px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --radius-sm:  4px;
-  --radius-md:  6px;
+  --radius-md:  7px;
   --radius-lg:  10px;
 
   /* Reset within our app scope */
@@ -141,7 +146,7 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+  min-height: 0;
   margin: 0;
   padding: 0;
 }
@@ -152,10 +157,16 @@ onMounted(() => {
 
 #abilities-kl-app a { color: var(--accent-text); text-decoration: none; transition: opacity .15s; }
 #abilities-kl-app a:hover { opacity: .8; }
+#abilities-kl-app h1, #abilities-kl-app h2, #abilities-kl-app h3, #abilities-kl-app h4 { color: var(--text-primary); }
+#abilities-kl-app .el-loading-mask { background-color: var(--bg-base); opacity: .85; }
+#abilities-kl-app .el-loading-spinner .path { stroke: var(--accent-text); }
 
 /* ── Shell Layout ── */
 .kl-shell {
-  min-height: 100vh;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: inherit;
 }
 
 /* ── Knowledge contextual navigation ── */
@@ -166,11 +177,9 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   justify-content: space-between;
-  min-height: 48px;
+  min-height: 42px;
   padding: 0 var(--content-pad);
-  position: sticky;
-  top: 32px;
-  z-index: 40;
+  position: static;
 }
 
 .kl-context-nav-links,
@@ -178,29 +187,29 @@ onMounted(() => {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 18px;
 }
 
-.kl-context-nav-item {
+#abilities-kl-app .kl-context-nav-item {
   display: flex;
   align-items: center;
   border-bottom: 2px solid transparent;
-  padding: 14px 10px 12px;
+  padding: 11px 0 9px;
   font-family: var(--font-display);
-  font-size: .8125rem;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--text-secondary);
   transition: color .15s, background .15s, border-color .15s;
   text-decoration: none;
 }
 
-.kl-context-nav-item:hover {
+#abilities-kl-app .kl-context-nav-item:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
   opacity: 1;
 }
 
-.kl-context-nav-item[aria-current="page"] {
+#abilities-kl-app .kl-context-nav-item[aria-current="page"] {
   border-bottom-color: var(--accent);
   color: var(--text-primary);
   opacity: 1;
@@ -208,7 +217,7 @@ onMounted(() => {
 
 .kl-context-nav-item:focus-visible,
 .kl-theme-btn:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
 
@@ -222,27 +231,26 @@ onMounted(() => {
 
 /* ── Page Header Bar ── */
 .kl-page-header {
-  padding: 20px var(--content-pad);
-  border-bottom: 1px solid var(--border-subtle);
+  padding: 26px var(--content-pad) 20px;
+  border-bottom: 0;
   display: flex;
   align-items: center;
   gap: 16px;
-  background: var(--bg-surface);
-  position: sticky;
-  top: 80px; /* below the WP bar and Knowledge contextual navigation */
-  z-index: 30;
+  background: transparent;
+  position: static;
 }
 .kl-page-title {
   font-family: var(--font-display);
-  font-size: 1.25rem;
-  font-weight: 800;
+  font-size: 1.5625rem;
+  font-weight: 500;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -.04em;
 }
+.kl-page-subtitle { color: var(--text-muted); font-size: 12px; margin: 7px 0 0; }
 
 /* ── View Body ── */
 .kl-view-body {
-  padding: var(--content-pad);
+  padding: 0 var(--content-pad) var(--content-pad);
   flex: 1;
 }
 
@@ -330,21 +338,21 @@ onMounted(() => {
 
 /* ── Light Theme Overrides ── */
 #abilities-kl-app.light-theme {
-  --bg-base:       #F2EFE9;
-  --bg-surface:    #EAE6DF;
-  --bg-raised:     #E2DDD5;
-  --bg-overlay:    #D8D3C9;
-  --bg-hover:      #D0CAC0;
-  --border-subtle:  rgba(50,44,36,0.08);
-  --border-default: rgba(50,44,36,0.14);
-  --border-strong:  rgba(50,44,36,0.24);
-  --text-primary:   #1C1915;
-  --text-secondary: #2E2A24;
-  --text-muted:     #7A7268;
-  --accent:         #8B6914;
-  --accent-dim:     rgba(139,105,20,0.10);
-  --accent-glow:    rgba(139,105,20,0.06);
-  --accent-text:    #7A5C10;
+  --bg-base:       #f5f5f2;
+  --bg-surface:    #ffffff;
+  --bg-raised:     #f0f1ed;
+  --bg-overlay:    #ebede7;
+  --bg-hover:      #ebede7;
+  --border-subtle:  #dfe2d9;
+  --border-default: #dfe2d9;
+  --border-strong:  #c4c9bf;
+  --text-primary:   #252922;
+  --text-secondary: #4f574d;
+  --text-muted:     #697064;
+  --accent:         #ffee58;
+  --accent-dim:     #fff8c7;
+  --accent-glow:    rgba(255,238,88,0.06);
+  --accent-text:    #514a00;
   --type-skill:#1A7A6E; --type-agent:#BF5A30; --type-knowledge:#1A6E9A; --type-course:#2E7D32;
   --type-config:#7B1FA2; --type-diagnostic:#9A7B00; --type-boot:#C62828; --type-essence:#AD1457;
   --type-template:#546E7A; --type-site-identity:#5E35B1; --type-site-state:#3949AB; --type-capabilities:#0277BD;
@@ -358,7 +366,7 @@ onMounted(() => {
 #abilities-kl-app.light-theme .kl-field-select {
   background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='rgba(50,44,36,0.45)' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
 }
-#abilities-kl-app.light-theme .kl-btn-primary { color: #fff; }
+#abilities-kl-app.light-theme .kl-btn-primary { color: #252922; }
 #abilities-kl-app.light-theme .kl-publish-sidebar { box-shadow: -8px 0 32px rgba(0,0,0,.1); }
 
 /* Theme transition */
@@ -375,12 +383,12 @@ onMounted(() => {
 
 /* ── Toolbar ── */
 .kl-toolbar {
-  padding: 16px var(--content-pad);
+  padding: 0 var(--content-pad) 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 0;
 }
 #abilities-kl-app .kl-search {
   background: var(--bg-raised);
@@ -388,8 +396,8 @@ onMounted(() => {
   color: var(--text-primary);
   padding: 7px 12px;
   border-radius: var(--radius-md);
-  font-family: var(--font-mono);
-  font-size: .8125rem;
+  font-family: var(--font-body);
+  font-size: 12px;
   width: 240px;
   outline: none;
   transition: border-color .2s;
@@ -404,8 +412,8 @@ onMounted(() => {
   padding: 7px 12px;
   border-radius: var(--radius-md);
   font-family: var(--font-display);
-  font-size: .8125rem;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 400;
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
@@ -425,8 +433,8 @@ onMounted(() => {
   padding: 7px 14px;
   border-radius: var(--radius-md);
   font-family: var(--font-display);
-  font-size: .8125rem;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
   border: 1px solid transparent;
   transition: all .15s;
@@ -475,10 +483,10 @@ table.kl-table {
 }
 table.kl-table thead th {
   font-family: var(--font-display);
-  font-size: .6875rem;
-  font-weight: 700;
-  letter-spacing: .08em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
   color: var(--text-muted);
   padding: 10px 12px;
   text-align: left;
@@ -497,7 +505,7 @@ table.kl-table tbody tr:hover { background: var(--bg-hover); }
 table.kl-table tbody td {
   padding: 10px 12px;
   color: var(--text-secondary);
-  font-size: .875rem;
+  font-size: 13px;
   vertical-align: middle;
   line-height: 1.45;
 }

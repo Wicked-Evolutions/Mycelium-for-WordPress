@@ -1,114 +1,57 @@
-/* Native ability explorer controls, scoped to the Cockpit workspace. */
-.mycelium-admin-shell .mycelium-ability-subnav {
-	border-bottom: 1px solid #dcdcde;
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	margin: 0 0 20px;
-	padding: 12px 20px;
-}
-
-.mycelium-admin-shell .mycelium-ability-subnav a {
-	border-radius: 3px;
-	color: #1d2327;
-	padding: 6px 9px;
-	text-decoration: none;
-}
-
-.mycelium-admin-shell .mycelium-ability-subnav a[aria-current="page"] {
-	background: #1d2327;
-	color: #fff;
-	font-weight: 600;
-}
-
-.mycelium-admin-shell .mycelium-ability-intro,
-.mycelium-admin-shell .mycelium-ability-filters,
-.mycelium-admin-shell .mycelium-module-permissions,
-.mycelium-admin-shell .mycelium-ability-table,
-.mycelium-admin-shell .mycelium-ability-pagination,
-.mycelium-admin-shell .mycelium-permission-js-note,
-.mycelium-admin-shell .mycelium-permission-form > p {
-	margin-left: 20px;
-	margin-right: 20px;
-}
-
-.mycelium-admin-shell .mycelium-ability-filters {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 10px;
-	margin-bottom: 16px;
-}
-
-.mycelium-admin-shell .mycelium-ability-filters label,
-.mycelium-admin-shell .mycelium-module-permissions label {
-	align-items: center;
-	display: inline-flex;
-	gap: 5px;
-}
-
-.mycelium-admin-shell .mycelium-module-permissions {
-	border: 1px solid #dcdcde;
-	display: grid;
-	gap: 10px;
-	grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-	margin-bottom: 20px;
-	padding: 14px;
-}
-
-.mycelium-admin-shell .mycelium-module-permissions h2 {
-	font-size: 15px;
-	grid-column: 1 / -1;
-	margin: 0;
-}
-
-.mycelium-admin-shell .mycelium-module-permissions fieldset {
-	border: 0;
-	margin: 0;
-	padding: 0;
-}
-
-.mycelium-admin-shell .mycelium-module-permissions legend {
-	font-weight: 600;
-	margin-bottom: 5px;
-}
-
-.mycelium-admin-shell .mycelium-ability-table {
-	width: calc(100% - 40px);
-}
-
-.mycelium-admin-shell .mycelium-ability-table p {
-	margin: 7px 0;
-}
-
-.mycelium-admin-shell .mycelium-ability-table pre {
-	max-height: 250px;
-	overflow: auto;
-	white-space: pre-wrap;
-}
-
-.mycelium-admin-shell .mycelium-status-published {
-	color: #007017;
-	font-weight: 600;
-}
-
-.mycelium-admin-shell .mycelium-permission-review {
-	border: 1px solid #787c82;
-	border-radius: 4px;
-	max-width: min(640px, calc(100vw - 40px));
-	padding: 22px;
-}
-
-.mycelium-admin-shell .mycelium-permission-review::backdrop {
-	background: rgba(0, 0, 0, .45);
-}
-
-.mycelium-admin-shell .mycelium-permission-review ul {
-	margin-left: 1.2em;
-}
-
-@media (max-width: 600px) {
-	.mycelium-admin-shell .mycelium-ability-table {
-		display: block;
-		overflow-x: auto;
-	}
-}
+/* Native Abilities and Permissions surfaces. No styles escape this root. */
+.mycelium-admin-shell .mycelium-ability-root { color: var(--mycelium-shell-active); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; padding: 26px; }
+.mycelium-admin-shell .mycelium-ability-subnav { border-bottom: 1px solid var(--mycelium-shell-line); display: flex; flex-wrap: wrap; gap: 18px; margin: 0; padding: 0 26px; }
+.mycelium-admin-shell .mycelium-ability-subnav a { border-bottom: 2px solid transparent; color: var(--mycelium-shell-muted); padding: 10px 0 8px; text-decoration: none; }
+.mycelium-admin-shell .mycelium-ability-subnav a:hover, .mycelium-admin-shell .mycelium-ability-table tr:hover td { background: var(--mycelium-shell-hover); color: var(--mycelium-shell-active); }
+.mycelium-admin-shell .mycelium-ability-subnav a[aria-current="page"] { border-color: #ffee58; color: var(--mycelium-shell-active); font-weight: 600; }
+.mycelium-admin-shell .mycelium-ability-root a:focus-visible, .mycelium-admin-shell .mycelium-ability-root button:focus-visible, .mycelium-admin-shell .mycelium-ability-root input:focus-visible, .mycelium-admin-shell .mycelium-ability-root select:focus-visible { outline: 2px solid var(--mycelium-shell-accent-text); outline-offset: 2px; }
+.mycelium-admin-shell .mycelium-ability-heading { align-items: flex-start; display: flex; gap: 18px; justify-content: space-between; }
+.mycelium-admin-shell .mycelium-ability-heading-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; margin: 0; }
+.mycelium-admin-shell .mycelium-ability-root h1, .mycelium-admin-shell .mycelium-ability-root h2 { color: var(--mycelium-shell-active); }
+.mycelium-admin-shell .mycelium-ability-root h1 { font-size: 25px; font-weight: 500; line-height: 1.25; margin: 0; }
+.mycelium-admin-shell .mycelium-ability-root h2 { font-size: 16px; font-weight: 600; margin: 0; }
+.mycelium-admin-shell .mycelium-ability-intro, .mycelium-admin-shell .mycelium-ability-refinements > p, .mycelium-admin-shell .mycelium-module-permissions p { color: var(--mycelium-shell-muted); font-size: 12px; margin: 5px 0 0; }
+.mycelium-admin-shell .mycelium-ability-root .button { background: var(--mycelium-shell-raised); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; box-shadow: none; color: var(--mycelium-shell-active); font-size: 12px; min-height: 34px; text-shadow: none; }
+.mycelium-admin-shell .mycelium-ability-root .button:hover { background: var(--mycelium-shell-hover); border-color: var(--mycelium-shell-muted); color: var(--mycelium-shell-active); }
+.mycelium-admin-shell .mycelium-ability-root .button.button-primary { background: #ffee58; border-color: #ffee58; color: #252510; }
+.mycelium-admin-shell .mycelium-ability-root .button.button-primary:hover { background: #fff27a; border-color: #fff27a; color: #252510; }
+.mycelium-admin-shell .mycelium-ability-view-tabs { border-bottom: 1px solid var(--mycelium-shell-line); display: flex; gap: 4px; margin-top: 20px; }
+.mycelium-admin-shell .mycelium-ability-view-tabs a { border-bottom: 2px solid transparent; color: var(--mycelium-shell-muted); font-size: 12px; padding: 8px 10px; text-decoration: none; }
+.mycelium-admin-shell .mycelium-ability-view-tabs a:hover { background: var(--mycelium-shell-hover); color: var(--mycelium-shell-active); }
+.mycelium-admin-shell .mycelium-ability-view-tabs a[aria-current="page"] { border-color: #ffee58; color: var(--mycelium-shell-active); font-weight: 600; }
+.mycelium-admin-shell .mycelium-ability-view-count { color: var(--mycelium-shell-muted); font-variant-numeric: tabular-nums; margin-left: 3px; }
+.mycelium-admin-shell .mycelium-ability-filters { align-items: end; display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0; }
+.mycelium-admin-shell .mycelium-ability-filters label { color: var(--mycelium-shell-muted); display: grid; font-size: 12px; gap: 4px; }
+.mycelium-admin-shell .mycelium-ability-root input[type="search"], .mycelium-admin-shell .mycelium-ability-root select { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; box-shadow: none; color: var(--mycelium-shell-active); font-size: 12px; min-height: 34px; }
+.mycelium-admin-shell .mycelium-ability-root select option { background: var(--mycelium-shell-surface); color: var(--mycelium-shell-active); }
+.mycelium-admin-shell .mycelium-ability-workspace { display: grid; gap: 18px; grid-template-columns: minmax(0, 1fr); }
+.mycelium-admin-shell .mycelium-ability-workspace.mycelium-inspector-open { grid-template-columns: minmax(0, 1fr) minmax(300px, 38%); }
+.mycelium-admin-shell .mycelium-ability-list, .mycelium-admin-shell .mycelium-ability-inspector-region { min-width: 0; }
+.mycelium-admin-shell .mycelium-ability-table { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-collapse: separate; border-radius: 5px; border-spacing: 0; box-shadow: none; color: var(--mycelium-shell-active); margin: 0; overflow: hidden; width: 100%; }
+.mycelium-admin-shell .mycelium-ability-table th, .mycelium-admin-shell .mycelium-ability-table td { background: var(--mycelium-shell-surface); border-color: var(--mycelium-shell-line); color: var(--mycelium-shell-active); padding: 10px 12px; vertical-align: middle; }
+.mycelium-admin-shell .mycelium-ability-table th { background: var(--mycelium-shell-raised); color: var(--mycelium-shell-muted); font-size: 12px; font-weight: 600; }
+.mycelium-admin-shell .mycelium-ability-table td > code { display: block; }
+.mycelium-admin-shell .mycelium-ability-table code, .mycelium-admin-shell .mycelium-ability-inspector code, .mycelium-admin-shell .mycelium-module-permissions code { color: var(--mycelium-shell-muted); font-size: 11px; }
+.mycelium-admin-shell .mycelium-ability-name { background: none; border: 0; color: var(--mycelium-shell-active); cursor: pointer; display: block; font: inherit; font-weight: 600; margin: 0; padding: 0; text-align: left; }
+.mycelium-admin-shell .mycelium-ability-name:hover { color: var(--mycelium-shell-accent-text); text-decoration: underline; }
+.mycelium-admin-shell .mycelium-ability-operation, .mycelium-admin-shell .mycelium-ability-state { background: var(--mycelium-shell-raised); border: 1px solid var(--mycelium-shell-line); border-radius: 4px; color: var(--mycelium-shell-active); display: inline-block; font-size: 12px; line-height: 20px; padding: 0 7px; }
+.mycelium-admin-shell .mycelium-ability-operation-write, .mycelium-admin-shell .mycelium-ability-operation-delete, .mycelium-admin-shell .mycelium-ability-state-blocked { background: var(--mycelium-shell-active-bg); border-color: var(--mycelium-shell-muted); }
+.mycelium-admin-shell .mycelium-ability-module { color: var(--mycelium-shell-muted); display: block; font-size: 12px; margin-top: 5px; }
+.mycelium-admin-shell .mycelium-module-permissions { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; color: var(--mycelium-shell-active); margin: 0 0 18px; overflow-x: auto; padding: 14px; }
+.mycelium-admin-shell .mycelium-module-permissions > div { margin-bottom: 10px; }.mycelium-admin-shell .mycelium-module-permissions table { border-collapse: collapse; min-width: 540px; width: 100%; }
+.mycelium-admin-shell .mycelium-module-permissions th, .mycelium-admin-shell .mycelium-module-permissions td { border-top: 1px solid var(--mycelium-shell-line); color: var(--mycelium-shell-active); padding: 9px 6px; text-align: left; }.mycelium-admin-shell .mycelium-module-permissions th[scope="row"] code { display: block; }
+.mycelium-admin-shell .mycelium-ability-switch { align-items: center; color: var(--mycelium-shell-active); display: inline-flex; font-size: 12px; gap: 6px; white-space: nowrap; }
+.mycelium-admin-shell .mycelium-ability-switch input { block-size: 1px; clip: rect(0 0 0 0); inline-size: 1px; margin: -1px; overflow: hidden; position: absolute; }
+.mycelium-admin-shell .mycelium-ability-switch-track { background: var(--mycelium-shell-line); border: 1px solid var(--mycelium-shell-muted); border-radius: 999px; display: inline-block; height: 16px; position: relative; width: 28px; }.mycelium-admin-shell .mycelium-ability-switch-track::after { background: var(--mycelium-shell-active); border-radius: 50%; content: ""; height: 10px; left: 2px; position: absolute; top: 2px; transition: transform .15s ease; width: 10px; }
+.mycelium-admin-shell .mycelium-ability-switch input:checked + .mycelium-ability-switch-track { background: #ffee58; border-color: #ffee58; }.mycelium-admin-shell .mycelium-ability-switch input:checked + .mycelium-ability-switch-track::after { background: #252510; transform: translateX(12px); }.mycelium-admin-shell .mycelium-ability-switch input:disabled + .mycelium-ability-switch-track { opacity: .55; }.mycelium-admin-shell .mycelium-ability-switch input:focus-visible + .mycelium-ability-switch-track { outline: 2px solid var(--mycelium-shell-accent-text); outline-offset: 2px; }.mycelium-admin-shell .mycelium-ability-switch-count { color: var(--mycelium-shell-muted); }
+.mycelium-admin-shell .mycelium-ability-refinements { border-top: 1px solid var(--mycelium-shell-line); margin: 18px 0 10px; padding-top: 12px; }.mycelium-admin-shell .mycelium-ability-refinements summary { color: var(--mycelium-shell-active); cursor: pointer; display: flex; font-size: 14px; justify-content: space-between; }.mycelium-admin-shell .mycelium-ability-refinement-count { color: var(--mycelium-shell-muted); font-size: 12px; font-weight: 400; margin-left: 7px; }.mycelium-admin-shell .mycelium-ability-refinements .mycelium-ability-workspace { margin-top: 14px; }
+.mycelium-admin-shell .mycelium-ability-inspector { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; color: var(--mycelium-shell-active); max-height: calc(100vh - 130px); overflow: auto; padding: 16px; position: sticky; top: 26px; }.mycelium-admin-shell .mycelium-ability-inspector-title { align-items: start; display: flex; gap: 10px; justify-content: space-between; }.mycelium-admin-shell .mycelium-ability-inspector-title .button-link, .mycelium-admin-shell .mycelium-ability-inspector-actions a { color: var(--mycelium-shell-muted); }.mycelium-admin-shell .mycelium-ability-governance { display: grid; gap: 8px; margin: 16px 0; }.mycelium-admin-shell .mycelium-ability-governance div { border-top: 1px solid var(--mycelium-shell-line); display: flex; gap: 8px; justify-content: space-between; padding-top: 7px; }.mycelium-admin-shell .mycelium-ability-governance dt { color: var(--mycelium-shell-muted); font-size: 12px; }.mycelium-admin-shell .mycelium-ability-governance dd { margin: 0; text-align: right; }.mycelium-admin-shell .mycelium-ability-inspector-actions a { font-size: 12px; margin-right: 10px; }.mycelium-admin-shell .mycelium-ability-inspector h3 { color: var(--mycelium-shell-active); font-size: 12px; margin: 18px 0 6px; }.mycelium-admin-shell .mycelium-ability-inspector pre { background: var(--mycelium-shell-raised); border: 1px solid var(--mycelium-shell-line); border-radius: 4px; color: var(--mycelium-shell-active); font-size: 11px; max-height: 260px; overflow: auto; padding: 10px; white-space: pre-wrap; }
+.mycelium-admin-shell .mycelium-ability-pagination, .mycelium-admin-shell .mycelium-permission-js-note { color: var(--mycelium-shell-muted); font-size: 12px; }.mycelium-admin-shell .mycelium-ability-pagination { margin: 12px 0; }.mycelium-admin-shell .mycelium-ability-pagination a { color: var(--mycelium-shell-active); }.mycelium-admin-shell .mycelium-permission-review { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; color: var(--mycelium-shell-active); max-width: min(640px, calc(100vw - 40px)); padding: 22px; }.mycelium-admin-shell .mycelium-permission-review::backdrop { background: rgba(0, 0, 0, .55); }.mycelium-admin-shell .mycelium-permission-review ul { margin-left: 1.2em; }.mycelium-admin-shell .mycelium-permission-review .button-link-delete { background: transparent; border-color: transparent; color: var(--mycelium-shell-muted); }
+@media (max-width: 900px) { .mycelium-admin-shell .mycelium-ability-workspace.mycelium-inspector-open { grid-template-columns: minmax(0, 1fr); } .mycelium-admin-shell .mycelium-ability-inspector { max-height: none; position: static; } }
+@media (max-width: 600px) { .mycelium-admin-shell .mycelium-ability-root { padding: 18px; } .mycelium-admin-shell .mycelium-ability-subnav { gap: 12px; padding: 0 18px; } .mycelium-admin-shell .mycelium-ability-heading { align-items: stretch; flex-direction: column; } .mycelium-admin-shell .mycelium-ability-heading-actions { justify-content: start; } .mycelium-admin-shell .mycelium-ability-table { display: block; overflow-x: auto; } }
+.mycelium-admin-shell .mycelium-permission-actions { position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 12px; background: var(--mycelium-shell-surface); border-top: 1px solid var(--mycelium-shell-line); margin: 18px -26px -26px; padding: 14px 26px; }
+.mycelium-admin-shell .mycelium-module-permissions th[scope=row] { font-weight: 500; }
+.mycelium-admin-shell .mycelium-ability-subnav { background: var(--mycelium-shell-surface); }
+.mycelium-admin-shell .mycelium-ability-root .button:disabled { background: var(--mycelium-shell-raised) !important; color: var(--mycelium-shell-muted) !important; border-color: var(--mycelium-shell-line) !important; opacity: .6; }
+.mycelium-admin-shell .mycelium-module-permissions table th { font-size: 12px; font-weight: 500; color: var(--mycelium-shell-muted); }
+.mycelium-admin-shell .mycelium-module-permissions table th[scope=row] { font-size: 13px; color: var(--mycelium-shell-active); }

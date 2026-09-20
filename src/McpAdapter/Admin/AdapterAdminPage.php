@@ -176,6 +176,11 @@ final class AdapterAdminPage {
 		if ( '' !== $script_url ) {
 			wp_enqueue_script( 'mcp-adapter-access', $script_url, array(), $ver, true );
 		}
+		$ui_script_url = function_exists( 'plugins_url' ) && defined( 'ABILITIES_MCP_ADAPTER_PATH' )
+			? plugins_url( 'assets/mcp-admin.js', ABILITIES_MCP_ADAPTER_PATH . 'abilities-mcp-adapter.php' ) : '';
+		if ( '' !== $ui_script_url ) {
+			wp_enqueue_script( 'mcp-adapter-admin-ui', $ui_script_url, array(), $ver, true );
+		}
 	}
 
 	/**
@@ -192,7 +197,7 @@ final class AdapterAdminPage {
 		?>
 			<?php NoticeIsolation::render_owned_notice_region( static function (): void { settings_errors( 'mcp_adapter_license' ); } ); ?>
 			<?php AbilityExplorer::render_context_navigation( self::context_key( $active_tab ) ); ?>
-
+			<div class="mycelium-mcp-root">
 			<?php
 			switch ( $active_tab ) {
 				case self::TAB_SAFETY:
@@ -207,6 +212,7 @@ final class AdapterAdminPage {
 					break;
 			}
 			?>
+			</div>
 		<?php
 		CockpitShell::render_shell_end();
 	}
@@ -227,9 +233,9 @@ final class AdapterAdminPage {
 			return in_array( $view, array( 'clients', 'activity', 'diagnostics' ), true ) ? $view : 'clients';
 		}
 		if ( self::TAB_SAFETY === $tab ) {
-			return isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) ) ? 'network' : 'data-protection';
+			return isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) ) ? 'settings-network' : 'data-protection';
 		}
 		$subtab = AbilitiesTab::active_subtab();
-		return AbilitiesTab::SUBTAB_LICENSE === $subtab ? 'license' : ( AbilitiesTab::SUBTAB_MCP_ACCESS === $subtab ? 'mcp-access' : 'mcp-access' );
+		return AbilitiesTab::SUBTAB_LICENSE === $subtab ? 'settings-license' : 'mcp-access';
 	}
 }

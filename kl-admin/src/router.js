@@ -13,6 +13,8 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 const routes = [
   { path: '/', redirect: '/documents' },
   { path: '/dashboard', name: 'dashboard', component: () => import('./views/Dashboard.vue') },
+  { path: '/settings', name: 'settings', component: () => import('./views/Settings.vue') },
+  { path: '/agent-resources', name: 'agent-resources', component: () => import('./views/AgentResources.vue') },
   { path: '/diagnostics', name: 'diagnostics', component: () => import('./views/Diagnostics.vue') },
   { path: '/documents', name: 'documents', component: () => import('./views/Documents.vue') },
   { path: '/documents/:id', name: 'document-detail', component: () => import('./views/DocumentDetail.vue') },

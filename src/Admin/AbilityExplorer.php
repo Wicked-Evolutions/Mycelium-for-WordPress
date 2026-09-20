@@ -203,8 +203,12 @@ final class AbilityExplorer {
 				'permissions' => array( __( 'Permissions', 'mycelium' ), self::page_url( 'permissions' ) ),
 			);
 			if ( CockpitShell::adapter_is_available() ) {
-				$links['mcp-access']       = array( __( 'MCP access', 'mycelium' ), self::mcp_access_url() );
-				$links['data-protection'] = array( __( 'Data protection', 'mycelium' ), self::mcp_data_protection_url() );
+				$links['data-protection'] = array( __( 'MCP Data Protection', 'mycelium' ), self::mcp_data_protection_url() );
+			}
+			// MCP access remains at its established adapter URL, but is a control
+			// reached from Explorer rather than a fourth Abilities section.
+			if ( 'mcp-access' === $current ) {
+				$current = 'explorer';
 			}
 		} elseif ( in_array( $current, array( 'clients', 'activity', 'diagnostics' ), true ) ) {
 			$links = array(
@@ -212,14 +216,18 @@ final class AbilityExplorer {
 				'activity' => array( __( 'Connection activity', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges', 'connections_view' => 'activity' ) ) ),
 				'diagnostics' => array( __( 'Diagnostics', 'mycelium' ), self::adapter_url( array( 'tab' => 'bridges', 'connections_view' => 'diagnostics' ) ) ),
 			);
-		} elseif ( in_array( $current, array( 'network', 'license' ), true ) ) {
-			$admin_base = is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' );
+		} elseif ( in_array( $current, array( 'settings-general', 'settings-network', 'settings-agent-resources', 'settings-diagnostics', 'settings-all-records', 'settings-license' ), true ) ) {
 			$links = array(
-				'settings-diagnostics' => array( __( 'Diagnostics', 'mycelium' ), add_query_arg( array( 'page' => 'mycelium-knowledge', 'mycelium_area' => 'settings' ), $admin_base ) . '#/diagnostics' ),
+				'settings-general' => array( __( 'General', 'mycelium' ), self::knowledge_settings_url( '#/settings' ) ),
+				'settings-agent-resources' => array( __( 'Agent resources', 'mycelium' ), self::knowledge_settings_url( '#/agent-resources' ) ),
+				'settings-diagnostics' => array( __( 'Diagnostics', 'mycelium' ), self::knowledge_settings_url( '#/diagnostics' ) ),
+				'settings-all-records' => array( __( 'All records', 'mycelium' ), self::knowledge_settings_url( '#/documents?record_scope=all' ) ),
 			);
 			if ( CockpitShell::adapter_is_available() ) {
-				$links['network'] = array( __( 'Network', 'mycelium' ), self::adapter_url( array( 'tab' => 'safety', 'mcp_section' => 'network', 'mycelium_area' => 'settings' ) ) );
-				$links['license'] = array( __( 'License', 'mycelium' ), self::adapter_url( array( 'tab' => 'abilities', 'subtab' => 'license', 'mycelium_area' => 'settings' ) ) );
+				$links = array_slice( $links, 0, 1, true ) + array(
+					'settings-network' => array( __( 'Network', 'mycelium' ), self::adapter_url( array( 'tab' => 'safety', 'mcp_section' => 'network', 'mycelium_area' => 'settings' ) ) ),
+				) + array_slice( $links, 1, null, true );
+				$links['settings-license'] = array( __( 'License', 'mycelium' ), self::adapter_url( array( 'tab' => 'abilities', 'subtab' => 'license', 'mycelium_area' => 'settings' ) ) );
 			}
 		}
 		if ( empty( $links ) ) { return; }
@@ -266,27 +274,40 @@ final class AbilityExplorer {
 
 	private function render_explorer(): void {
 		$filtered = $this->filtered_catalog();
-		echo '<h1>' . esc_html__( 'Ability explorer', 'mycelium' ) . '</h1>';
-		echo '<p class="mycelium-ability-intro">' . esc_html__( 'Inspect abilities published by this site. Publication, site permission, MCP execution access, and OAuth or agent scope are separate checks.', 'mycelium' ) . '</p>';
+		echo '<div class="mycelium-ability-root">';
+		echo '<div class="mycelium-ability-heading"><div><h1>' . esc_html__( 'Abilities', 'mycelium' ) . '</h1>';
+		echo '<p class="mycelium-ability-intro">' . esc_html__( 'Inspect the live registry and its independent site and MCP controls.', 'mycelium' ) . '</p></div>';
+		echo '<p class="mycelium-ability-heading-actions"><a class="button button-primary" href="' . esc_url( self::page_url( 'permissions' ) ) . '">' . esc_html__( 'Permissions', 'mycelium' ) . '</a>';
 		if ( CockpitShell::adapter_is_available() ) {
-			echo '<p><a class="button" href="' . esc_url( self::mcp_access_url() ) . '">' . esc_html__( 'Manage MCP access', 'mycelium' ) . '</a></p>';
+			echo ' <a class="button" href="' . esc_url( self::mcp_access_url() ) . '">' . esc_html__( 'Manage MCP access', 'mycelium' ) . '</a>';
 		}
+		echo '</p>';
+		echo '</div>';
 		$this->render_filters();
+		echo '<div class="mycelium-ability-workspace" data-mycelium-ability-workspace>';
+		echo '<div class="mycelium-ability-list">';
 		$this->render_catalog_table( $filtered['items'], false );
 		$this->render_pagination( $filtered );
+		echo '</div>';
+		$this->render_inspectors( $filtered['items'], $this->store->resolved() );
+		echo '</div></div>';
 	}
 
 	private function render_permissions(): void {
 		$catalog = $this->filtered_catalog();
 		$resolved = $this->store->resolved();
 		$editable = self::can_mutate_context();
-		echo '<h1>' . esc_html__( 'Site ability permissions', 'mycelium' ) . '</h1>';
-		echo '<p class="mycelium-ability-intro">' . esc_html__( 'These settings only narrow the WordPress capability required by each ability. They do not publish an ability, grant a WordPress capability, or guarantee MCP/OAuth/agent execution.', 'mycelium' ) . '</p>';
+		echo '<div class="mycelium-ability-root">';
+		echo '<div class="mycelium-ability-heading"><div><h1>' . esc_html__( 'Permissions', 'mycelium' ) . '</h1></div><a class="button" href="' . esc_url( self::page_url( 'explorer' ) ) . '">' . esc_html__( 'View abilities', 'mycelium' ) . '</a></div>';
+		echo '<p class="mycelium-ability-intro">' . esc_html__( 'Set the boundaries for each module. Refine individual abilities.', 'mycelium' ) . '</p>';
 		$this->render_save_result();
 		if ( ! $editable ) {
 			echo '<div class="notice notice-warning inline"><p>' . esc_html__( 'This context is read-only. On multisite, manage these network-scoped settings from Network Admin with the required network capability.', 'mycelium' ) . '</p></div>';
 		}
-		$this->render_filters();
+		$refinements_open = $this->has_catalog_filters() || isset( $_GET['ability_page'] ) || ( isset( $_GET['permission_panel'] ) && 'abilities' === $_GET['permission_panel'] );
+		echo '<nav class="mycelium-ability-view-tabs" aria-label="' . esc_attr__( 'Permission views', 'mycelium' ) . '"><a href="' . esc_url( self::page_url( 'permissions' ) ) . '"' . ( ! $refinements_open ? ' aria-current="page"' : '' ) . '>' . esc_html__( 'Module defaults', 'mycelium' ) . '</a><a href="' . esc_url( add_query_arg( array( 'permission_panel' => 'abilities' ), self::page_url( 'permissions' ) ) ) . '"' . ( $refinements_open ? ' aria-current="page"' : '' ) . '>' . esc_html__( 'Ability refinements', 'mycelium' ) . '</a></nav>';
+		if ( $refinements_open ) { $this->render_filters(); }
+
 		echo '<form class="mycelium-permission-form" method="post" action="' . esc_url( self::admin_post_url() ) . '" data-mycelium-permission-form data-mycelium-draft-scope="' . esc_attr( self::draft_scope() ) . '">';
 		echo '<input type="hidden" name="action" value="' . esc_attr( self::SAVE_ACTION ) . '">';
 		if ( function_exists( 'wp_nonce_field' ) ) {
@@ -294,13 +315,24 @@ final class AbilityExplorer {
 		}
 		echo '<input type="hidden" name="' . esc_attr( self::CHANGES_FIELD ) . '" value="">';
 		echo '<input type="hidden" name="mycelium_permission_async" value="1">';
-		$this->render_module_controls( $resolved, $editable );
+		if ( ! $refinements_open ) {
+			$this->render_module_controls( $resolved, $editable );
+		} else {
+		echo '<details class="mycelium-ability-refinements"' . ( $refinements_open ? ' open' : '' ) . '><summary><span><strong>' . esc_html__( 'Ability refinements', 'mycelium' ) . '</strong><span class="mycelium-ability-refinement-count">' . esc_html( sprintf( __( '%d published abilities', 'mycelium' ), $catalog['total'] ) ) . '</span></span></summary><p>' . esc_html__( 'Block an individual managed ability or return it to its module default. Outside-policy entries remain read-only.', 'mycelium' ) . '</p>';
+		echo '<div class="mycelium-ability-workspace" data-mycelium-ability-workspace><div class="mycelium-ability-list">';
 		$this->render_catalog_table( $catalog['items'], true, $resolved, $editable );
 		$this->render_pagination( $catalog );
-		echo '<p class="mycelium-permission-js-note">' . esc_html__( 'JavaScript is required to review and submit the explicit changes safely. Search, filters, and pages preserve an unsaved draft in this browser.', 'mycelium' ) . '</p>';
-		echo '<p><button class="button button-secondary" type="button" data-mycelium-review disabled>' . esc_html__( 'Review changes', 'mycelium' ) . '</button> <span data-mycelium-feedback role="status" aria-live="polite"></span></p>';
+		echo '</div>';
+		$this->render_inspectors( $catalog['items'], $resolved );
+		echo '</div></details>';
+		}
+		echo '<p class="mycelium-permission-js-note">' . esc_html__( 'Permissions narrow access and never bypass WordPress.', 'mycelium' );
+		if ( CockpitShell::adapter_is_available() ) { echo ' <a href="' . esc_url( self::mcp_access_url() ) . '">' . esc_html__( 'Manage MCP access separately', 'mycelium' ) . '</a>'; }
+		echo '</p>';
+		echo '<noscript><p class="mycelium-permission-js-note">' . esc_html__( 'JavaScript is required to review and submit changes safely.', 'mycelium' ) . '</p></noscript>';
+		echo '<p class="mycelium-permission-actions"><button class="button button-primary" type="button" data-mycelium-review disabled>' . esc_html__( 'Review changes', 'mycelium' ) . '</button> <span data-mycelium-feedback role="status" aria-live="polite"></span></p>';
 		echo '<dialog class="mycelium-permission-review" data-mycelium-review-dialog><h2>' . esc_html__( 'Review permission changes', 'mycelium' ) . '</h2><div data-mycelium-review-list></div><p><button class="button" type="button" data-mycelium-cancel-review>' . esc_html__( 'Cancel', 'mycelium' ) . '</button> <button class="button button-link-delete" type="button" data-mycelium-discard>' . esc_html__( 'Discard edits', 'mycelium' ) . '</button> <button class="button button-primary" type="submit" data-mycelium-save>' . esc_html__( 'Save changes', 'mycelium' ) . '</button></p></dialog>';
-		echo '</form>';
+		echo '</form></div>';
 	}
 
 	/** Render only whitelisted PRG feedback; mutation errors never masquerade as success. */
@@ -324,31 +356,38 @@ final class AbilityExplorer {
 	}
 
 	private function render_module_controls( array $resolved, bool $editable ): void {
-		echo '<section class="mycelium-module-permissions"><h2>' . esc_html__( 'Module rules', 'mycelium' ) . '</h2>';
+		$counts = $this->module_operation_counts();
+		echo '<section class="mycelium-module-permissions"><div><h2>' . esc_html__( 'Module defaults', 'mycelium' ) . '</h2><p>' . esc_html__( 'Changes apply to the available operations in each detected module.', 'mycelium' ) . '</p></div>';
+		echo '<table><thead><tr><th>' . esc_html__( 'Module', 'mycelium' ) . '</th><th>' . esc_html__( 'Read', 'mycelium' ) . '</th><th>' . esc_html__( 'Write', 'mycelium' ) . '</th><th>' . esc_html__( 'Delete', 'mycelium' ) . '</th></tr></thead><tbody>';
 		foreach ( $this->registry->detected() as $slug => $module ) {
 			$operations = $resolved[ $slug ] ?? array();
-			echo '<fieldset><legend>' . esc_html( $module->label() ) . ' <code>' . esc_html( $slug ) . '</code></legend>';
+			echo '<tr><th scope="row">' . esc_html( $module->label() ) . '<code>' . esc_html( $slug ) . '</code></th>';
 			foreach ( array( 'read' => __( 'Read', 'mycelium' ), 'write' => __( 'Write', 'mycelium' ), 'delete' => __( 'Delete', 'mycelium' ) ) as $operation => $label ) {
 				if ( ! array_key_exists( $operation, $operations ) ) {
+					echo '<td><span aria-hidden="true">—</span><span class="screen-reader-text">' . esc_html__( 'Not applicable', 'mycelium' ) . '</span></td>';
 					continue;
 				}
-				echo '<label><input type="checkbox" data-mycelium-module="' . esc_attr( $slug ) . '" data-mycelium-operation="' . esc_attr( $operation ) . '" data-mycelium-before="' . ( ! empty( $operations[ $operation ] ) ? '1' : '0' ) . '"' . ( ! empty( $operations[ $operation ] ) ? ' checked' : '' ) . ( $editable ? '' : ' disabled' ) . '> ' . esc_html( $label ) . '</label> ';
+				$count = $counts[ $slug ][ $operation ] ?? 0;
+				echo '<td><label class="mycelium-ability-switch"><input type="checkbox" data-mycelium-module="' . esc_attr( $slug ) . '" data-mycelium-operation="' . esc_attr( $operation ) . '" data-mycelium-before="' . ( ! empty( $operations[ $operation ] ) ? '1' : '0' ) . '" aria-label="' . esc_attr( sprintf( __( '%1$s %2$s policy', 'mycelium' ), $module->label(), $label ) ) . '"' . ( ! empty( $operations[ $operation ] ) ? ' checked' : '' ) . ( $editable ? '' : ' disabled' ) . '><span class="mycelium-ability-switch-track" aria-hidden="true"></span><span class="mycelium-ability-switch-count">' . esc_html( sprintf( __( '%d abilities', 'mycelium' ), $count ) ) . '</span></label></td>';
 			}
-			echo '</fieldset>';
+			echo '</tr>';
 		}
-		echo '</section>';
+		echo '</tbody></table></section>';
 	}
 
 	private function render_catalog_table( array $items, bool $permissions, array $resolved = array(), bool $editable = false ): void {
 		echo '<table class="widefat striped mycelium-ability-table"><thead><tr>';
-		if ( $permissions ) { echo '<th>' . esc_html__( 'Site override', 'mycelium' ) . '</th>'; }
-		echo '<th>' . esc_html__( 'Ability', 'mycelium' ) . '</th><th>' . esc_html__( 'Module / operation', 'mycelium' ) . '</th><th>' . esc_html__( 'Governance status', 'mycelium' ) . '</th></tr></thead><tbody>';
+		if ( $permissions ) { echo '<th>' . esc_html__( 'Refinement', 'mycelium' ) . '</th>'; }
+		echo '<th>' . esc_html__( 'Ability', 'mycelium' ) . '</th><th>' . esc_html__( 'Operation', 'mycelium' ) . '</th><th>' . esc_html__( 'Site policy', 'mycelium' ) . '</th><th>' . esc_html__( 'MCP access', 'mycelium' ) . '</th></tr></thead><tbody>';
 		if ( empty( $items ) ) {
-			echo '<tr><td colspan="' . ( $permissions ? '4' : '3' ) . '">' . esc_html__( 'No published abilities match these filters.', 'mycelium' ) . '</td></tr>';
+			echo '<tr><td colspan="' . ( $permissions ? '5' : '4' ) . '">' . esc_html__( 'No published abilities match these filters.', 'mycelium' ) . '</td></tr>';
 		}
-		foreach ( $items as $ability ) {
+		foreach ( $items as $index => $ability ) {
 			$managed = ! empty( $ability['managed'] );
 			$blocked = $managed && isset( $resolved['_overrides'][ $ability['name'] ] ) && false === $resolved['_overrides'][ $ability['name'] ];
+			$inspector_id = 'mycelium-ability-inspector-' . (int) $index;
+			$site = $this->site_access( $ability );
+			$mcp = $this->mcp_access( $ability['name'] );
 			echo '<tr>';
 			if ( $permissions ) {
 				if ( $managed ) {
@@ -357,30 +396,41 @@ final class AbilityExplorer {
 					echo '<td>' . esc_html__( 'Read-only', 'mycelium' ) . '</td>';
 				}
 			}
-			echo '<td><strong>' . esc_html( $ability['label'] ) . '</strong><br><code>' . esc_html( $ability['name'] ) . '</code><p>' . esc_html( $ability['description'] ) . '</p>';
-			echo '<details><summary>' . esc_html__( 'Schemas', 'mycelium' ) . '</summary><p><strong>' . esc_html__( 'Input', 'mycelium' ) . '</strong></p><pre>' . esc_html( wp_json_encode( $ability['input_schema'], JSON_PRETTY_PRINT ) ) . '</pre><p><strong>' . esc_html__( 'Output', 'mycelium' ) . '</strong></p><pre>' . esc_html( wp_json_encode( $ability['output_schema'], JSON_PRETTY_PRINT ) ) . '</pre></details></td>';
+			echo '<td><button class="mycelium-ability-name" type="button" data-mycelium-inspect aria-controls="' . esc_attr( $inspector_id ) . '">' . esc_html( $ability['label'] ) . '</button><code>' . esc_html( $ability['name'] ) . '</code><span class="mycelium-ability-module">' . esc_html( $managed ? $ability['module_label'] : $ability['module_label'] ) . ' · ' . esc_html( $managed ? $ability['module'] : $ability['category'] ) . '</span></td>';
 			if ( $managed ) {
-				echo '<td>' . esc_html( $ability['module_label'] ) . '<br><code>' . esc_html( $ability['module'] ) . '</code> · ' . esc_html( ucfirst( (string) $ability['operation'] ) ) . '</td>';
-				$site = $this->store->is_ability_enabled( $ability['name'], $ability['module'], $ability['operation'] ) ? __( 'Narrowing allows', 'mycelium' ) : __( 'Blocked by site permission', 'mycelium' );
-				echo '<td><span class="mycelium-status-published">' . esc_html__( 'Registry: published', 'mycelium' ) . '</span><br><span>' . esc_html__( 'Site permission:', 'mycelium' ) . ' ' . esc_html( $site ) . '</span><br><span>' . esc_html__( 'MCP execution access: separately managed', 'mycelium' ) . '</span><br><span>' . esc_html__( 'OAuth / agent scope: additional restriction', 'mycelium' ) . '</span></td></tr>';
+				echo '<td><span class="mycelium-ability-operation mycelium-ability-operation-' . esc_attr( $ability['operation'] ) . '">' . esc_html( ucfirst( (string) $ability['operation'] ) ) . '</span></td>';
 			} else {
-				echo '<td>' . esc_html( $ability['module_label'] ) . '<br><code>' . esc_html( $ability['category'] ) . '</code></td>';
-				echo '<td><span class="mycelium-status-published">' . esc_html__( 'Registry: published', 'mycelium' ) . '</span><br><span>' . esc_html__( 'Site permission: outside Mycelium site-policy (read-only)', 'mycelium' ) . '</span><br><span>' . esc_html__( 'MCP execution access: separately managed', 'mycelium' ) . '</span><br><span>' . esc_html__( 'OAuth / agent scope: additional restriction', 'mycelium' ) . '</span></td></tr>';
+				echo '<td><span class="mycelium-ability-operation">' . esc_html__( 'Unclassified', 'mycelium' ) . '</span></td>';
 			}
+			echo '<td><span class="mycelium-ability-state' . ( $site['blocked'] ? ' mycelium-ability-state-blocked' : '' ) . '">' . esc_html( $site['label'] ) . '</span></td>';
+			echo '<td><span class="mycelium-ability-state' . ( true === $mcp['blocked'] ? ' mycelium-ability-state-blocked' : '' ) . '">' . esc_html( $mcp['label'] ) . '</span></td></tr>';
 		}
 		echo '</tbody></table>';
 	}
 
+	/** Render detailed schemas outside the compact list, as an in-place inspector. */
+	private function render_inspectors( array $items, array $resolved ): void {
+		echo '<aside class="mycelium-ability-inspector-region" aria-label="' . esc_attr__( 'Ability inspector', 'mycelium' ) . '">';
+		foreach ( $items as $index => $ability ) {
+			$site = $this->site_access( $ability );
+			$mcp = $this->mcp_access( $ability['name'] );
+			echo '<section id="mycelium-ability-inspector-' . (int) $index . '" class="mycelium-ability-inspector" data-mycelium-inspector hidden tabindex="-1">';
+			echo '<div class="mycelium-ability-inspector-title"><div><h2>' . esc_html( $ability['label'] ) . '</h2><code>' . esc_html( $ability['name'] ) . '</code></div><button class="button-link" type="button" data-mycelium-inspector-close>' . esc_html__( 'Close', 'mycelium' ) . '</button></div>';
+			echo '<p>' . esc_html( $ability['description'] ?: __( 'No description is registered for this ability.', 'mycelium' ) ) . '</p>';
+			echo '<dl class="mycelium-ability-governance"><div><dt>' . esc_html__( 'Registry', 'mycelium' ) . '</dt><dd>' . esc_html__( 'Published', 'mycelium' ) . '</dd></div><div><dt>' . esc_html__( 'Site policy', 'mycelium' ) . '</dt><dd>' . esc_html( $site['label'] ) . '</dd></div><div><dt>' . esc_html__( 'MCP access', 'mycelium' ) . '</dt><dd>' . esc_html( $mcp['label'] ) . '</dd></div><div><dt>' . esc_html__( 'OAuth / agent scope', 'mycelium' ) . '</dt><dd>' . esc_html__( 'Additional restriction at execution', 'mycelium' ) . '</dd></div></dl>';
+			echo '<p class="mycelium-ability-inspector-actions"><a href="' . esc_url( add_query_arg( array( 'ability_query' => $ability['name'] ), self::page_url( 'permissions' ) ) ) . '">' . esc_html__( 'Manage site policy', 'mycelium' ) . '</a>';
+			if ( CockpitShell::adapter_is_available() ) {
+				echo ' <a href="' . esc_url( add_query_arg( array( 'ability_query' => $ability['name'] ), self::mcp_access_url() ) ) . '">' . esc_html__( 'Manage MCP access', 'mycelium' ) . '</a>';
+			}
+			echo '</p><h3>' . esc_html__( 'Input schema', 'mycelium' ) . '</h3><pre>' . esc_html( wp_json_encode( $ability['input_schema'], JSON_PRETTY_PRINT ) ) . '</pre><h3>' . esc_html__( 'Output schema', 'mycelium' ) . '</h3><pre>' . esc_html( wp_json_encode( $ability['output_schema'], JSON_PRETTY_PRINT ) ) . '</pre></section>';
+		}
+		echo '</aside>';
+	}
+
 	/** @return array{items:array,total:int,page:int,pages:int} */
 	private function filtered_catalog(): array {
-		$query = isset( $_GET['ability_query'] ) && is_string( $_GET['ability_query'] ) ? strtolower( trim( wp_unslash( $_GET['ability_query'] ) ) ) : '';
-		$module = isset( $_GET['ability_module'] ) && is_string( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( $_GET['ability_module'] ) ) : '';
-		$operation = isset( $_GET['ability_operation'] ) && is_string( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( $_GET['ability_operation'] ) ) : '';
-		$items = array_values( array_filter( $this->catalog(), static function ( array $ability ) use ( $query, $module, $operation ): bool {
-			return ( '' === $query || false !== strpos( strtolower( $ability['name'] . ' ' . $ability['label'] . ' ' . $ability['description'] ), $query ) )
-				&& ( '' === $module || $module === $ability['module'] )
-				&& ( '' === $operation || $operation === $ability['operation'] );
-		} ) );
+		$filters = $this->catalog_filters();
+		$items = array_values( array_filter( $this->catalog(), fn( array $ability ): bool => $this->matches_catalog_filters( $ability, $filters, true ) ) );
 		$page = isset( $_GET['ability_page'] ) ? max( 1, (int) $_GET['ability_page'] ) : 1;
 		$per_page = 20;
 		$pages = max( 1, (int) ceil( count( $items ) / $per_page ) );
@@ -389,12 +439,28 @@ final class AbilityExplorer {
 	}
 
 	private function render_filters(): void {
-		$module = isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '';
-		$operation = isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '';
+		$filters = $this->catalog_filters();
+		$module = $filters['module'];
+		$category = $filters['category'];
+		$operation = $filters['operation'];
+		$state = $filters['state'];
+		$counts = $this->catalog_view_counts( $filters );
+		echo '<nav class="mycelium-ability-view-tabs" aria-label="' . esc_attr__( 'Ability views', 'mycelium' ) . '">';
+		foreach ( array( '' => __( 'All', 'mycelium' ), 'site-blocked' => __( 'Site blocked', 'mycelium' ), 'mcp-blocked' => __( 'MCP blocked', 'mycelium' ) ) as $value => $label ) {
+			$current = $state === $value;
+			echo '<a href="' . esc_url( $this->state_filter_url( $value ) ) . '"' . ( $current ? ' aria-current="page"' : '' ) . '>' . esc_html( $label ) . ' <span class="mycelium-ability-view-count">' . esc_html( (string) $counts[ $value ] ) . '</span></a>';
+		}
+		echo '</nav>';
 		echo '<form class="mycelium-ability-filters" method="get"><input type="hidden" name="page" value="mycelium"><input type="hidden" name="mycelium_area" value="abilities"><input type="hidden" name="abilities_view" value="' . esc_attr( $this->requested_view() ) . '">';
-		echo '<label>' . esc_html__( 'Search', 'mycelium' ) . ' <input type="search" name="ability_query" value="' . esc_attr( isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : '' ) . '"></label>';
+		if ( 'permissions' === $this->requested_view() ) { echo '<input type="hidden" name="permission_panel" value="abilities">'; }
+		echo '<input type="hidden" name="ability_state" value="' . esc_attr( $state ) . '">';
+		echo '<label>' . esc_html__( 'Search', 'mycelium' ) . ' <input type="search" name="ability_query" value="' . esc_attr( $filters['query'] ) . '"></label>';
 		echo '<label>' . esc_html__( 'Module', 'mycelium' ) . ' <select name="ability_module"><option value="">' . esc_html__( 'All modules', 'mycelium' ) . '</option>';
 		foreach ( $this->registry->detected() as $slug => $manifest ) { echo '<option value="' . esc_attr( $slug ) . '"' . ( $module === $slug ? ' selected' : '' ) . '>' . esc_html( $manifest->label() ) . '</option>'; }
+		echo '</select></label><label>' . esc_html__( 'Category', 'mycelium' ) . ' <select name="ability_category"><option value="">' . esc_html__( 'All categories', 'mycelium' ) . '</option>';
+		$categories = array_values( array_unique( array_filter( array_column( $this->catalog(), 'category' ) ) ) );
+		sort( $categories, SORT_NATURAL | SORT_FLAG_CASE );
+		foreach ( $categories as $value ) { echo '<option value="' . esc_attr( $value ) . '"' . ( $category === $value ? ' selected' : '' ) . '>' . esc_html( $value ) . '</option>'; }
 		echo '</select></label><label>' . esc_html__( 'Operation', 'mycelium' ) . ' <select name="ability_operation"><option value="">' . esc_html__( 'All operations', 'mycelium' ) . '</option>';
 		foreach ( array( 'read', 'write', 'delete' ) as $value ) { echo '<option value="' . esc_attr( $value ) . '"' . ( $operation === $value ? ' selected' : '' ) . '>' . esc_html( ucfirst( $value ) ) . '</option>'; }
 		echo '</select></label> <button class="button" type="submit">' . esc_html__( 'Filter', 'mycelium' ) . '</button></form>';
@@ -413,6 +479,7 @@ final class AbilityExplorer {
 	private static function page_url( string $view ): string { return add_query_arg( array( 'page' => 'mycelium', 'mycelium_area' => 'abilities', 'abilities_view' => $view ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function mcp_data_protection_url(): string { return add_query_arg( array( 'page' => 'mcp-adapter', 'tab' => 'safety', 'mycelium_area' => 'abilities' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function mcp_access_url(): string { return add_query_arg( array( 'page' => 'mcp-adapter', 'tab' => 'abilities', 'subtab' => 'mcp-access', 'mycelium_area' => 'abilities' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
+	private static function knowledge_settings_url( string $fragment ): string { return add_query_arg( array( 'page' => 'mycelium-knowledge', 'mycelium_area' => 'settings' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ) . $fragment; }
 	private static function adapter_url( array $args ): string { return add_query_arg( array_merge( array( 'page' => 'mcp-adapter' ), $args ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function admin_post_url(): string {
 		if ( is_network_admin() ) {
@@ -435,7 +502,87 @@ final class AbilityExplorer {
 		);
 		return hash( 'sha256', wp_json_encode( $scope ) );
 	}
-	private function query_filters(): array { return array_filter( array( 'ability_query' => isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : '', 'ability_module' => isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '', 'ability_operation' => isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '' ) ); }
+	/** @return array{query:string,module:string,category:string,operation:string,state:string} */
+	private function catalog_filters(): array {
+		$state = isset( $_GET['ability_state'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_state'] ) ) : '';
+		return array(
+			'query'     => isset( $_GET['ability_query'] ) ? trim( wp_unslash( (string) $_GET['ability_query'] ) ) : '',
+			'module'    => isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '',
+			'category'  => isset( $_GET['ability_category'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_category'] ) ) : '',
+			'operation' => isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '',
+			'state'     => in_array( $state, array( 'site-blocked', 'mcp-blocked' ), true ) ? $state : '',
+		);
+	}
+
+	/** @param array{query:string,module:string,category:string,operation:string,state:string} $filters */
+	private function matches_catalog_filters( array $ability, array $filters, bool $include_state ): bool {
+		if ( '' !== $filters['query'] && false === strpos( strtolower( $ability['name'] . ' ' . $ability['label'] . ' ' . $ability['description'] ), strtolower( $filters['query'] ) ) ) { return false; }
+		if ( '' !== $filters['module'] && $filters['module'] !== $ability['module'] ) { return false; }
+		if ( '' !== $filters['category'] && $filters['category'] !== $ability['category'] ) { return false; }
+		if ( '' !== $filters['operation'] && $filters['operation'] !== $ability['operation'] ) { return false; }
+		if ( ! $include_state || '' === $filters['state'] ) { return true; }
+		return 'site-blocked' === $filters['state']
+			? $this->site_access( $ability )['blocked']
+			: true === $this->mcp_access( $ability['name'] )['blocked'];
+	}
+
+	/** @param array{query:string,module:string,category:string,operation:string,state:string} $filters @return array<string,int> */
+	private function catalog_view_counts( array $filters ): array {
+		$filters['state'] = '';
+		$counts = array( '' => 0, 'site-blocked' => 0, 'mcp-blocked' => 0 );
+		foreach ( $this->catalog() as $ability ) {
+			if ( ! $this->matches_catalog_filters( $ability, $filters, false ) ) { continue; }
+			++$counts[''];
+			if ( $this->site_access( $ability )['blocked'] ) { ++$counts['site-blocked']; }
+			if ( true === $this->mcp_access( $ability['name'] )['blocked'] ) { ++$counts['mcp-blocked']; }
+		}
+		return $counts;
+	}
+
+	private function has_catalog_filters(): bool {
+		$filters = $this->catalog_filters();
+		return '' !== $filters['query'] || '' !== $filters['module'] || '' !== $filters['category'] || '' !== $filters['operation'] || '' !== $filters['state'];
+	}
+
+	private function state_filter_url( string $state ): string {
+		$filters = $this->query_filters();
+		if ( '' === $state ) { unset( $filters['ability_state'] ); } else { $filters['ability_state'] = $state; }
+		if ( empty( $filters ) ) { return self::page_url( $this->requested_view() ); }
+		return add_query_arg( $filters, self::page_url( $this->requested_view() ) );
+	}
+
+	private function query_filters(): array {
+		$filters = $this->catalog_filters();
+		return array_filter( array( 'permission_panel' => 'permissions' === $this->requested_view() ? 'abilities' : '', 'ability_query' => $filters['query'], 'ability_module' => $filters['module'], 'ability_category' => $filters['category'], 'ability_operation' => $filters['operation'], 'ability_state' => $filters['state'] ) );
+	}
+
+	/** @return array{label:string,blocked:bool} */
+	private function site_access( array $ability ): array {
+		if ( empty( $ability['managed'] ) ) { return array( 'label' => __( 'Outside policy', 'mycelium' ), 'blocked' => false ); }
+		$enabled = $this->store->is_ability_enabled( $ability['name'], $ability['module'], $ability['operation'] );
+		return array( 'label' => $enabled ? __( 'Allowed', 'mycelium' ) : __( 'Blocked', 'mycelium' ), 'blocked' => ! $enabled );
+	}
+
+	/** Return the MCP adapter's persisted gate only when that subsystem is active. @return array{label:string,blocked:?bool} */
+	private function mcp_access( string $ability_name ): array {
+		$class = '\\WickedEvolutions\\McpAdapter\\Admin\\PermissionManager';
+		if ( ! CockpitShell::adapter_is_available() || ! class_exists( $class ) ) {
+			return array( 'label' => __( 'Unavailable', 'mycelium' ), 'blocked' => null );
+		}
+		$enabled = $class::is_enabled( $ability_name );
+		return array( 'label' => $enabled ? __( 'Allowed', 'mycelium' ) : __( 'Blocked', 'mycelium' ), 'blocked' => ! $enabled );
+	}
+
+	/** @return array<string,array<string,int>> Published managed abilities by operation. */
+	private function module_operation_counts(): array {
+		$counts = array();
+		foreach ( $this->catalog() as $ability ) {
+			if ( empty( $ability['managed'] ) ) { continue; }
+			$module = (string) $ability['module']; $operation = (string) $ability['operation'];
+			$counts[ $module ][ $operation ] = ( $counts[ $module ][ $operation ] ?? 0 ) + 1;
+		}
+		return $counts;
+	}
 
 	/** @return array{modules:array<string,array<string,string>>,overrides:array<string,string>} */
 	private function decode_changes( $raw ): array {

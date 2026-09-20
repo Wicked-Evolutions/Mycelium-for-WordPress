@@ -101,6 +101,9 @@ final class SafetyTab {
 			set_transient( self::draft_key(), self::safe_draft(), 300 );
 		}
 		$args = array( 'safety_result' => self::$outcome, 'msg' => rawurlencode( $notice ) );
+		if ( in_array( $action, array( 'set_exemption', 'unset_exemption' ), true ) || ( isset( $_GET['mcp_protection_view'] ) && 'exceptions' === $_GET['mcp_protection_view'] ) ) {
+			$args['mcp_protection_view'] = 'exceptions';
+		}
 		// Preserve the shell destination for all Network PRG outcomes.
 		if ( isset( $_POST['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_POST['mcp_section'] ) ) ) {
 			$args['mcp_section'] = 'network';
@@ -122,11 +125,10 @@ final class SafetyTab {
 		self::$draft = is_array( $draft ) ? $draft : array();
 		if ( ! empty( self::$draft ) && function_exists( 'delete_transient' ) ) { delete_transient( self::draft_key() ); }
 		$network_section = isset( $_GET['mcp_section'] ) && 'network' === sanitize_key( wp_unslash( (string) $_GET['mcp_section'] ) );
-		if ( ! $network_section ) { echo '<h1>' . esc_html__( 'Data protection', 'mcp-adapter' ) . '</h1>'; }
+		$protection_view = isset( $_GET['mcp_protection_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_protection_view'] ) ) : 'rules';
+		if ( ! in_array( $protection_view, array( 'rules', 'exceptions' ), true ) ) { $protection_view = 'rules'; }
+		if ( ! $network_section ) { echo '<header class="wp-mcp-adapter-page-heading"><h1>' . esc_html__( 'MCP Data Protection', 'mcp-adapter' ) . '</h1><p>' . esc_html__( 'Control how MCP response filtering protects secrets, contact information, and payment identifiers.', 'mcp-adapter' ) . '</p></header>'; }
 		?>
-		<?php if ( ! $network_section ) : ?>
-		<p><?php esc_html_e( 'Controls the response filter that runs at the /mcp response boundary. Trusted-proxy configuration is available in Settings → Network.', 'mcp-adapter' ); ?></p>
-		<?php endif; ?>
 
 		<?php
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Flash flag from PRG redirect.
@@ -146,14 +148,20 @@ final class SafetyTab {
 		// Settings → Network intentionally exposes only the advanced proxy
 		// controls; the full safety URL remains the data-protection surface.
 		if ( $network_section ) {
-			echo '<h1>' . esc_html__( 'Network', 'mcp-adapter' ) . '</h1><p>' . esc_html__( 'Advanced trusted-proxy configuration for MCP rate-limit client-IP detection.', 'mcp-adapter' ) . '</p>';
+			echo '<header class="wp-mcp-adapter-page-heading"><h1>' . esc_html__( 'Network', 'mcp-adapter' ) . '</h1><p>' . esc_html__( 'Tell Mycelium which hosting proxy may supply the client IP used by MCP rate limits.', 'mcp-adapter' ) . '</p></header>';
 			self::render_trusted_proxy_section();
-			echo '<p class="wp-mcp-adapter-hint">' . esc_html__( 'License status is informational and deferred for this build.', 'mcp-adapter' ) . '</p>';
+			echo '<details class="wp-mcp-network-license"><summary>' . esc_html__( 'Product & license information', 'mcp-adapter' ) . '</summary><p>' . esc_html__( 'License status is informational and deferred for this build.', 'mcp-adapter' ) . '</p></details>';
 			return;
 		}
 		self::render_master_toggle_section();
+		$rules_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, array( 'mcp_protection_view' => 'rules' ) );
+		$exceptions_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, array( 'mcp_protection_view' => 'exceptions' ) );
+		echo '<nav class="wp-mcp-adapter-internal-tabs" aria-label="' . esc_attr( __( 'Data protection sections', 'mcp-adapter' ) ) . '"><a href="' . esc_url( $rules_url ) . '"' . ( 'rules' === $protection_view ? ' aria-current="page"' : '' ) . '>' . esc_html__( 'Filtering rules', 'mcp-adapter' ) . '</a><a href="' . esc_url( $exceptions_url ) . '"' . ( 'exceptions' === $protection_view ? ' aria-current="page"' : '' ) . '>' . esc_html__( 'Ability exceptions', 'mcp-adapter' ) . '</a></nav>';
+		if ( 'exceptions' === $protection_view ) {
+			self::render_exemptions_section();
+			return;
+		}
 		self::render_keyword_list_section();
-		self::render_exemptions_section();
 	}
 
 	// ---------------------------------------------------------------------
@@ -163,18 +171,13 @@ final class SafetyTab {
 	private static function render_master_toggle_section(): void {
 		$enabled = Repo::is_master_enabled();
 		?>
-		<h2><?php esc_html_e( 'Response filtering', 'mcp-adapter' ); ?></h2>
-		<form method="post" action="" class="wp-mcp-adapter-card">
+		<form method="post" action="" class="wp-mcp-adapter-card wp-mcp-protection-summary">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="master_toggle" />
 
-			<label class="wp-mcp-adapter-master-toggle-row">
-				<input type="checkbox" name="mcp_master_enabled" value="1" <?php checked( $enabled ); ?> id="mcp-master-toggle" />
-				<span>
-					<strong><?php esc_html_e( 'Filter personal data and payment identifiers in AI responses', 'mcp-adapter' ); ?></strong><br>
-					<span class="wp-mcp-adapter-master-toggle-sub"><?php esc_html_e( 'Default ON. Bucket 1 secrets (passwords, API keys, tokens) are filtered regardless.', 'mcp-adapter' ); ?></span>
-				</span>
-			</label>
+			<div class="wp-mcp-setting-row wp-mcp-secrets-row"><div><strong><?php esc_html_e( 'Secrets are always filtered', 'mcp-adapter' ); ?></strong><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Passwords, API keys and tokens', 'mcp-adapter' ); ?></p></div><span class="wp-mcp-adapter-badge"><?php esc_html_e( 'Always on', 'mcp-adapter' ); ?></span></div>
+			<details class="wp-mcp-secrets-details"><summary><?php esc_html_e( 'View protected secret fields', 'mcp-adapter' ); ?></summary><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Secrets cannot be removed or exempted.', 'mcp-adapter' ); ?></p><div class="wp-mcp-adapter-secrets-list"><?php echo esc_html( implode( ', ', Repo::bucket1_default_keywords() ) ); ?></div></details>
+			<div class="wp-mcp-setting-row wp-mcp-contact-row"><div><h3><?php esc_html_e( 'Contact & payment filtering', 'mcp-adapter' ); ?></h3><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'One setting for both configurable groups', 'mcp-adapter' ); ?></p></div><label class="wp-mcp-switch"><input type="checkbox" name="mcp_master_enabled" value="1" <?php checked( $enabled ); ?> id="mcp-master-toggle" aria-label="<?php esc_attr_e( 'Filter contact and payment fields', 'mcp-adapter' ); ?>" /><span id="mcp-master-state" data-on="<?php esc_attr_e( 'On', 'mcp-adapter' ); ?>" data-off="<?php esc_attr_e( 'Off', 'mcp-adapter' ); ?>"><?php echo esc_html( $enabled ? __( 'On', 'mcp-adapter' ) : __( 'Off', 'mcp-adapter' ) ); ?></span></label></div>
 
 			<div id="mcp-master-warning" class="wp-mcp-adapter-warning <?php echo $enabled ? 'wp-mcp-adapter-is-hidden' : ''; ?>">
 				<p class="wp-mcp-adapter-warning-title">⚠️ <?php esc_html_e( 'Disabling personal-data and payment-identifier filtering', 'mcp-adapter' ); ?></p>
@@ -193,7 +196,7 @@ final class SafetyTab {
 				</label>
 			</div>
 
-			<p class="wp-mcp-adapter-submit-row">
+			<p class="wp-mcp-adapter-submit-row" id="mcp-master-actions">
 				<?php submit_button( __( 'Save response filtering', 'mcp-adapter' ), 'primary', 'submit', false ); ?>
 			</p>
 		</form>
@@ -202,7 +205,10 @@ final class SafetyTab {
 			var t = document.getElementById('mcp-master-toggle');
 			var w = document.getElementById('mcp-master-warning');
 			if (!t || !w) return;
+			var initial = t.checked, actions = document.getElementById('mcp-master-actions'), state = document.getElementById('mcp-master-state');
 			function sync(){
+				if (actions) actions.hidden = t.checked === initial;
+				if (state) state.textContent = state.getAttribute(t.checked ? 'data-on' : 'data-off');
 				if (t.checked) { w.classList.add('wp-mcp-adapter-is-hidden'); }
 				else { w.classList.remove('wp-mcp-adapter-is-hidden'); }
 			}
@@ -216,24 +222,8 @@ final class SafetyTab {
 	private static function render_keyword_list_section(): void {
 		$rules = self::filtered_keyword_rules();
 		?>
-		<h2><?php esc_html_e( 'Redaction rules', 'mcp-adapter' ); ?></h2>
-		<p><?php esc_html_e( 'Payment and contact rules are applied at the MCP response boundary. Removing a default rule weakens filtering; adding a custom rule strengthens it.', 'mcp-adapter' ); ?></p>
-		<details class="wp-mcp-adapter-card"><summary><?php esc_html_e( 'Always-on secrets', 'mcp-adapter' ); ?></summary><p><?php esc_html_e( 'Passwords, tokens, API keys, and similar credentials remain filtered and cannot be exempted or removed.', 'mcp-adapter' ); ?></p><div class="wp-mcp-adapter-secrets-list"><?php echo esc_html( implode( ', ', Repo::bucket1_default_keywords() ) ); ?></div></details>
-		<form method="get" class="wp-mcp-adapter-add-keyword-form">
-			<input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="safety">
-			<label><?php esc_html_e( 'Search rules', 'mcp-adapter' ); ?> <input type="search" name="mcp_rule_query" value="<?php echo esc_attr( $rules['query'] ); ?>"></label>
-			<label><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?> <select name="mcp_rule_group"><option value=""><?php esc_html_e( 'All groups', 'mcp-adapter' ); ?></option><option value="2"<?php echo '2' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Payment / regulated', 'mcp-adapter' ); ?></option><option value="3"<?php echo '3' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Contact PII', 'mcp-adapter' ); ?></option></select></label>
-			<label><?php esc_html_e( 'Rule state', 'mcp-adapter' ); ?> <select name="mcp_rule_state"><option value=""><?php esc_html_e( 'All states', 'mcp-adapter' ); ?></option><option value="default"<?php echo 'default' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Default', 'mcp-adapter' ); ?></option><option value="custom"<?php echo 'custom' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Custom', 'mcp-adapter' ); ?></option><option value="removed"<?php echo 'removed' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Removed', 'mcp-adapter' ); ?></option></select></label>
-			<?php submit_button( __( 'Filter', 'mcp-adapter' ), 'secondary', 'submit', false ); ?>
-		</form>
-		<p class="wp-mcp-adapter-hint"><?php echo esc_html( sprintf( __( '%d matching rules; showing page %d of %d.', 'mcp-adapter' ), $rules['total'], $rules['page'], $rules['pages'] ) ); ?></p>
-		<table class="widefat striped wp-mcp-adapter-table"><thead><tr><th><?php esc_html_e( 'Keyword', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'State', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'Precise action', 'mcp-adapter' ); ?></th></tr></thead><tbody>
-		<?php foreach ( $rules['items'] as $rule ) : ?><tr><td><code><?php echo esc_html( $rule['keyword'] ); ?></code></td><td><?php echo esc_html( Repo::BUCKET_PAYMENT === $rule['bucket'] ? __( 'Payment / regulated', 'mcp-adapter' ) : __( 'Contact PII', 'mcp-adapter' ) ); ?></td><td><?php echo esc_html( ucfirst( $rule['state'] ) ); ?></td><td><?php self::render_keyword_rule_action( $rule ); ?></td></tr><?php endforeach; ?>
-		<?php if ( empty( $rules['items'] ) ) : ?><tr><td colspan="4"><em><?php esc_html_e( 'No rules match this filter.', 'mcp-adapter' ); ?></em></td></tr><?php endif; ?>
-		</tbody></table>
-		<?php self::render_keyword_pagination( $rules ); ?>
 
-		<h3 class="wp-mcp-adapter-section-spaced"><?php esc_html_e( 'Add a custom keyword', 'mcp-adapter' ); ?></h3>
+		<details class="wp-mcp-add-keyword" <?php echo '' !== self::draft_value( 'mcp_keyword' ) ? 'open' : ''; ?>><summary class="button"><?php esc_html_e( 'Add keyword', 'mcp-adapter' ); ?></summary>
 		<form method="post" action="" class="wp-mcp-adapter-add-keyword-form">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="add_keyword" />
@@ -241,14 +231,30 @@ final class SafetyTab {
 			<input id="mcp-custom-keyword" type="text" name="mcp_keyword" class="wp-mcp-adapter-keyword-input" placeholder="e.g. gravity_forms_secret" value="<?php echo esc_attr( self::draft_value( 'mcp_keyword' ) ); ?>" required />
 			<label for="mcp-custom-bucket"><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?></label>
 			<select id="mcp-custom-bucket" name="mcp_bucket">
-				<option value="3"<?php echo '3' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Bucket 3 (contact PII)', 'mcp-adapter' ); ?></option>
-				<option value="2"<?php echo '2' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Bucket 2 (payment / regulated)', 'mcp-adapter' ); ?></option>
+				<option value="3"<?php echo '3' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Contact information', 'mcp-adapter' ); ?></option>
+				<option value="2"<?php echo '2' === self::draft_value( 'mcp_bucket', '3' ) ? ' selected' : ''; ?>><?php esc_html_e( 'Payment / regulated', 'mcp-adapter' ); ?></option>
 			</select>
 			<?php submit_button( __( 'Add', 'mcp-adapter' ), 'secondary', 'submit', false ); ?>
 		</form>
 		<p class="wp-mcp-adapter-hint wp-mcp-adapter-hint--spaced">
-			<?php esc_html_e( 'Bucket 1 is hardcoded. Custom keywords go to Bucket 2 or Bucket 3 only.', 'mcp-adapter' ); ?>
+			<?php esc_html_e( 'Secrets remain permanently filtered. Custom keywords apply to contact or payment data.', 'mcp-adapter' ); ?>
 		</p>
+
+		</details>
+		<form method="get" class="wp-mcp-adapter-add-keyword-form">
+			<input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="safety">
+			<label><?php esc_html_e( 'Search rules', 'mcp-adapter' ); ?> <input type="search" name="mcp_rule_query" value="<?php echo esc_attr( $rules['query'] ); ?>"></label>
+			<label><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?> <select name="mcp_rule_group"><option value=""><?php esc_html_e( 'All groups', 'mcp-adapter' ); ?></option><option value="2"<?php echo '2' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Payment / regulated', 'mcp-adapter' ); ?></option><option value="3"<?php echo '3' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Contact information', 'mcp-adapter' ); ?></option></select></label>
+			<label><?php esc_html_e( 'Rule state', 'mcp-adapter' ); ?> <select name="mcp_rule_state"><option value=""><?php esc_html_e( 'All states', 'mcp-adapter' ); ?></option><option value="default"<?php echo 'default' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Default', 'mcp-adapter' ); ?></option><option value="custom"<?php echo 'custom' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Custom', 'mcp-adapter' ); ?></option><option value="removed"<?php echo 'removed' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Removed', 'mcp-adapter' ); ?></option></select></label>
+			<?php submit_button( __( 'Filter', 'mcp-adapter' ), 'secondary', 'submit', false ); ?>
+		</form>
+		<p class="wp-mcp-adapter-hint"><?php echo esc_html( sprintf( __( '%d matching rules; showing page %d of %d.', 'mcp-adapter' ), $rules['total'], $rules['page'], $rules['pages'] ) ); ?></p>
+		<table class="widefat striped wp-mcp-adapter-table wp-mcp-adapter-rules-table"><thead><tr><th><?php esc_html_e( 'Keyword', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'State', 'mcp-adapter' ); ?></th><th><?php esc_html_e( 'Action', 'mcp-adapter' ); ?></th></tr></thead><tbody>
+		<?php foreach ( $rules['items'] as $rule ) : ?><tr class="<?php echo 'removed' === $rule['state'] ? 'wp-mcp-adapter-removed-row' : ''; ?>"><td><code class="<?php echo 'removed' === $rule['state'] ? 'wp-mcp-adapter-removed-keyword' : ''; ?>"><?php echo esc_html( $rule['keyword'] ); ?></code><small><?php echo esc_html( Repo::BUCKET_PAYMENT === $rule['bucket'] ? __( 'Payment / regulated', 'mcp-adapter' ) : __( 'Contact information', 'mcp-adapter' ) ); ?> · <?php echo esc_html( 'custom' === $rule['state'] ? __( 'Custom', 'mcp-adapter' ) : __( 'Default', 'mcp-adapter' ) ); ?></small></td><td><span class="wp-mcp-adapter-badge <?php echo 'removed' === $rule['state'] ? 'wp-mcp-adapter-badge--warning' : 'wp-mcp-adapter-badge--allowed'; ?>"><?php echo esc_html( 'removed' === $rule['state'] ? __( 'Excluded', 'mcp-adapter' ) : __( 'Filtered', 'mcp-adapter' ) ); ?></span></td><td><?php self::render_keyword_rule_action( $rule ); ?></td></tr><?php endforeach; ?>
+		<?php if ( empty( $rules['items'] ) ) : ?><tr><td colspan="3"><em><?php esc_html_e( 'No rules match this filter.', 'mcp-adapter' ); ?></em></td></tr><?php endif; ?>
+		</tbody></table>
+		<?php self::render_keyword_pagination( $rules ); ?>
+
 
 		<form method="post" action="" class="wp-mcp-adapter-restore-form">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
@@ -289,7 +295,7 @@ final class SafetyTab {
 	/** @return array{items:array<int,array{keyword:string,bucket:int,state:string}>,total:int,page:int,pages:int,query:string,group:string,state:string} */
 	private static function filtered_keyword_rules(): array {
 		$query = isset( $_GET['mcp_rule_query'] ) ? strtolower( trim( wp_unslash( (string) $_GET['mcp_rule_query'] ) ) ) : '';
-		$group = isset( $_GET['mcp_rule_group'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_group'] ) ) : '';
+		$group = isset( $_GET['mcp_rule_group'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_group'] ) ) : '3';
 		$state = isset( $_GET['mcp_rule_state'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_state'] ) ) : '';
 		$items = array();
 		foreach ( array( Repo::BUCKET_PAYMENT, Repo::BUCKET_CONTACT ) as $bucket ) {
@@ -309,7 +315,7 @@ final class SafetyTab {
 	/** @param array{keyword:string,bucket:int,state:string} $rule */
 	private static function render_keyword_rule_action( array $rule ): void {
 		$action = 'custom' === $rule['state'] ? 'remove_custom_keyword' : ( 'removed' === $rule['state'] ? 'add_keyword' : 'remove_default_keyword' );
-		$label = 'custom' === $rule['state'] ? __( 'Remove custom rule', 'mcp-adapter' ) : ( 'removed' === $rule['state'] ? __( 'Restore default rule', 'mcp-adapter' ) : __( 'Remove default rule', 'mcp-adapter' ) );
+		$label = 'custom' === $rule['state'] ? __( 'Remove', 'mcp-adapter' ) : ( 'removed' === $rule['state'] ? __( 'Restore', 'mcp-adapter' ) : __( 'Exclude', 'mcp-adapter' ) );
 		echo '<form method="post" class="wp-mcp-adapter-row-form">'; wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); echo '<input type="hidden" name="mcp_safety_action" value="' . esc_attr( $action ) . '"><input type="hidden" name="mcp_keyword" value="' . esc_attr( $rule['keyword'] ) . '"><input type="hidden" name="mcp_bucket" value="' . esc_attr( (string) $rule['bucket'] ) . '">';
 		if ( 'default' === $rule['state'] && Repo::BUCKET_PAYMENT === $rule['bucket'] ) { echo '<label><input type="checkbox" name="mcp_default_confirm" value="1" required> ' . esc_html__( 'Confirm payment-filtering impact', 'mcp-adapter' ) . '</label> '; }
 		echo '<button type="submit" class="button' . ( 'default' === $rule['state'] ? ' button-link-delete' : '' ) . '">' . esc_html( $label ) . '</button></form>';
@@ -329,49 +335,27 @@ final class SafetyTab {
 		$mode      = self::draft_value( 'mcp_proxy_mode', Repo::get_trusted_proxy_mode() );
 		$allowlist = self::draft_value( 'mcp_proxy_allowlist', Repo::get_trusted_proxy_allowlist_raw() );
 		?>
-		<h2><?php esc_html_e( 'Trusted proxy', 'mcp-adapter' ); ?></h2>
-		<p><?php esc_html_e( 'Configure how the rate limiter detects the real client IP when your site is behind a CDN or load balancer.', 'mcp-adapter' ); ?></p>
-
-		<form method="post" action="" class="wp-mcp-adapter-card">
+		<section class="wp-mcp-adapter-network-setting">
+		<div class="wp-mcp-setting-heading"><h2><?php esc_html_e( 'Trusted proxy', 'mcp-adapter' ); ?></h2><span class="wp-mcp-adapter-badge"><?php echo esc_html( Repo::is_trusted_proxy_enabled() ? __( 'On', 'mcp-adapter' ) : __( 'Off', 'mcp-adapter' ) ); ?></span></div>
+		<form method="post" action="" class="wp-mcp-adapter-card" data-mcp-network-form data-review-label="<?php esc_attr_e( 'Review changes', 'mcp-adapter' ); ?>">
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="trusted_proxy" />
 			<input type="hidden" name="mcp_section" value="network" />
-
-			<label class="wp-mcp-adapter-radio-row">
-				<input type="checkbox" name="mcp_proxy_enabled" value="1" <?php checked( $enabled ); ?> />
-				<strong><?php esc_html_e( 'Enable trusted proxy IP detection', 'mcp-adapter' ); ?></strong>
-			</label>
-
-			<fieldset class="wp-mcp-adapter-fieldset">
-				<legend><?php esc_html_e( 'Mode', 'mcp-adapter' ); ?></legend>
-
-				<label class="wp-mcp-adapter-radio-row">
-					<input type="radio" name="mcp_proxy_mode" value="cloudflare" <?php checked( $mode, Repo::PROXY_MODE_CLOUDFLARE ); ?> />
-					<span>
-						<strong><?php esc_html_e( 'Cloudflare preset', 'mcp-adapter' ); ?></strong><br>
-						<span class="wp-mcp-adapter-radio-sub">
-							<?php esc_html_e( 'Adapter accepts CF-Connecting-IP only when REMOTE_ADDR is a Cloudflare edge IP.', 'mcp-adapter' ); ?>
-						</span>
-					</span>
-				</label>
-
-				<label class="wp-mcp-adapter-radio-row wp-mcp-adapter-radio-row--top">
-					<input type="radio" name="mcp_proxy_mode" value="custom" <?php checked( $mode, Repo::PROXY_MODE_CUSTOM ); ?> />
-					<span class="wp-mcp-adapter-radio-body">
-						<strong><?php esc_html_e( 'Custom IP allowlist', 'mcp-adapter' ); ?></strong><br>
-						<span class="wp-mcp-adapter-radio-sub"><?php esc_html_e( 'One IP or CIDR range per line. Lines starting with # are ignored.', 'mcp-adapter' ); ?></span><br>
-						<textarea name="mcp_proxy_allowlist" rows="4" class="wp-mcp-adapter-allowlist-textarea"
-							placeholder="10.0.0.0/8&#10;192.168.1.1"><?php echo esc_textarea( $allowlist ); ?></textarea>
-					</span>
-				</label>
-			</fieldset>
-
-			<p class="wp-mcp-adapter-rationale">
-				<?php esc_html_e( 'Why this matters: when the rate limiter cannot trust X-Forwarded-For, attackers behind the CDN can spoof the client IP and bypass rate limits. The allowlist ensures only requests originating from your CDN edge are trusted.', 'mcp-adapter' ); ?>
-			</p>
-
-			<?php submit_button( __( 'Save Trusted Proxy Settings', 'mcp-adapter' ) ); ?>
+			<div class="wp-mcp-setting-row">
+				<div><h3><?php esc_html_e( 'Identify client IPs behind a proxy', 'mcp-adapter' ); ?></h3><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Use trusted forwarding headers for rate limiting.', 'mcp-adapter' ); ?></p></div>
+				<label class="wp-mcp-switch"><input type="checkbox" name="mcp_proxy_enabled" value="1" aria-label="<?php esc_attr_e( 'Enable trusted proxy IP detection', 'mcp-adapter' ); ?>" <?php checked( $enabled ); ?> /><span data-mcp-network-state data-on="<?php esc_attr_e( 'On', 'mcp-adapter' ); ?>" data-off="<?php esc_attr_e( 'Off', 'mcp-adapter' ); ?>"><?php echo esc_html( $enabled ? __( 'On', 'mcp-adapter' ) : __( 'Off', 'mcp-adapter' ) ); ?></span></label>
+			</div>
+			<div class="wp-mcp-network-fields">
+				<label for="mcp-proxy-mode"><?php esc_html_e( 'Trusted source', 'mcp-adapter' ); ?></label>
+				<select id="mcp-proxy-mode" name="mcp_proxy_mode"><option value="cloudflare" <?php selected( $mode, Repo::PROXY_MODE_CLOUDFLARE ); ?>><?php esc_html_e( 'Cloudflare preset', 'mcp-adapter' ); ?></option><option value="custom" <?php selected( $mode, Repo::PROXY_MODE_CUSTOM ); ?>><?php esc_html_e( 'Custom IP / CIDR allowlist', 'mcp-adapter' ); ?></option></select>
+				<p class="wp-mcp-adapter-hint" data-mcp-cloudflare-hint><?php esc_html_e( 'Trust CF-Connecting-IP only when the request comes from a Cloudflare edge IP.', 'mcp-adapter' ); ?></p>
+				<div data-mcp-custom-proxy><label for="mcp-proxy-allowlist"><?php esc_html_e( 'Trusted IP addresses', 'mcp-adapter' ); ?></label><textarea id="mcp-proxy-allowlist" name="mcp_proxy_allowlist" rows="4" class="wp-mcp-adapter-allowlist-textarea" placeholder="10.0.0.0/8&#10;192.168.1.1"><?php echo esc_textarea( $allowlist ); ?></textarea><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'One IP or CIDR range per line. Lines starting with # are ignored.', 'mcp-adapter' ); ?></p></div>
+			</div>
+			<div class="wp-mcp-form-actions"><button type="reset" class="button"><?php esc_html_e( 'Discard', 'mcp-adapter' ); ?></button><button type="submit" class="button button-primary" data-mcp-network-review><?php esc_html_e( 'Save Trusted Proxy Settings', 'mcp-adapter' ); ?></button></div>
+			<dialog class="wp-mcp-network-review" data-mcp-network-dialog aria-labelledby="mcp-network-review-heading"><h2 id="mcp-network-review-heading"><?php esc_html_e( 'Review network changes', 'mcp-adapter' ); ?></h2><p><?php esc_html_e( 'Trusted proxy configuration affects how request limits identify clients. Only trust proxy addresses you control.', 'mcp-adapter' ); ?></p><dl><dt><?php esc_html_e( 'Proxy IP detection', 'mcp-adapter' ); ?></dt><dd data-mcp-review-enabled></dd><dt><?php esc_html_e( 'Trusted source', 'mcp-adapter' ); ?></dt><dd data-mcp-review-mode></dd></dl><pre data-mcp-review-allowlist></pre><div class="wp-mcp-form-actions"><button type="button" class="button" data-mcp-network-cancel><?php esc_html_e( 'Back to editing', 'mcp-adapter' ); ?></button><button type="submit" class="button button-primary" data-mcp-network-save><?php esc_html_e( 'Save settings', 'mcp-adapter' ); ?></button></div></dialog>
 		</form>
+		<div class="wp-mcp-network-note"><strong><?php esc_html_e( 'Advanced network configuration', 'mcp-adapter' ); ?></strong><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Only trust proxy addresses that you control. This setting affects how request limits identify clients.', 'mcp-adapter' ); ?></p></div>
+		</section>
 		<?php
 	}
 

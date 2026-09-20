@@ -17,6 +17,10 @@
 		const value = theme === 'light' ? 'light' : 'dark';
 		if ( root ) {
 			root.dataset.theme = value;
+			const mount = root.querySelector ? root.querySelector( '#abilities-kl-app' ) : null;
+			if ( mount ) {
+				mount.classList.toggle( 'light-theme', value === 'light' );
+			}
 		}
 
 		try {
@@ -27,7 +31,24 @@
 	}
 
 	function initialize() {
-		document.querySelectorAll( '.mycelium-admin-shell' ).forEach( ( root ) => apply( root, read() ) );
+		document.querySelectorAll( '.mycelium-admin-shell' ).forEach( ( root ) => {
+			apply( root, read() );
+			const mount = root.querySelector ? root.querySelector( '[data-mycelium-default-dashboard="true"]' ) : null;
+			if ( mount && window.location && ! window.location.hash ) {
+				window.location.hash = '/dashboard';
+			}
+		} );
+	}
+
+	if ( document.addEventListener ) {
+		document.addEventListener( 'click', ( event ) => {
+			const toggle = event.target.closest( '[data-mycelium-theme-toggle]' );
+			if ( ! toggle ) {
+				return;
+			}
+			const root = toggle.closest( '.mycelium-admin-shell' );
+			apply( root, read() === 'dark' ? 'light' : 'dark' );
+		} );
 	}
 
 	/* Fixture-only callers can request a safe representative mode. Production

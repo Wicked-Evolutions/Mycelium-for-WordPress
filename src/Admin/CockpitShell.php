@@ -44,8 +44,17 @@ final class CockpitShell {
 	/** Top-level menu slug — the cockpit root. */
 	public const PAGE_SLUG = 'mycelium';
 
-	/** Submenu slug: the abilities/permissions dashboard mount point. */
-	public const SUBPAGE_ABILITIES = 'mycelium';
+	/** The dashboard shares the top-level slug so Mycelium opens its overview. */
+	public const SUBPAGE_DASHBOARD = 'mycelium';
+
+	/** Submenu slug: the existing abilities explorer and permissions renderer. */
+	public const SUBPAGE_ABILITIES = 'mycelium-abilities';
+
+	/** Submenu slug: an explicit shortcut into the existing permissions view. */
+	public const SUBPAGE_PERMISSIONS = 'mycelium-permissions';
+
+	/** Submenu slug: an explicit shortcut into the existing MCP safety view. */
+	public const SUBPAGE_MCP_DATA_PROTECTION = 'mycelium-mcp-data-protection';
 
 	/** Submenu slug: the Knowledge Layer SPA mount point. */
 	public const SUBPAGE_KNOWLEDGE = 'mycelium-knowledge';
@@ -90,6 +99,9 @@ final class CockpitShell {
 		add_action( 'admin_menu', array( self::class, 'add_menu' ), 11 );
 		add_action( 'network_admin_menu', array( self::class, 'add_menu' ), 11 );
 		add_action( 'admin_enqueue_scripts', array( self::class, 'enqueue_assets' ) );
+		add_filter( 'parent_file', array( self::class, 'knowledge_menu_parent' ) );
+		add_filter( 'submenu_file', array( self::class, 'knowledge_menu_shortcut' ) );
+		add_filter( 'admin_body_class', array( self::class, 'admin_body_class' ) );
 		NoticeIsolation::register( $sibling_guard );
 	}
 
@@ -117,6 +129,12 @@ final class CockpitShell {
 			false
 		);
 		AbilityExplorer::enqueue_assets();
+		// The shortcut uses the same native Safety renderer, so it also needs
+		// the adapter's assets during enqueueing, before that renderer runs.
+		if ( self::SUBPAGE_MCP_DATA_PROTECTION === ( $_GET['page'] ?? '' ) && self::adapter_is_available() ) {
+			$adapter = self::ADAPTER_PAGE_CLASS;
+			$adapter::enqueue_assets( self::SUBPAGE_ADAPTER );
+		}
 	}
 
 	/**
@@ -140,20 +158,37 @@ final class CockpitShell {
 			__( 'Mycelium', 'mycelium' ),
 			$capability,
 			self::PAGE_SLUG,
-			array( self::class, 'render_abilities_dashboard' ),
+			array( self::class, 'render_default_landing' ),
 			'dashicons-networking',
 			80
 		);
 		if ( is_string( $top_level_hook ) ) {
 			NoticeIsolation::record_owned_screen( self::PAGE_SLUG, $top_level_hook );
+			// The Knowledge bundle intentionally owns its own asset enqueue gate.
+			// Route the shell root to that existing page before headers are emitted
+			// instead of duplicating its asset registration on a second hook.
+			add_action( 'load-' . $top_level_hook, array( self::class, 'maybe_redirect_default_dashboard' ) );
 		}
 
-		// Submenu 1 — Abilities & Permissions (the default submenu shares the
-		// parent slug so the top-level click lands here).
+		// These shortcuts deliberately reuse their existing renderers. They do not
+		// introduce a second data path for the same governed screen.
+		$dashboard_hook = add_submenu_page(
+			self::PAGE_SLUG,
+			__( 'Dashboard', 'mycelium' ),
+			__( 'Dashboard', 'mycelium' ),
+			$capability,
+			self::SUBPAGE_DASHBOARD,
+			array( self::class, 'render_default_landing' )
+		);
+		if ( is_string( $dashboard_hook ) ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_DASHBOARD, $dashboard_hook );
+			add_action( 'load-' . $dashboard_hook, array( self::class, 'maybe_redirect_default_dashboard' ) );
+		}
+
 		$abilities_hook = add_submenu_page(
 			self::PAGE_SLUG,
-			__( 'Abilities & Permissions', 'mycelium' ),
-			__( 'Abilities & Permissions', 'mycelium' ),
+			__( 'Abilities', 'mycelium' ),
+			__( 'Abilities', 'mycelium' ),
 			$capability,
 			self::SUBPAGE_ABILITIES,
 			array( self::class, 'render_abilities_dashboard' )
@@ -162,9 +197,43 @@ final class CockpitShell {
 			NoticeIsolation::record_owned_screen( self::SUBPAGE_ABILITIES, $abilities_hook );
 		}
 
-		// Submenu 2 — Knowledge Layer SPA mount point.
-		$knowledge_hook = add_submenu_page(
+		$permissions_hook = add_submenu_page(
 			self::PAGE_SLUG,
+			__( 'Permissions', 'mycelium' ),
+			__( 'Permissions', 'mycelium' ),
+			$capability,
+			self::SUBPAGE_PERMISSIONS,
+			array( self::class, 'render_permissions_dashboard' )
+		);
+		if ( is_string( $permissions_hook ) ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_PERMISSIONS, $permissions_hook );
+		}
+
+		if ( self::adapter_is_available() ) {
+			$data_protection_hook = add_submenu_page(
+				self::PAGE_SLUG,
+				__( 'MCP Data Protection', 'mycelium' ),
+				__( 'MCP Data Protection', 'mycelium' ),
+				$capability,
+				self::SUBPAGE_MCP_DATA_PROTECTION,
+				array( self::class, 'render_mcp_data_protection' )
+			);
+			if ( is_string( $data_protection_hook ) ) {
+				NoticeIsolation::record_owned_screen( self::SUBPAGE_MCP_DATA_PROTECTION, $data_protection_hook );
+			}
+		}
+
+		$adapter_hook = self::reparent_adapter( $capability );
+		if ( null !== $adapter_hook ) {
+			NoticeIsolation::record_owned_screen( self::SUBPAGE_ADAPTER, $adapter_hook );
+			add_action( 'load-' . $adapter_hook, array( self::class, 'maybe_redirect_adapter_default' ) );
+		}
+
+		// Register the existing Knowledge URL as a hidden admin page. Registering
+		// under Mycelium and then removing it makes WordPress resolve a different
+		// hook on direct requests, rejecting otherwise authorized administrators.
+		$knowledge_hook = add_submenu_page(
+			'',
 			__( 'Knowledge Layer', 'mycelium' ),
 			__( 'Knowledge Layer', 'mycelium' ),
 			$capability,
@@ -173,12 +242,48 @@ final class CockpitShell {
 		);
 		if ( is_string( $knowledge_hook ) ) {
 			NoticeIsolation::record_owned_screen( self::SUBPAGE_KNOWLEDGE, $knowledge_hook );
+			add_action( 'load-' . $knowledge_hook, static function (): void {
+				$GLOBALS['title'] = __( 'Mycelium', 'mycelium' );
+			} );
 		}
+		if ( function_exists( 'remove_submenu_page' ) ) {
+			remove_submenu_page( '', self::SUBPAGE_KNOWLEDGE );
+		}
+	}
 
-		$adapter_hook = self::reparent_adapter( $capability );
-		if ( null !== $adapter_hook ) {
-			NoticeIsolation::record_owned_screen( self::SUBPAGE_ADAPTER, $adapter_hook );
+	/** Keep the hidden Knowledge application inside the Mycelium menu. */
+	public static function knowledge_menu_parent( $parent_file ) {
+		return NoticeIsolation::is_owned_screen() && self::SUBPAGE_KNOWLEDGE === ( $_GET['page'] ?? '' )
+			? self::PAGE_SLUG
+			: $parent_file;
+	}
+
+	/** Only Dashboard has a WordPress shortcut within the Knowledge application. */
+	public static function knowledge_menu_shortcut( $submenu_file ) {
+		if ( ! NoticeIsolation::is_owned_screen() ) {
+			return $submenu_file;
 		}
+		$page = $_GET['page'] ?? '';
+		if ( self::SUBPAGE_KNOWLEDGE === $page ) {
+			return 'overview' === self::current_area() ? self::SUBPAGE_DASHBOARD : self::SUBPAGE_KNOWLEDGE;
+		}
+		if ( self::PAGE_SLUG === $page && 'abilities' === self::current_area() ) {
+			return 'permissions' === ( $_GET['abilities_view'] ?? '' ) ? self::SUBPAGE_PERMISSIONS : self::SUBPAGE_ABILITIES;
+		}
+		if ( self::SUBPAGE_ADAPTER === $page ) {
+			if ( 'settings' === self::current_area() ) {
+				return self::SUBPAGE_KNOWLEDGE;
+			}
+			if ( 'abilities' === self::current_area() ) {
+				return 'safety' === ( $_GET['tab'] ?? '' ) ? self::SUBPAGE_MCP_DATA_PROTECTION : self::SUBPAGE_ABILITIES;
+			}
+		}
+		return $submenu_file;
+	}
+
+	/** Remove WordPress content gutters only on a resolved, owned screen. */
+	public static function admin_body_class( string $classes ): string {
+		return NoticeIsolation::is_owned_screen() ? $classes . ' mycelium-admin-screen' : $classes;
 	}
 
 	/**
@@ -218,8 +323,8 @@ final class CockpitShell {
 
 		$hook = add_submenu_page(
 			self::PAGE_SLUG,
-			__( 'MCP Adapter', 'mycelium' ),
-			__( 'MCP Adapter', 'mycelium' ),
+			__( 'AI Connections', 'mycelium' ),
+			__( 'AI Connections', 'mycelium' ),
 			$capability,
 			self::SUBPAGE_ADAPTER,
 			array( $adapter, 'render_page' )
@@ -261,8 +366,76 @@ final class CockpitShell {
 	 * TurnEngine under the admin's identity + the interactive approval posture.
 	 */
 	public static function render_abilities_dashboard(): void {
+		self::render_ability_surface();
+	}
+
+	/** Render the established permissions view without introducing a new writer. */
+	public static function render_permissions_dashboard(): void {
+		self::render_ability_surface( 'permissions' );
+	}
+
+	/**
+	 * The root slug used to be the Ability Explorer. Keep those bookmarked
+	 * `mycelium_area=abilities` destinations working while making an unqualified
+	 * Mycelium click land on Dashboard.
+	 */
+	public static function render_default_landing(): void {
+		// The explorer has long emitted this view key on the root slug. Keep a
+		// direct permission bookmark valid even when it predates the shell area.
+		$requested_view = isset( $_GET['abilities_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['abilities_view'] ) ) : '';
+		if ( 'abilities' === self::current_area() || in_array( $requested_view, array( 'explorer', 'permissions' ), true ) || ( self::$sibling_guard && ! self::$sibling_guard->should_register() ) ) {
+			self::render_ability_surface();
+			return;
+		}
+		self::render_knowledge_mount();
+	}
+
+	/**
+	 * Route an unqualified cockpit root request through the established Knowledge
+	 * page, where its SPA bundle is already capability-gated and enqueued.
+	 *
+	 * This runs from the WordPress screen load hook, before admin output. Direct
+	 * legacy root ability and permissions requests remain on their existing
+	 * native renderer.
+	 */
+	public static function maybe_redirect_default_dashboard(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation state.
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only legacy view selection.
+		$view = isset( $_GET['abilities_view'] ) ? sanitize_key( wp_unslash( (string) $_GET['abilities_view'] ) ) : '';
+		if ( self::SUBPAGE_DASHBOARD !== $page || '' !== $view || 'abilities' === self::current_area() || ( self::$sibling_guard && ! self::$sibling_guard->should_register() ) || headers_sent() ) {
+			return;
+		}
+
+		wp_safe_redirect( self::area_url( 'overview' ) );
+		exit;
+	}
+
+	/**
+	 * The re-parented adapter keeps its legacy slug, but the visible AI
+	 * Connections shortcut starts at its existing Bridges (clients) tab.
+	 */
+	public static function maybe_redirect_adapter_default(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only navigation state.
+		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : '';
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only adapter tab selection.
+		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';
+		if ( self::SUBPAGE_ADAPTER !== $page || '' !== $tab || headers_sent() ) {
+			return;
+		}
+
+		wp_safe_redirect( self::area_url( 'connections' ) );
+		exit;
+	}
+
+	/** Render a native ability surface while retaining its existing query contract. */
+	private static function render_ability_surface( ?string $view = null ): void {
 		if ( ! current_user_can( self::capability() ) ) {
 			return;
+		}
+		$previous_view = $_GET['abilities_view'] ?? null;
+		if ( null !== $view ) {
+			$_GET['abilities_view'] = $view;
 		}
 		self::render_shell_start();
 		NoticeIsolation::render_owned_notice_region();
@@ -274,6 +447,34 @@ final class CockpitShell {
 		echo '</div>';
 		echo '<div id="mycelium-chat-app" class="mycelium-mount" data-surface="cockpit-chat" hidden></div>';
 		self::render_shell_end();
+		if ( null === $previous_view ) {
+			unset( $_GET['abilities_view'] );
+		} else {
+			$_GET['abilities_view'] = $previous_view;
+		}
+	}
+
+	/** Route the shortcut through the adapter's unchanged safety renderer. */
+	public static function render_mcp_data_protection(): void {
+		if ( ! self::adapter_is_available() ) {
+			return;
+		}
+		$previous_page = $_GET['page'] ?? null;
+		$previous_tab = $_GET['tab'] ?? null;
+		$_GET['page'] = self::SUBPAGE_ADAPTER;
+		$_GET['tab']  = 'safety';
+		$adapter      = self::ADAPTER_PAGE_CLASS;
+		$adapter::render_page();
+		if ( null === $previous_page ) {
+			unset( $_GET['page'] );
+		} else {
+			$_GET['page'] = $previous_page;
+		}
+		if ( null === $previous_tab ) {
+			unset( $_GET['tab'] );
+		} else {
+			$_GET['tab'] = $previous_tab;
+		}
 	}
 
 	/**
@@ -301,7 +502,10 @@ final class CockpitShell {
 		if ( self::adapter_is_available() ) {
 			$settings_links = ' data-mycelium-settings-network-url="' . esc_attr( self::area_url( 'settings-network' ) ) . '" data-mycelium-settings-license-url="' . esc_attr( self::area_url( 'settings-license' ) ) . '"';
 		}
-		echo '<div id="abilities-kl-app"' . $settings_links . '>';
+		$default_dashboard = self::SUBPAGE_DASHBOARD === ( isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : '' )
+			? ' data-mycelium-default-dashboard="true"'
+			: '';
+		echo '<div id="abilities-kl-app"' . $settings_links . $default_dashboard . '>';
 		echo '<p>' . esc_html__( 'The Knowledge Layer interface mounts here.', 'mycelium' ) . '</p>';
 		echo '</div>';
 		echo '</div>';
@@ -315,7 +519,7 @@ final class CockpitShell {
 	public static function render_shell_start(): void {
 		echo '<div class="wrap mycelium-admin-shell" data-chat-mode="hidden" data-theme="dark">';
 		echo '<header class="mycelium-shell-header">';
-		echo '<a class="mycelium-shell-brand" href="' . esc_url( self::area_url( 'overview' ) ) . '">' . esc_html__( 'Mycelium', 'mycelium' ) . '</a>';
+		echo '<a class="mycelium-shell-brand" href="' . esc_url( self::area_url( 'overview' ) ) . '"><span class="dashicons dashicons-networking" aria-hidden="true"></span>' . esc_html__( 'Mycelium', 'mycelium' ) . '</a>';
 		echo '<nav class="mycelium-shell-primary" aria-label="' . esc_attr__( 'Mycelium work areas', 'mycelium' ) . '">';
 		foreach ( self::primary_navigation() as $area => $label ) {
 			$current = self::current_area() === $area ? ' aria-current="page"' : '';
@@ -324,8 +528,9 @@ final class CockpitShell {
 		echo '</nav>';
 		echo '<div class="mycelium-shell-utilities">';
 		$current = self::current_area() === 'settings' ? ' aria-current="page"' : '';
-		echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '"' . $current . '>' . esc_html__( 'Settings', 'mycelium' ) . '</a>';
-		echo '<span class="mycelium-shell-chat-status" role="status">' . esc_html__( 'Chat planned', 'mycelium' ) . '</span>';
+		echo '<a data-mycelium-area="settings" href="' . esc_url( self::area_url( 'settings' ) ) . '" title="' . esc_attr__( 'Settings', 'mycelium' ) . '" aria-label="' . esc_attr__( 'Settings', 'mycelium' ) . '"' . $current . '><span class="dashicons dashicons-admin-generic" aria-hidden="true"></span></a>';
+		echo '<button class="mycelium-shell-chat-status" type="button" disabled aria-label="' . esc_attr__( 'Chat is planned', 'mycelium' ) . '">' . esc_html__( 'Chat planned', 'mycelium' ) . '</button>';
+		echo '<button class="mycelium-shell-theme-toggle" type="button" data-mycelium-theme-toggle title="' . esc_attr__( 'Switch appearance', 'mycelium' ) . '" aria-label="' . esc_attr__( 'Switch appearance', 'mycelium' ) . '"><span class="dashicons dashicons-lightbulb" aria-hidden="true"></span></button>';
 		echo '</div></header>';
 		echo '<div class="mycelium-shell-workspace" data-chat-mode="hidden"><main class="mycelium-shell-center">';
 	}
@@ -343,12 +548,12 @@ final class CockpitShell {
 	/** @return array<string,string> Ordered labels for the shared primary navigation. */
 	private static function primary_navigation(): array {
 		$navigation = array(
-			'overview'   => __( 'Overview', 'mycelium' ),
+			'overview'   => __( 'Dashboard', 'mycelium' ),
 			'knowledge'  => __( 'Knowledge', 'mycelium' ),
 			'abilities'  => __( 'Abilities', 'mycelium' ),
 		);
 		if ( self::adapter_is_available() ) {
-			$navigation['connections'] = __( 'Connections', 'mycelium' );
+			$navigation['connections'] = __( 'AI Connections', 'mycelium' );
 		}
 		$navigation['activity'] = __( 'Activity', 'mycelium' );
 
@@ -374,10 +579,14 @@ final class CockpitShell {
 				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'knowledge' ), $base ) . '#/documents';
 			case 'connections':
 				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'bridges', self::AREA_QUERY => 'connections' ), $base );
+			case 'connections-activity':
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'bridges', 'connections_view' => 'activity', self::AREA_QUERY => 'connections' ), $base );
+			case 'connections-diagnostics':
+				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'bridges', 'connections_view' => 'diagnostics', self::AREA_QUERY => 'connections' ), $base );
 			case 'activity':
-				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/activity';
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'activity' ), $base ) . '#/sessions';
 			case 'settings':
-				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'settings' ), $base ) . '#/diagnostics';
+				return add_query_arg( array( 'page' => self::SUBPAGE_KNOWLEDGE, self::AREA_QUERY => 'settings' ), $base ) . '#/settings';
 			case 'settings-network':
 				return add_query_arg( array( 'page' => self::SUBPAGE_ADAPTER, 'tab' => 'safety', 'mcp_section' => 'network', self::AREA_QUERY => 'settings' ), $base );
 			case 'settings-license':
@@ -398,6 +607,9 @@ final class CockpitShell {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only page selection.
 		$page = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( (string) $_GET['page'] ) ) : '';
+		if ( self::PAGE_SLUG === $page && in_array( $_GET['abilities_view'] ?? '', array( 'explorer', 'permissions' ), true ) ) {
+			return 'abilities';
+		}
 		if ( self::SUBPAGE_ADAPTER === $page ) {
 			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only tab selection.
 			$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( (string) $_GET['tab'] ) ) : '';
@@ -407,7 +619,14 @@ final class CockpitShell {
 			return 'bridges' === $tab ? 'connections' : 'abilities';
 		}
 
-		return self::SUBPAGE_KNOWLEDGE === $page ? 'knowledge' : 'abilities';
+		if ( self::SUBPAGE_KNOWLEDGE === $page ) {
+			return 'knowledge';
+		}
+		if ( in_array( $page, array( self::SUBPAGE_ABILITIES, self::SUBPAGE_PERMISSIONS, self::SUBPAGE_MCP_DATA_PROTECTION ), true ) ) {
+			return 'abilities';
+		}
+
+		return self::SUBPAGE_DASHBOARD === $page ? 'overview' : 'abilities';
 	}
 
 	/**
@@ -415,7 +634,10 @@ final class CockpitShell {
 	 */
 	public static function subpage_slugs(): array {
 		return array(
+			self::SUBPAGE_DASHBOARD,
 			self::SUBPAGE_ABILITIES,
+			self::SUBPAGE_PERMISSIONS,
+			self::SUBPAGE_MCP_DATA_PROTECTION,
 			self::SUBPAGE_KNOWLEDGE,
 			self::SUBPAGE_ADAPTER,
 		);

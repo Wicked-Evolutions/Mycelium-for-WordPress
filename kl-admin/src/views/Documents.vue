@@ -2,9 +2,9 @@
   <div class="kl-view">
     <!-- Page Header -->
     <div class="kl-page-header">
-      <h1 class="kl-page-title">{{ pageTitle }}</h1>
+      <div><h1 class="kl-page-title">{{ pageTitle }}</h1><p class="kl-page-subtitle">{{ isAllRecords ? 'Inspect the complete collection of knowledge and technical records.' : isSiteRecords ? 'The identity and context behind this site.' : 'Knowledge you can read, write and put to work.' }}</p></div>
       <span style="flex:1"></span>
-      <button class="kl-btn kl-btn-primary" @click="openCreate">+ Create</button>
+      <button class="kl-btn kl-btn-primary" @click="openCreate">New document</button>
     </div>
 
     <!-- Bulk Action Bar -->
@@ -76,7 +76,7 @@
               />
             </td>
             <td class="kl-cell-title">
-              <RouterLink :to="`/documents/${doc.id}`">{{ doc.title }}</RouterLink>
+              <RouterLink :to="detailRoute(doc.id)">{{ doc.title }}</RouterLink>
               <button
                 class="kl-btn kl-btn-sm kl-btn-ghost quick-toggle"
                 type="button"
@@ -111,10 +111,10 @@
                 <pre class="kl-quick-content">{{ quickDocument.content || 'No content.' }}</pre>
                 <pre v-if="quickDocument.metadata" class="kl-quick-metadata">{{ formatMetadata(quickDocument.metadata) }}</pre>
                 <div class="kl-quick-links">
-                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'content' } }">Open full document</RouterLink>
-                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'revisions' } }">Revisions</RouterLink>
-                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'sessions' } }">Sessions</RouterLink>
-                  <RouterLink :to="{ name: 'document-detail', params: { id: doc.id }, query: { tab: 'observations' } }">Findings</RouterLink>
+                  <RouterLink :to="detailRoute(doc.id, 'content')">Open full document</RouterLink>
+                  <RouterLink :to="detailRoute(doc.id, 'revisions')">Revisions</RouterLink>
+                  <RouterLink :to="detailRoute(doc.id, 'sessions')">Sessions</RouterLink>
+                  <RouterLink :to="detailRoute(doc.id, 'observations')">Findings</RouterLink>
                 </div>
               </template>
             </td>
@@ -296,6 +296,9 @@ const isAllRecords = computed(() => route.query.record_scope === 'all')
 const isSiteRecords = computed(() => route.query.record_scope === 'site')
 const scope = computed(() => documentScope(route.query.record_scope))
 const pageTitle = computed(() => scope.value.title)
+function detailRoute(id, tab) {
+  return { name: 'document-detail', params: { id }, query: { ...(tab ? { tab } : {}), ...(['all', 'site'].includes(route.query.record_scope) ? { record_scope: route.query.record_scope } : {}) } }
+}
 const typeFilterLabel = computed(() => isAllRecords.value ? 'All record types' : (isSiteRecords.value ? 'Choose a site record type' : 'All Types'))
 const visibleDocTypes = computed(() => scope.value.types)
 const tagOptions = computed(() => tagsStore.allItems.length ? tagsStore.allItems : tagsStore.items)

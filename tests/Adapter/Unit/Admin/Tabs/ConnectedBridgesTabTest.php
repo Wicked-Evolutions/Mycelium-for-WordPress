@@ -18,6 +18,8 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Admin\Tabs;
 use WickedEvolutions\McpAdapter\Admin\Tabs\ConnectedBridgesTab;
 use WickedEvolutions\McpAdapter\Admin\Bridges\BoundaryAuditBuffer;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 class ConnectedBridgesTabTest extends TestCase {
@@ -124,6 +126,57 @@ class ConnectedBridgesTabTest extends TestCase {
 		// Revoke form rendered with client_id.
 		$this->assertStringContainsString( 'cid-table-1', $html );
 		$this->assertStringContainsString( 'mcp_bridges_action', $html );
+		$this->assertStringContainsString( 'class="wp-mcp-connection-layout"', $html );
+		$_GET['mcp_client'] = 'missing-client';
+		$this->assertStringNotContainsString( 'has-inspector', $this->capture_render() );
+	}
+
+	public function test_selected_client_renders_inspector_with_only_registration_and_latest_token_metadata(): void {
+		$clients = array(
+			(object) array(
+				'client_id' => 'cid-inspect', 'client_name' => 'Inspectable Client',
+				'software_id' => 'com.example.client', 'software_version' => '1.2.3',
+				'scopes' => 'openid abilities:read', 'registered_ip' => '127.0.0.1',
+				'registered_at' => '2026-04-01 12:00:00', 'redirect_uris' => '["https://example.com/callback"]',
+			),
+		);
+		$this->seed_client_list( $clients );
+		$_GET = array( 'connections_view' => 'clients', 'mcp_client' => 'cid-inspect' );
+		$html = $this->capture_render();
+		$this->assertStringContainsString( 'wp-mcp-client-inspector', $html );
+		$this->assertStringContainsString( 'wp-mcp-connection-layout has-inspector', $html );
+		$this->assertStringContainsString( 'Requested scopes', $html );
+		$this->assertStringContainsString( 'Latest granted scopes', $html );
+		$this->assertStringContainsString( 'https://example.com/callback', $html );
+		$this->assertStringNotContainsString( 'client_secret', $html );
+	}
+
+	/** @dataProvider client_warning_provider */
+	public function test_client_state_preserves_consent_and_refresh_warnings( string $state, bool $near_cap ): void {
+		$client = (object) array( 'client_id' => 'cid-warning', 'client_name' => 'Warning fixture', 'scopes' => 'abilities:read' );
+		$token = 'registered' === $state ? null : (object) array( 'user_id' => 7, 'scope' => 'abilities:read', 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + ( 'expired' === $state ? -3600 : 3600 ) ) );
+		$this->seed_client_list( array( $client ), $token );
+		if ( $near_cap ) {
+			LastConsentLookup::record( 'cid-warning', 7, time() - ( PolicyStore::consent_max_silent_days() - 10 ) * 86400 );
+		}
+		$_GET['mcp_client'] = 'cid-warning';
+		$html = $this->capture_render();
+		if ( $near_cap ) {
+			$this->assertSame( 2, substr_count( $html, 'Interactive consent is due for reconfirmation soon.' ) );
+		} else {
+			$this->assertStringNotContainsString( 'Interactive consent is due for reconfirmation soon.', $html );
+		}
+		if ( 'expired' === $state ) {
+			$this->assertStringContainsString( 'A refresh grant may remain usable.', $html );
+			$this->assertStringContainsString( 'cannot determine whether a refresh grant remains usable', $html );
+		} elseif ( 'registered' === $state ) {
+			$this->assertStringContainsString( 'Registered only', $html );
+			$this->assertStringNotContainsString( 'A refresh grant may remain usable.', $html );
+		}
+	}
+
+	public static function client_warning_provider(): array {
+		return array( 'near cap' => array( 'current', true ), 'expired' => array( 'expired', false ), 'registered only' => array( 'registered', false ) );
 	}
 
 	public function test_catalog_scopes_and_all_retained_boundary_events_have_operator_labels_and_identifiers(): void {
@@ -201,15 +254,16 @@ class ConnectedBridgesTabTest extends TestCase {
 	}
 
 	/** Seed a client list. Called once per test that wants a populated table. */
-	private function seed_client_list( array $clients ): void {
-		$GLOBALS['wpdb'] = new class( $clients ) {
+	private function seed_client_list( array $clients, ?object $token = null ): void {
+		$GLOBALS['wpdb'] = new class( $clients, $token ) {
 			public string $prefix = 'wp_';
 			private array $clients;
-			public function __construct( array $clients ) { $this->clients = $clients; }
+			private ?object $token;
+			public function __construct( array $clients, ?object $token ) { $this->clients = $clients; $this->token = $token; }
 			public function get_results( $query ) {
 				return str_contains( (string) $query, 'kl_oauth_clients' ) ? $this->clients : array();
 			}
-			public function get_row( $query ) { return null; }
+			public function get_row( $query ) { return $this->token; }
 			public function get_var( $query ) { return null; }
 			public function prepare( $query, ...$args ) { return $query; }
 			public function insert( $table, $data, $format = null ) { return 1; }

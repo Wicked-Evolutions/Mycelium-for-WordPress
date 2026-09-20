@@ -1,16 +1,20 @@
 <template>
   <div class="kl-view">
     <div class="kl-page-header">
-      <h1 class="kl-page-title">Diagnostics</h1>
-      <span style="flex:1"></span>
-      <span class="kl-cell-muted">Technical aggregates and evidence</span>
+      <div><h1 class="kl-page-title">Diagnostics</h1><p class="kl-page-subtitle">Technical evidence when you need to investigate.</p></div>
     </div>
 
     <p v-if="error" class="kl-request-error" role="alert">
       {{ error }} <button class="kl-btn kl-btn-sm" @click="load">Retry</button>
     </p>
 
-    <template v-if="dashboard">
+    <div class="kl-diagnostic-body">
+      <div class="kl-diagnostic-links">
+        <router-link :to="{ name: 'activity' }"><div><strong>Ability execution details</strong><p>Inspect individual calls, outcomes and execution evidence.</p></div><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span></router-link>
+        <a v-if="transportUrl" :href="transportUrl"><div><strong>MCP transport &amp; connections</strong><p>Check connection health and authentication diagnostics.</p></div><span class="dashicons dashicons-arrow-right-alt2" aria-hidden="true"></span></a>
+      </div>
+    <details v-if="dashboard" class="kl-diagnostic-disclosure">
+      <summary><strong>Site activity &amp; record totals</strong><span>Knowledge, sessions, findings and recent evidence</span></summary>
       <div class="kl-stats-grid">
         <div class="kl-stat-card">
           <div class="kl-stat-label">Non-archived documents</div>
@@ -66,29 +70,30 @@
         <Feed title="Recently modified documents" :items="dashboard.documents?.recent" :label="(item) => item.title || 'Untitled document'" :meta="(item) => `${item.doc_type || 'unknown'} · v${item.version ?? '—'} · ${item.updated_at || 'Date unavailable'}`" :to="(item) => ({ name: 'document-detail', params: { id: item.id } })" />
         <Feed title="Recent ability events" :items="dashboard.activity?.recent" :label="(item) => item.ability_name || 'Unnamed ability'" :meta="(item) => `${item.status || '—'} · ${item.duration_ms || 0}ms${item.error_code ? ` · ${item.error_code}` : ''} · ${item.created_at || 'Date unavailable'}`" :to="() => ({ name: 'activity' })" />
       </div>
-    </template>
+    </details>
     <p v-else-if="dashboardError" class="kl-request-error" role="alert">Dashboard aggregates are unavailable: {{ dashboardError }}</p>
 
-    <section v-if="activity" class="kl-diagnostic-section">
-      <div class="kl-section-title">Performance evidence</div>
+    <details v-if="activity" class="kl-diagnostic-disclosure">
+      <summary><strong>Performance evidence</strong><span>Execution duration, memory, queries and replaced surfaces</span></summary>
       <p>{{ activity.total_success || 0 }} successful executions · {{ activity.total_error || 0 }} errors · {{ activity.avg_duration || 0 }}ms average duration.</p>
       <div class="kl-dashboard-grid">
         <div><strong>Memory hotspots</strong><p v-for="item in activity.memory_hotspots" :key="item.name">{{ item.name }}: {{ bytes(item.avg_bytes) }} avg / {{ item.count }} calls</p><p v-if="!activity.memory_hotspots?.length" class="kl-cell-muted">No memory hotspots recorded.</p></div>
         <div><strong>Query hotspots</strong><p v-for="item in activity.query_hotspots" :key="item.name">{{ item.name }}: {{ item.avg_queries }} avg / {{ item.count }} calls</p><p v-if="!activity.query_hotspots?.length" class="kl-cell-muted">No query hotspots recorded.</p></div>
         <div><strong>Replaced surfaces</strong><p v-for="item in activity.replaced_surfaces?.top" :key="item.surface">{{ item.surface }}: {{ item.count }} calls</p><p v-if="!activity.replaced_surfaces?.top?.length" class="kl-cell-muted">No replaced surfaces recorded.</p></div>
       </div>
-    </section>
+    </details>
     <p v-else-if="activityError" class="kl-request-error" role="alert">Performance evidence is unavailable: {{ activityError }}</p>
 
-    <section v-if="boundary" class="kl-diagnostic-section">
-      <div class="kl-section-title">Recent boundary events</div>
+    <details v-if="boundary" class="kl-diagnostic-disclosure">
+      <summary><strong>Recent boundary events</strong><span>Security and access events recorded by Mycelium</span></summary>
       <p>Total: {{ boundary.total || 0 }}</p>
       <div v-if="boundary.recent?.length" class="kl-feed">
         <div v-for="item in boundary.recent" :key="item.id" class="kl-feed-item"><div class="kl-feed-body"><div class="kl-feed-title">{{ item.event }}</div><div class="kl-feed-sub">{{ item.severity }} · {{ item.created_at }} · IP deliberately truncated: {{ item.ip_truncated || 'not recorded' }}</div></div></div>
       </div>
       <p v-else class="kl-cell-muted">No boundary events recorded.</p>
-    </section>
+    </details>
     <p v-else-if="boundaryError" class="kl-request-error" role="alert">Boundary evidence is unavailable: {{ boundaryError }}</p>
+    </div>
   </div>
 </template>
 
@@ -104,6 +109,8 @@ const dashboardError = ref('')
 const activityError = ref('')
 const boundaryError = ref('')
 const error = ref('')
+const connectionsUrl = typeof document !== 'undefined' ? document.querySelector('[data-mycelium-area="connections"]')?.href : ''
+const transportUrl = connectionsUrl ? (() => { const url = new URL(connectionsUrl); url.searchParams.set('connections_view', 'diagnostics'); return url.href })() : ''
 
 const Feed = defineComponent({
   props: { title: String, items: Array, label: Function, meta: Function, to: Function },
@@ -174,5 +181,17 @@ onMounted(() => {
 
 <style scoped>
 .kl-request-error { color: var(--sev-action); margin: 16px var(--content-pad); }
-.kl-diagnostic-section { margin-top: 24px; }
+.kl-diagnostic-body { padding: 0 var(--content-pad) var(--content-pad); }
+.kl-diagnostic-links { margin-bottom: 28px; }
+#abilities-kl-app .kl-diagnostic-links > a { color: var(--text-primary); display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 0; border-bottom: 1px solid var(--border-default); }
+.kl-diagnostic-links strong { font-size: 14px; font-weight: 500; }
+.kl-diagnostic-links p { color: var(--text-muted); font-size: 12px; margin: 5px 0 0; }
+.kl-diagnostic-disclosure { border: 1px solid var(--border-default); border-radius: 7px; background: var(--bg-surface); margin: 12px 0; padding: 16px 20px; }
+.kl-diagnostic-disclosure summary { cursor: pointer; font-size: 14px; }
+.kl-diagnostic-disclosure summary strong { font-weight: 500; }
+.kl-diagnostic-disclosure summary span { color: var(--text-muted); display: block; font-size: 12px; margin: 5px 0 0 16px; }
+.kl-diagnostic-disclosure[open] summary { margin-bottom: 20px; }
+.kl-diagnostic-disclosure .kl-stats-grid, .kl-diagnostic-disclosure .kl-dashboard-grid { padding: 0; }
+.kl-diagnostic-disclosure .kl-dashboard-grid { margin-top: 24px; }
+.kl-diagnostic-disclosure .kl-section-title { font-size: 14px; }
 </style>

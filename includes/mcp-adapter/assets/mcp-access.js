@@ -36,3 +36,37 @@
 	function boot() { document.querySelectorAll('[data-mcp-access-form]').forEach(init); }
 	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 }());
+
+/* Selection is deliberately separate from the saved access draft. It is local
+ * to the rendered page, so filtering never turns an unrendered ability into a
+ * change. Drafted access mutations themselves remain durable in the first UI. */
+(function () {
+	'use strict';
+	function boot(form) {
+		var scope = form.getAttribute('data-mcp-access-scope');
+		if (!scope || form.hasAttribute('data-mcp-access-readonly')) return;
+		var selected = {};
+		var boxes = Array.prototype.slice.call(form.querySelectorAll('[data-mcp-access-select]')).filter(function (box) { return box.getAttribute('data-mcp-access-select'); });
+		var accessControls = Array.prototype.slice.call(form.querySelectorAll('[data-mcp-access-ability]')).filter(function (control) { return control.getAttribute('data-mcp-access-ability'); });
+		if (!boxes.length) return;
+		var selection = form.querySelector('[data-mcp-access-selection]'), count = form.querySelector('[data-mcp-access-selection-count]'), all = form.querySelector('[data-mcp-access-select-page]'), clear = form.querySelector('[data-mcp-access-clear-selection]');
+		function persist() { /* Deliberately local; only reviewed access changes persist. */ }
+		function sync() {
+			boxes.forEach(function (box) { box.checked = !!selected[box.getAttribute('data-mcp-access-select')]; });
+			var total = Object.keys(selected).length;
+			if (selection) { selection.hidden = total === 0; }
+			if (count) { count.textContent = total + ' selected'; }
+			if (all) { all.checked = boxes.length > 0 && boxes.every(function (box) { return box.checked; }); all.indeterminate = !all.checked && boxes.some(function (box) { return box.checked; }); }
+		}
+		boxes.forEach(function (box) { box.addEventListener('change', function () { var name = box.getAttribute('data-mcp-access-select'); if (box.checked) selected[name] = true; else delete selected[name]; persist(); sync(); }); });
+		if (all) all.addEventListener('change', function () { boxes.forEach(function (box) { var name = box.getAttribute('data-mcp-access-select'); if (all.checked) selected[name] = true; else delete selected[name]; }); persist(); sync(); });
+		if (clear) clear.addEventListener('click', function () { selected = {}; persist(); sync(); });
+		Array.prototype.slice.call(form.querySelectorAll('[data-mcp-access-bulk]')).forEach(function (button) { button.addEventListener('click', function () {
+			var state = button.getAttribute('data-mcp-access-bulk');
+			Object.keys(selected).forEach(function (name) { var control = accessControls.filter(function (item) { return item.getAttribute('data-mcp-access-ability') === name; })[0]; if (control && !control.disabled) { control.value = state; control.dispatchEvent(new Event('change', { bubbles: true })); } });
+		}); });
+		sync();
+	}
+	function run() { document.querySelectorAll('[data-mcp-access-form]').forEach(boot); }
+	if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run); else run();
+}());
