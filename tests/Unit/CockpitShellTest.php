@@ -228,6 +228,13 @@ class CockpitShellTest extends TestCase {
 		CockpitShell::register( $guard );
 		CockpitShell::add_menu();
 		$this->assertNotContains( CockpitShell::SUBPAGE_ADAPTER, $this->submenu_slugs(), 'The sibling boot gate must also hide inactive adapter forms.' );
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+		do_action( 'load-toplevel_page_' . CockpitShell::PAGE_SLUG );
+		$this->assertNull( $GLOBALS['wp_test_redirect'], 'Do not redirect into a Knowledge application that stood down.' );
+		ob_start();
+		CockpitShell::render_default_landing();
+		$landing = (string) ob_get_clean();
+		$this->assertStringContainsString( 'id="mycelium-abilities-app"', $landing );
 		ob_start();
 		CockpitShell::render_shell_start();
 		$shell = (string) ob_get_clean();
@@ -270,6 +277,11 @@ class CockpitShellTest extends TestCase {
 		}
 
 		$this->fail( sprintf( 'No registered hook for %s.', $slug ) );
+	}
+
+	private function invoke_private_shell_method( string $method, string $argument ): string {
+		$reflection = new \ReflectionMethod( CockpitShell::class, $method );
+		return $reflection->invoke( null, $argument );
 	}
 
 	/** @return string[] submenu slugs currently registered. */
@@ -320,21 +332,103 @@ class CockpitShellTest extends TestCase {
 		$this->assertContains( CockpitShell::SUBPAGE_ADAPTER,   $slugs, 'MCP Adapter surface missing.' );
 	}
 
-	public function test_every_submenu_parents_to_the_cockpit_root(): void {
+	public function test_visible_shortcuts_parent_to_mycelium_and_knowledge_uses_a_hidden_registration(): void {
 		CockpitShell::add_menu();
 		foreach ( $GLOBALS['wp_test_submenu_pages'] as $entry ) {
 			$this->assertSame(
-				CockpitShell::PAGE_SLUG,
+				CockpitShell::SUBPAGE_KNOWLEDGE === $entry['menu_slug'] ? '' : CockpitShell::PAGE_SLUG,
 				$entry['parent_slug'],
 				sprintf( 'Submenu `%s` is not parented to the cockpit root.', $entry['menu_slug'] )
 			);
 		}
 	}
 
-	public function test_abilities_surface_is_the_default_submenu(): void {
-		// The default submenu shares the parent slug so the top-level click
-		// lands on Abilities & Permissions.
-		$this->assertSame( CockpitShell::PAGE_SLUG, CockpitShell::SUBPAGE_ABILITIES );
+	public function test_hidden_knowledge_screen_keeps_mycelium_parent_and_dashboard_shortcut_without_affecting_other_screens(): void {
+		CockpitShell::add_menu();
+		$_GET = array( 'page' => CockpitShell::SUBPAGE_KNOWLEDGE, 'mycelium_area' => 'overview' );
+		$this->set_current_screen_for_slug( CockpitShell::SUBPAGE_KNOWLEDGE );
+		$this->assertSame( CockpitShell::PAGE_SLUG, CockpitShell::knowledge_menu_parent( '' ) );
+		$this->assertSame( CockpitShell::SUBPAGE_DASHBOARD, CockpitShell::knowledge_menu_shortcut( '' ) );
+		$this->assertSame( 'test mycelium-admin-screen', CockpitShell::admin_body_class( 'test' ) );
+		$_GET['mycelium_area'] = 'knowledge';
+		$this->assertSame( CockpitShell::SUBPAGE_KNOWLEDGE, CockpitShell::knowledge_menu_shortcut( '' ) );
+		$_GET = array( 'page' => 'other-plugin' );
+		$this->assertSame( 'other-plugin', CockpitShell::knowledge_menu_parent( 'other-plugin' ) );
+		$this->assertSame( 'test', CockpitShell::admin_body_class( 'test' ) );
+	}
+
+	public function test_dashboard_is_the_default_submenu_and_abilities_keep_a_distinct_shortcut(): void {
+		$this->assertSame( CockpitShell::PAGE_SLUG, CockpitShell::SUBPAGE_DASHBOARD );
+		$this->assertNotSame( CockpitShell::SUBPAGE_DASHBOARD, CockpitShell::SUBPAGE_ABILITIES );
+	}
+
+	public function test_dashboard_landing_uses_the_existing_knowledge_mount_and_primary_labels(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+
+		ob_start();
+		CockpitShell::render_default_landing();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'data-mycelium-default-dashboard="true"', $html );
+		$this->assertStringContainsString( '>Dashboard<', $html );
+		$this->assertStringContainsString( '>AI Connections<', $html );
+		$this->assertStringNotContainsString( '>Overview<', $html );
+		$this->assertStringNotContainsString( '>Connections<', $html );
+	}
+
+	public function test_default_dashboard_load_redirects_to_the_existing_knowledge_bundle_route_before_rendering(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG );
+		CockpitShell::add_menu();
+
+		$this->assertContains(
+			array( CockpitShell::class, 'maybe_redirect_default_dashboard' ),
+			$GLOBALS['_wp_test_action_callbacks']['load-toplevel_page_' . CockpitShell::PAGE_SLUG] ?? array()
+		);
+		$this->assertSame(
+			'https://example.com/wp-admin/admin.php?page=mycelium-knowledge&mycelium_area=overview#/dashboard',
+			$this->invoke_private_shell_method( 'area_url', 'overview' )
+		);
+	}
+
+	public function test_legacy_root_permissions_bookmark_remains_an_ability_surface(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG, 'abilities_view' => 'permissions' );
+
+		ob_start();
+		CockpitShell::render_default_landing();
+		$html = (string) ob_get_clean();
+
+		$this->assertStringContainsString( 'id="mycelium-abilities-app"', $html );
+		$this->assertStringNotContainsString( 'data-mycelium-default-dashboard="true"', $html );
+	}
+
+	public function test_explicit_root_ability_bookmark_does_not_redirect_to_dashboard(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG, 'abilities_view' => 'permissions' );
+		CockpitShell::add_menu();
+		do_action( 'load-toplevel_page_' . CockpitShell::PAGE_SLUG );
+
+		$this->assertNull( $GLOBALS['wp_test_redirect'] );
+	}
+
+	public function test_explicit_explorer_bookmark_reuses_explorer_and_its_wordpress_shortcut(): void {
+		$_GET = array( 'page' => CockpitShell::PAGE_SLUG, 'abilities_view' => 'explorer' );
+		CockpitShell::add_menu();
+		$this->set_current_screen_for_slug( CockpitShell::PAGE_SLUG );
+		ob_start();
+		CockpitShell::render_default_landing();
+		$html = (string) ob_get_clean();
+		$this->assertStringContainsString( 'id="mycelium-abilities-app"', $html );
+		$this->assertStringNotContainsString( 'id="abilities-kl-app"', $html );
+		$this->assertSame( CockpitShell::SUBPAGE_ABILITIES, CockpitShell::knowledge_menu_shortcut( '' ) );
+	}
+
+	public function test_new_shortcuts_reuse_existing_ability_and_adapter_surfaces(): void {
+		CockpitShell::add_menu();
+		$entries = array_column( $GLOBALS['wp_test_submenu_pages'], null, 'menu_slug' );
+
+		$this->assertSame( array( CockpitShell::class, 'render_abilities_dashboard' ), $entries[ CockpitShell::SUBPAGE_ABILITIES ]['callback'] );
+		$this->assertSame( array( CockpitShell::class, 'render_permissions_dashboard' ), $entries[ CockpitShell::SUBPAGE_PERMISSIONS ]['callback'] );
+		$this->assertSame( array( CockpitShell::class, 'render_mcp_data_protection' ), $entries[ CockpitShell::SUBPAGE_MCP_DATA_PROTECTION ]['callback'] );
+		$this->assertSame( 'AI Connections', $entries[ CockpitShell::SUBPAGE_ADAPTER ]['menu_title'] );
 	}
 
 	public function test_knowledge_surface_renders_only_an_spa_mount_point(): void {
@@ -393,6 +487,20 @@ class CockpitShellTest extends TestCase {
 		// slug is the same literal.
 		CockpitShell::add_menu();
 		$this->assertContains( 'mcp-adapter', $this->submenu_slugs() );
+	}
+
+	public function test_bare_adapter_shortcut_loads_the_existing_bridges_tab(): void {
+		$_GET = array( 'page' => CockpitShell::SUBPAGE_ADAPTER );
+		CockpitShell::add_menu();
+
+		$this->assertContains(
+			array( CockpitShell::class, 'maybe_redirect_adapter_default' ),
+			$GLOBALS['_wp_test_action_callbacks']['load-' . CockpitShell::PAGE_SLUG . '_page_' . CockpitShell::SUBPAGE_ADAPTER] ?? array()
+		);
+		$this->assertSame(
+			'https://example.com/wp-admin/admin.php?page=mcp-adapter&tab=bridges&mycelium_area=connections',
+			$this->invoke_private_shell_method( 'area_url', 'connections' )
+		);
 	}
 
 	public function test_adapter_submenu_renders_through_the_adapter_page(): void {
@@ -491,9 +599,9 @@ class CockpitShellTest extends TestCase {
 		);
 	}
 
-	public function test_subpage_slugs_lists_the_three_surfaces_in_order(): void {
+	public function test_subpage_slugs_list_shortcuts_and_preserved_legacy_screens_in_order(): void {
 		$this->assertSame(
-			array( 'mycelium', 'mycelium-knowledge', 'mcp-adapter' ),
+			array( 'mycelium', 'mycelium-abilities', 'mycelium-permissions', 'mycelium-mcp-data-protection', 'mycelium-knowledge', 'mcp-adapter' ),
 			CockpitShell::subpage_slugs()
 		);
 	}

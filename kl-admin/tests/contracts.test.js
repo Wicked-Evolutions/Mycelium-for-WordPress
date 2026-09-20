@@ -745,33 +745,91 @@ test('activity and boundary read failures remain failures instead of empty succe
   assert.deepEqual(boundary.items, [{ id: 2 }])
 })
 
-test('activity navigation exposes distinct source modes and selected relationship routes', async () => {
-  const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
-  const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
-  const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
-  assert.match(nav, /Ability events/)
-  assert.match(nav, /Boundary events/)
-  assert.match(nav, /Combined/)
+test('activity navigation keeps its existing source modes in the activity screen and provides its concise context row', async () => {
+	const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
+	const activity = await readFile(new URL('../src/views/Activity.vue', import.meta.url), 'utf8')
+	const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
+	const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
+	assert.match(nav, /label: 'Sessions'/)
+	assert.match(nav, /label: 'Findings'/)
+	assert.match(nav, /label: 'Events'/)
+	assert.match(activity, /'activity', 'boundary', 'both'/)
   assert.match(sessions, /route\.query\.document_id/)
   assert.match(observations, /route\.query\.document_id/)
   assert.match(observations, /status.*all/)
 })
 
-test('overview navigation and modified activity filters have explicit context and accessible names', async () => {
+test('dashboard composition and modified activity filters have explicit context and accessible names', async () => {
   const nav = await readFile(new URL('../src/components/AppNav.vue', import.meta.url), 'utf8')
   const dashboard = await readFile(new URL('../src/views/Dashboard.vue', import.meta.url), 'utf8')
   const sessions = await readFile(new URL('../src/views/Sessions.vue', import.meta.url), 'utf8')
   const observations = await readFile(new URL('../src/views/Observations.vue', import.meta.url), 'utf8')
   const activity = await readFile(new URL('../src/views/Activity.vue', import.meta.url), 'utf8')
-  assert.match(nav, /Overview navigation/)
-  assert.match(nav, /Action needed/)
-  assert.match(nav, /Diagnostics/)
-  assert.match(dashboard, /Recent open findings/)
-  assert.match(dashboard, /not priority ordered/)
-  assert.match(dashboard, /View action-needed findings/)
+	assert.match(nav, /if \(isDashboard\.value\) return \[\]/)
+	assert.match(nav, /Settings navigation/)
+	assert.match(dashboard, /<h1 class="kl-page-title">Dashboard<\/h1>/)
+	assert.match(dashboard, /Continue your work and see what needs attention\./)
+	assert.match(dashboard, /Continue working/)
+	assert.match(dashboard, /Your knowledge library/)
+	assert.match(dashboard, /Open library/)
+	assert.match(dashboard, /About this site/)
+	assert.match(dashboard, /Connected clients/)
+	assert.match(dashboard, /priorityFindings/)
+	assert.match(dashboard, /Recent work data is unavailable/)
+	assert.match(dashboard, /-webkit-line-clamp: 2/)
+	assert.match(dashboard, /Needs attention/)
+	assert.match(dashboard, /Administration/)
   assert.match(sessions, /aria-label="Filter work history by agent type"/)
   assert.match(observations, /aria-label="Filter findings by severity"/)
   assert.match(activity, /aria-label="Filter boundary events by session ID"/)
+})
+
+test('Dashboard retains older actionable findings beyond its five recent informational records', async () => {
+  const source = await readFile(new URL('../src/views/Dashboard.vue', import.meta.url), 'utf8')
+  const { descriptor } = parse(source, { filename: 'Dashboard.vue' })
+  const script = compileScript(descriptor, { id: 'dashboard-attention-test' })
+  const template = compileTemplate({
+    source: descriptor.template.content, filename: 'Dashboard.vue', id: 'dashboard-attention-test',
+    compilerOptions: { mode: 'function', bindingMetadata: script.bindings },
+  })
+  assert.deepEqual(template.errors, [])
+  const componentSource = script.content
+    .replace(/import\s+\{([^}]+)\}\s+from\s+['"]vue['"]/, 'const {$1} = Vue')
+    .replace(/import\s+\{\s*api\s*\}\s+from\s+['"][^'"]+['"]/, 'const { api } = dependencies')
+    .replace('export default', 'return')
+  const Dashboard = new Function('Vue', 'dependencies', componentSource)(Vue, {
+    api: { get: async () => ({
+      sessions: { recent: [] },
+      observations: {
+        open: 6, by_severity: { info: 5, action_needed: 1 },
+        recent: Array.from({ length: 5 }, (_, index) => ({ id: index + 1, severity: 'info', session_id: 'recent-session' })),
+      },
+    }) },
+  })
+  Dashboard.render = new Function('Vue', template.code)(Vue)
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: ['dashboard', 'observations', 'documents', 'sessions'].map(name => ({ path: `/${name}`, name, component: Dashboard })),
+  })
+  await router.push('/dashboard')
+  const container = { type: 'root', props: {}, children: [], parent: null }
+  const app = hostRenderer.createApp(Dashboard)
+  app.use(router)
+  app.directive('loading', {})
+  app.mount(container)
+  try {
+    await flushView()
+    assert.match(hostText(container), /1 finding needs action/)
+    const links = hostNodes(container, node => node.type === 'a')
+    const urgent = links.find(node => hostText(node) === '1 finding needs action')
+    assert.match(urgent.props.href, /status=open/)
+    assert.match(urgent.props.href, /severity=action_needed/)
+    assert.doesNotMatch(urgent.props.href, /session_id/)
+    const allOpen = links.find(node => hostText(node).startsWith('View all open findings'))
+    assert.equal(allOpen.props.href, '/observations?status=open')
+  } finally {
+    app.unmount()
+  }
 })
 
 test('WordPress JSON errors expose their human message and retain typed details', async () => {
@@ -1226,9 +1284,9 @@ test('shared shell follows Knowledge hash history and uses the shared selected-t
   const router = await readFile(new URL('../src/router.js', import.meta.url), 'utf8')
   const fixture = await readFile(new URL('../../tests/fixtures/admin-shell-layout.html', import.meta.url), 'utf8')
 
-  assert.match(source, /watch\(\(\) => route\.name, \(\) => applyPrimaryArea\(route\)\)/)
+  assert.match(source, /watch\(\(\) => route\.fullPath, \(\) => applyPrimaryArea\(route\)\)/)
   assert.match(source, /current\.name === 'dashboard'\) return 'overview'/)
-  assert.match(source, /current\.name === 'diagnostics'\) return 'settings'/)
+  assert.match(source, /current\.name === 'diagnostics' \|\| \(current\.name === 'documents' && current\.query\.record_scope === 'all'\)\) return 'settings'/)
   assert.match(source, /current\.name === 'activity'\) return 'activity'/)
   assert.match(source, /window\.MyceliumAdminShellTheme/)
   assert.match(source, /shellTheme\.apply\(shell, val\)/)
@@ -1248,6 +1306,8 @@ test('shared shell follows Knowledge hash history and uses the shared selected-t
   assert.match(fixture, /Focusable center control/)
   assert.doesNotMatch(fixture, /textarea|contenteditable|Send message/i)
   assert.match(nav, /Settings navigation/)
+  assert.match(nav, /route\.name === 'diagnostics' \|\| \(route\.name === 'documents' && route\.query\.record_scope === 'all'\)/)
+  assert.doesNotMatch(nav, /connectionsItems|myceliumConnections/)
   assert.match(nav, /myceliumSettingsNetworkUrl/)
   assert.match(nav, /myceliumSettingsLicenseUrl/)
   assert.match(nav, /v-if="item\.href"/)
@@ -1318,12 +1378,12 @@ test('document detail surfaces partial history metadata', async () => {
   assert.match(source, /store\.revisionsError/)
 })
 
-test('scoped dark controls use readable text tokens and resist WordPress form backgrounds', async () => {
+test('scoped reference-theme controls use readable tokens and resist WordPress form backgrounds', async () => {
   const source = await readFile(new URL('../src/App.vue', import.meta.url), 'utf8')
 
-  assert.match(source, /--text-muted:\s+rgba\(224,221,213,0\.52\)/)
+	assert.match(source, /--text-muted:\s+#a0a69b/)
   assert.match(source, /#abilities-kl-app \.kl-search \{[\s\S]*background: var\(--bg-raised\);[\s\S]*color: var\(--text-primary\)/)
   assert.match(source, /#abilities-kl-app \.kl-search::placeholder \{ color: var\(--text-muted\); opacity: 1;/)
   assert.match(source, /#abilities-kl-app \.kl-filter \{[\s\S]*background: var\(--bg-raised\);[\s\S]*color: var\(--text-secondary\)/)
-  assert.match(source, /\.kl-theme-btn \{[\s\S]*color: var\(--text-secondary\)/)
+	assert.match(source, /#abilities-kl-app\.light-theme \{[\s\S]*--bg-base:\s+#f5f5f2/)
 })

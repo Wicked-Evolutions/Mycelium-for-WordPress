@@ -1,46 +1,58 @@
-/* Shared Mycelium admin shell. Every selector is scoped to the shell root. */
+/* WordPress framing changes apply only to registered Mycelium screens. */
+body.mycelium-admin-screen #wpcontent { padding-left: 0; }
+body.mycelium-admin-screen #wpbody-content { padding-bottom: 0; }
+body.mycelium-admin-screen #wpfooter { display: none; }
+
+/* Shared Mycelium administration shell. */
 .mycelium-admin-shell {
-	--mycelium-shell-surface: #161618;
-	--mycelium-shell-muted: rgba(224, 221, 213, .65);
-	--mycelium-shell-line: rgba(255, 255, 255, .10);
-	--mycelium-shell-active: rgba(224, 221, 213, .87);
+	--mycelium-shell-workspace: #111213;
+	--mycelium-shell-surface: #18191b;
+	--mycelium-shell-raised: #202225;
+	--mycelium-shell-hover: #25282b;
+	--mycelium-shell-muted: #a0a69b;
+	--mycelium-shell-line: #303337;
+	--mycelium-shell-active: #e7e8df;
 	--mycelium-shell-accent: #ffee58;
+	--mycelium-shell-active-bg: #33311b;
 	--mycelium-shell-chat-width: 320px;
-	/* Native PHP content stays light until its scoped visual phase owns it. */
-	--mycelium-shell-workspace: #f6f7f7;
-	--mycelium-shell-content: #1d2327;
-	--mycelium-shell-card-content: #1d2327;
 	container-type: inline-size;
-	margin-top: 20px;
+	margin: 0;
 	max-width: none;
+	min-height: calc(100vh - 32px);
 }
 
-/* The Vue Knowledge app mirrors this token set when it applies light-theme. */
 .mycelium-admin-shell[data-theme="light"] {
-	--mycelium-shell-surface: #eae6df;
-	--mycelium-shell-muted: #2e2a24;
-	--mycelium-shell-line: rgba(50, 44, 36, .14);
-	--mycelium-shell-active: #1c1915;
+	--mycelium-shell-workspace: #f5f5f2;
+	--mycelium-shell-surface: #ffffff;
+	--mycelium-shell-raised: #f0f1ed;
+	--mycelium-shell-hover: #ebede7;
+	--mycelium-shell-muted: #697064;
+	--mycelium-shell-line: #dfe2d9;
+	--mycelium-shell-active: #252922;
 	--mycelium-shell-accent: #8b6914;
+	--mycelium-shell-active-bg: #fff8c7;
 }
 
 .mycelium-admin-shell .mycelium-shell-header {
 	align-items: center;
 	background: var(--mycelium-shell-surface);
-	border: 1px solid var(--mycelium-shell-line);
-	border-bottom: 0;
+	border: 0;
+	border-bottom: 1px solid var(--mycelium-shell-line);
 	display: flex;
 	flex-wrap: wrap;
-	gap: 8px 18px;
-	min-height: 64px;
-	padding: 0 20px;
+	gap: 6px 14px;
+	min-height: 54px;
+	padding: 0 16px;
 }
 
 .mycelium-admin-shell .mycelium-shell-brand {
+	align-items: center;
 	color: var(--mycelium-shell-active);
-	font-size: 17px;
-	font-weight: 600;
-	letter-spacing: -.02em;
+	display: inline-flex;
+	font-size: 14px;
+	font-weight: 500;
+	letter-spacing: -.025em;
+	margin-right: 4px;
 	text-decoration: none;
 }
 
@@ -49,70 +61,89 @@
 	align-items: center;
 	display: flex;
 	flex-wrap: wrap;
-	gap: 3px;
+	gap: 2px;
 }
 
-.mycelium-admin-shell .mycelium-shell-primary {
-	flex: 1 1 420px;
-}
-
-.mycelium-admin-shell .mycelium-shell-utilities {
-	margin-left: auto;
-}
+.mycelium-admin-shell .mycelium-shell-primary { flex: 1 1 420px; }
+.mycelium-admin-shell .mycelium-shell-utilities { margin-left: auto; }
 
 .mycelium-admin-shell .mycelium-shell-primary a,
 .mycelium-admin-shell .mycelium-shell-utilities > a,
-.mycelium-admin-shell .mycelium-shell-chat-status {
-	border-radius: 4px;
+.mycelium-admin-shell .mycelium-shell-chat-status,
+.mycelium-admin-shell .mycelium-shell-theme-toggle {
+	appearance: none;
+	background: transparent;
+	border: 0;
+	border-radius: 5px;
 	color: var(--mycelium-shell-muted);
+	cursor: pointer;
 	display: inline-flex;
-	font-size: 13px;
+	font: inherit;
+	font-size: 12px;
 	line-height: 1.4;
-	padding: 8px 10px;
+	padding: 7px 9px;
 	text-decoration: none;
 }
 
 .mycelium-admin-shell .mycelium-shell-primary a:hover,
-.mycelium-admin-shell .mycelium-shell-utilities > a:hover {
-	background: rgba(255, 255, 255, .08);
+.mycelium-admin-shell .mycelium-shell-utilities > a:hover,
+.mycelium-admin-shell .mycelium-shell-theme-toggle:hover {
+	background: var(--mycelium-shell-hover);
 	color: var(--mycelium-shell-active);
 }
 
 .mycelium-admin-shell .mycelium-shell-primary a[aria-current="page"],
 .mycelium-admin-shell .mycelium-shell-utilities > a[aria-current="page"] {
-	background: rgba(255, 238, 88, .14);
+	background: var(--mycelium-shell-active-bg);
 	color: var(--mycelium-shell-active);
-	font-weight: 600;
+	font-weight: 500;
 }
 
 .mycelium-admin-shell .mycelium-shell-primary a:focus-visible,
-.mycelium-admin-shell .mycelium-shell-utilities > a:focus-visible {
+.mycelium-admin-shell .mycelium-shell-utilities > a:focus-visible,
+.mycelium-admin-shell .mycelium-shell-theme-toggle:focus-visible {
 	outline: 2px solid var(--mycelium-shell-accent);
 	outline-offset: 2px;
 }
 
 .mycelium-admin-shell .mycelium-shell-chat-status {
-	background: rgba(255, 255, 255, .08);
+	background: var(--mycelium-shell-active-bg);
 	color: var(--mycelium-shell-muted);
 	cursor: default;
 }
 
 .mycelium-admin-shell .mycelium-shell-workspace {
 	background: var(--mycelium-shell-workspace);
-	border: 1px solid var(--mycelium-shell-line);
-	color: var(--mycelium-shell-content);
+	border: 0;
+	color: var(--mycelium-shell-active);
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
 	min-width: 0;
+	min-height: calc(100vh - 86px);
 	position: relative;
 }
 
 .mycelium-admin-shell .mycelium-shell-center {
+	/* Native screens retain their paired light colours until their design pass.
+	 * The Knowledge application supplies its own scoped light/dark surface. */
+	background: #fff;
+	color: #1d2327;
+	container-name: mycelium-center;
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	min-height: inherit;
 	min-width: 0;
 }
 
-/* Native PHP uses a light workspace; Vue owns its own foreground/background.
- * Avoid descendant text overrides that would bleed into the Knowledge app. */
+.mycelium-admin-shell .mycelium-mount,
+.mycelium-admin-shell #abilities-kl-app {
+	flex: 1;
+	min-height: inherit;
+}
+
+.mycelium-admin-shell .mycelium-shell-center:not(:has(#abilities-kl-app)) { padding: 0 20px 20px; }
+
 .mycelium-admin-shell .mycelium-chat-companion {
 	background: var(--mycelium-shell-surface);
 	box-sizing: border-box;
@@ -121,74 +152,38 @@
 	overflow-wrap: anywhere;
 }
 
-/* The Chat phase changes data-chat-mode after checking available shell width. */
+/* A future controller may reveal this real column. Hidden mode reserves zero. */
 .mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="pinned"] {
 	grid-template-columns: minmax(440px, 1fr) var(--mycelium-shell-chat-width);
 }
-
 .mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="pinned"] .mycelium-chat-companion {
 	border-left: 1px solid var(--mycelium-shell-line);
 	grid-column: 2;
-	min-width: 0;
 }
-
 .mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="floating"] .mycelium-chat-companion {
-	background: var(--mycelium-shell-surface);
 	border: 1px solid var(--mycelium-shell-line);
-	box-shadow: 0 12px 32px rgba(0, 0, 0, .14);
+	box-shadow: -12px 12px 32px rgba(0, 0, 0, .25);
 	max-width: calc(100% - 24px);
 	position: absolute;
 	right: 12px;
 	top: 12px;
 	width: var(--mycelium-shell-chat-width);
 }
-
-.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="compact"] .mycelium-shell-center {
-	display: none;
-}
-
+.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="compact"] .mycelium-shell-center,
+.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-shell-center { display: none; }
 .mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="compact"] .mycelium-chat-companion,
-.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-chat-companion {
-	grid-column: 1;
-	grid-row: 1;
-}
-
-.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-shell-center {
-	display: none;
-}
-
-.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-chat-companion {
-	min-height: 420px;
-}
+.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-chat-companion { grid-column: 1; grid-row: 1; }
+.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="expanded"] .mycelium-chat-companion { min-height: 420px; }
 
 @container (max-width: 780px) {
-	.mycelium-admin-shell .mycelium-shell-header {
-		padding: 12px 16px;
-	}
-
-	.mycelium-admin-shell .mycelium-shell-primary {
-		flex-basis: 100%;
-		order: 3;
-	}
-
-	.mycelium-admin-shell .mycelium-shell-primary a {
-		flex: 1 1 auto;
-		text-align: center;
-	}
-
-	.mycelium-admin-shell .mycelium-shell-utilities {
-		margin-left: 0;
-	}
+	.mycelium-admin-shell .mycelium-shell-header { padding: 10px 14px; }
+	.mycelium-admin-shell .mycelium-shell-primary { flex-basis: 100%; order: 3; }
+	.mycelium-admin-shell .mycelium-shell-primary a { flex: 1 1 auto; text-align: center; }
+	.mycelium-admin-shell .mycelium-shell-utilities { margin-left: 0; }
 }
 
 @container (width < 762px) {
-	/* Pinned needs 760px plus the workspace's two 1px borders. Below that,
-	 * stack the same companion so a future Chat controller cannot overflow the
-	 * admin page merely by retaining its desktop mode. */
-	.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="pinned"] {
-		grid-template-columns: minmax(0, 1fr);
-	}
-
+	.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="pinned"] { grid-template-columns: minmax(0, 1fr); }
 	.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="pinned"] .mycelium-chat-companion {
 		border-left: 0;
 		border-top: 1px solid var(--mycelium-shell-line);
@@ -196,7 +191,6 @@
 		max-width: 100%;
 		width: min(var(--mycelium-shell-chat-width), 100%);
 	}
-
 	.mycelium-admin-shell .mycelium-shell-workspace[data-chat-mode="floating"] .mycelium-chat-companion {
 		width: min(var(--mycelium-shell-chat-width), calc(100% - 24px));
 	}

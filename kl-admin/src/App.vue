@@ -1,6 +1,6 @@
 <template>
   <div class="kl-shell">
-    <AppNav :theme="theme" @toggle-theme="toggleTheme" />
+    <AppNav />
     <main class="kl-main">
       <router-view />
     </main>
@@ -16,10 +16,6 @@ const STORAGE_KEY = 'abilities-kl-theme'
 const shellTheme = window.MyceliumAdminShellTheme
 const theme = ref(shellTheme?.read() || localStorage.getItem(STORAGE_KEY) || 'dark')
 const route = useRoute()
-
-function toggleTheme() {
-  theme.value = theme.value === 'dark' ? 'light' : 'dark'
-}
 
 function applyTheme(val) {
   const el = document.getElementById('abilities-kl-app')
@@ -37,7 +33,7 @@ function applyTheme(val) {
 
 function primaryAreaForRoute(current) {
   if (current.name === 'dashboard') return 'overview'
-  if (current.name === 'diagnostics') return 'settings'
+  if (current.name === 'diagnostics' || (current.name === 'documents' && current.query.record_scope === 'all')) return 'settings'
   if (current.name === 'activity') return 'activity'
   if (current.name === 'sessions' || current.name === 'observations') return 'activity'
   return 'knowledge'
@@ -55,10 +51,18 @@ function applyPrimaryArea(current) {
       link.removeAttribute('aria-current')
     }
   })
+  // WordPress cannot see hash navigation; keep its Dashboard shortcut honest.
+  const dashboardShortcut = document.querySelector('#toplevel_page_mycelium .wp-submenu a[href="admin.php?page=mycelium"]')
+  if (dashboardShortcut) {
+    dashboardShortcut.classList.toggle('current', area === 'overview')
+    dashboardShortcut.parentElement.classList.toggle('current', area === 'overview')
+    if (area === 'overview') dashboardShortcut.setAttribute('aria-current', 'page')
+    else dashboardShortcut.removeAttribute('aria-current')
+  }
 }
 
 watch(theme, applyTheme)
-watch(() => route.name, () => applyPrimaryArea(route))
+watch(() => route.fullPath, () => applyPrimaryArea(route))
 onMounted(() => {
   applyTheme(theme.value)
   applyPrimaryArea(route)
@@ -69,19 +73,19 @@ onMounted(() => {
 /* ── Scope all KL styles under #abilities-kl-app to avoid WP admin conflicts ── */
 #abilities-kl-app {
   /* Tokens */
-  --bg-base:       #111111;
-  --bg-surface:    #161618;
-  --bg-raised:     #1c1c20;
-  --bg-overlay:    #242428;
-  --bg-hover:      #2a2a30;
+  --bg-base:       #111213;
+  --bg-surface:    #18191b;
+  --bg-raised:     #202225;
+  --bg-overlay:    #25282b;
+  --bg-hover:      #25282b;
 
-  --border-subtle:  rgba(255,255,255,0.06);
-  --border-default: rgba(255,255,255,0.10);
-  --border-strong:  rgba(255,255,255,0.18);
+  --border-subtle:  #303337;
+  --border-default: #303337;
+  --border-strong:  #4a4e52;
 
-  --text-primary:   rgba(224,221,213,0.87);
-  --text-secondary: rgba(224,221,213,0.65);
-  --text-muted:     rgba(224,221,213,0.52);
+  --text-primary:   #e7e8df;
+  --text-secondary: #c8ccc4;
+  --text-muted:     #a0a69b;
 
   --accent:         #FFEE58;
   --accent-dim:     rgba(255,238,88,0.10);
@@ -127,7 +131,7 @@ onMounted(() => {
   /* Layout */
   --sidebar-width:   220px;
   --topbar-height:   52px;
-  --content-pad:     28px;
+  --content-pad:     24px;
 
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --radius-sm:  4px;
@@ -141,7 +145,7 @@ onMounted(() => {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
-  min-height: 100vh;
+  min-height: 0;
   margin: 0;
   padding: 0;
 }
@@ -155,7 +159,10 @@ onMounted(() => {
 
 /* ── Shell Layout ── */
 .kl-shell {
-  min-height: 100vh;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: inherit;
 }
 
 /* ── Knowledge contextual navigation ── */
@@ -166,11 +173,9 @@ onMounted(() => {
   display: flex;
   gap: 12px;
   justify-content: space-between;
-  min-height: 48px;
+  min-height: 42px;
   padding: 0 var(--content-pad);
-  position: sticky;
-  top: 32px;
-  z-index: 40;
+  position: static;
 }
 
 .kl-context-nav-links,
@@ -181,26 +186,26 @@ onMounted(() => {
   gap: 4px;
 }
 
-.kl-context-nav-item {
+#abilities-kl-app .kl-context-nav-item {
   display: flex;
   align-items: center;
   border-bottom: 2px solid transparent;
-  padding: 14px 10px 12px;
+  padding: 11px 9px 9px;
   font-family: var(--font-display);
   font-size: .8125rem;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--text-secondary);
   transition: color .15s, background .15s, border-color .15s;
   text-decoration: none;
 }
 
-.kl-context-nav-item:hover {
+#abilities-kl-app .kl-context-nav-item:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
   opacity: 1;
 }
 
-.kl-context-nav-item[aria-current="page"] {
+#abilities-kl-app .kl-context-nav-item[aria-current="page"] {
   border-bottom-color: var(--accent);
   color: var(--text-primary);
   opacity: 1;
@@ -222,27 +227,25 @@ onMounted(() => {
 
 /* ── Page Header Bar ── */
 .kl-page-header {
-  padding: 20px var(--content-pad);
+  padding: 22px var(--content-pad) 16px;
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   gap: 16px;
-  background: var(--bg-surface);
-  position: sticky;
-  top: 80px; /* below the WP bar and Knowledge contextual navigation */
-  z-index: 30;
+  background: transparent;
+  position: static;
 }
 .kl-page-title {
   font-family: var(--font-display);
-  font-size: 1.25rem;
-  font-weight: 800;
+  font-size: 1.5625rem;
+  font-weight: 500;
   color: var(--text-primary);
-  letter-spacing: -0.02em;
+  letter-spacing: -.04em;
 }
 
 /* ── View Body ── */
 .kl-view-body {
-  padding: var(--content-pad);
+  padding: 0 var(--content-pad) var(--content-pad);
   flex: 1;
 }
 
@@ -330,17 +333,17 @@ onMounted(() => {
 
 /* ── Light Theme Overrides ── */
 #abilities-kl-app.light-theme {
-  --bg-base:       #F2EFE9;
-  --bg-surface:    #EAE6DF;
-  --bg-raised:     #E2DDD5;
-  --bg-overlay:    #D8D3C9;
-  --bg-hover:      #D0CAC0;
-  --border-subtle:  rgba(50,44,36,0.08);
-  --border-default: rgba(50,44,36,0.14);
-  --border-strong:  rgba(50,44,36,0.24);
-  --text-primary:   #1C1915;
-  --text-secondary: #2E2A24;
-  --text-muted:     #7A7268;
+  --bg-base:       #f5f5f2;
+  --bg-surface:    #ffffff;
+  --bg-raised:     #f0f1ed;
+  --bg-overlay:    #ebede7;
+  --bg-hover:      #ebede7;
+  --border-subtle:  #dfe2d9;
+  --border-default: #dfe2d9;
+  --border-strong:  #c4c9bf;
+  --text-primary:   #252922;
+  --text-secondary: #4f574d;
+  --text-muted:     #697064;
   --accent:         #8B6914;
   --accent-dim:     rgba(139,105,20,0.10);
   --accent-glow:    rgba(139,105,20,0.06);
