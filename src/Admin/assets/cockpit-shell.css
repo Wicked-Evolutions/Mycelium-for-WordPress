@@ -56,6 +56,28 @@ body.mycelium-admin-screen #wpfooter { display: none; }
 	padding: 0 16px;
 }
 
+.mycelium-admin-shell .mycelium-pagination {
+	align-items: center;
+	border-top: 1px solid var(--mycelium-shell-line);
+	color: var(--mycelium-shell-muted);
+	display: flex;
+	flex-wrap: wrap;
+	font-size: 12px;
+	gap: 12px;
+	justify-content: space-between;
+	margin: 16px 0 0;
+	padding: 14px 0;
+}
+.mycelium-admin-shell .mycelium-pagination label,
+.mycelium-admin-shell .mycelium-pagination-pages { align-items: center; display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.mycelium-admin-shell .mycelium-pagination select,
+.mycelium-admin-shell .mycelium-pagination .button { background: var(--mycelium-shell-surface); border: 1px solid var(--mycelium-shell-line); border-radius: 5px; box-shadow: none; color: var(--mycelium-shell-active); font-size: 12px; min-height: 34px; }
+.mycelium-admin-shell .mycelium-pagination select { appearance: auto; min-width: 70px; }
+.mycelium-admin-shell .mycelium-pagination .button { line-height: 30px; padding: 0 10px; text-decoration: none; }
+.mycelium-admin-shell .mycelium-pagination .button:hover { background: var(--mycelium-shell-hover); }
+.mycelium-admin-shell .mycelium-pagination .button:disabled { cursor: default; opacity: .5; }
+.mycelium-admin-shell .mycelium-pagination :is(a, button, select):focus-visible { outline: 2px solid var(--mycelium-shell-accent-text); outline-offset: 2px; }
+
 .mycelium-admin-shell .mycelium-shell-brand {
 	align-items: center;
 	color: var(--mycelium-shell-active);

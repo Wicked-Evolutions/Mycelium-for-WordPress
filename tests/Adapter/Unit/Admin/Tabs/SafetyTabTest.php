@@ -42,6 +42,24 @@ final class SafetyTabTest extends TestCase {
 		$this->assertStringContainsString( 'read-only in this Network Admin context', $html );
 	}
 
+	public function test_keyword_rules_keep_group_and_size_across_pages(): void {
+		$method = new \ReflectionMethod( SafetyTab::class, 'filtered_keyword_rules' );
+		$_GET = array( 'mcp_rule_group' => '3', 'per_page' => '10', 'mcp_rule_page' => '2' );
+		$result = $method->invoke( null );
+		$this->assertSame( 10, $result['per_page'] );
+		$this->assertSame( 2, $result['page'] );
+		$this->assertCount( 10, $result['items'] );
+		foreach ( $result['items'] as $rule ) { $this->assertSame( Repo::BUCKET_CONTACT, $rule['bucket'] ); }
+		ob_start(); SafetyTab::render(); $html = html_entity_decode( (string) ob_get_clean(), ENT_QUOTES );
+		$this->assertStringContainsString( 'name="per_page" value="10"', $html );
+		$this->assertStringContainsString( 'mcp_rule_group=3', $html );
+		$this->assertStringContainsString( 'mcp_rule_page=1&per_page=300', $html );
+		$_GET['per_page'] = '300'; $_GET['mcp_rule_page'] = '1';
+		$result = $method->invoke( null );
+		$this->assertCount( $result['total'], $result['items'] );
+		$this->assertSame( 1, $result['pages'] );
+	}
+
 	public function test_checked_master_control_confirms_enabled_state(): void {
 		$GLOBALS['wp_test_options'][ Repo::OPTION_MASTER_ENABLED ] = false;
 		$_POST['mcp_master_enabled'] = '1';

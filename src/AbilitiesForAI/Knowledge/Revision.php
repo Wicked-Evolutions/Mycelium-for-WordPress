@@ -90,7 +90,7 @@ class Revision {
 		global $wpdb;
 
 		$table    = self::table();
-		$per_page = min( 100, max( 1, $per_page ) );
+		$per_page = min( 300, max( 1, $per_page ) );
 		$page     = max( 1, $page );
 		$offset   = ( $page - 1 ) * $per_page;
 

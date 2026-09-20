@@ -36,6 +36,7 @@
         </div>
       </div>
       <p v-if="mutationError" style="padding: 0 28px; color:var(--sev-action);" role="alert">{{ mutationError }}</p>
+      <p v-if="historyError" style="padding: 0 28px; color:var(--sev-action);" role="alert">{{ historyError }}</p>
 
       <!-- Tabs -->
       <nav class="kl-tabs" aria-label="Document sections">
@@ -125,13 +126,14 @@
         </p>
         <p v-if="store.revisionsError" role="alert" style="color:var(--sev-action);">
           Revisions could not be loaded: {{ store.revisionsError }}
-          <button class="kl-btn kl-btn-sm kl-btn-ghost" @click="changeRevisionPage(store.revisionsPage)">Retry</button>
+          <button class="kl-btn kl-btn-sm kl-btn-ghost" @click="retryRevisions">Retry</button>
         </p>
         <Pagination
           :page="store.revisionsPage"
           :per-page="store.revisionsPerPage"
           :total="store.revisionsTotal"
           @update:page="changeRevisionPage"
+          @update:per-page="changeRevisionPerPage"
         />
       </div>
 
@@ -155,7 +157,7 @@
           </div>
         </div>
         <p v-else style="color:var(--text-muted);">No sessions reference this document.</p>
-        <Pagination :page="sessionPage" :per-page="historyPerPage" :total="sessionHistory.total || 0" @update:page="changeSessionPage" />
+        <Pagination :page="sessionPage" :per-page="sessionPerPage" :total="sessionHistory.total || 0" @update:page="changeSessionPage" @update:per-page="changeSessionPerPage" />
         <RouterLink :to="{ name: 'sessions', query: { document_id: doc.id } }">Open all sessions for document #{{ doc.id }}</RouterLink>
       </div>
 
@@ -196,7 +198,7 @@
           Finding resolution was confirmed, but the document details could not be refreshed: {{ observationRefreshWarning }}
           <button class="kl-btn kl-btn-sm kl-btn-ghost" @click="retryObservationRefresh">Retry refresh</button>
         </p>
-        <Pagination :page="observationPage" :per-page="historyPerPage" :total="observationHistory.total || 0" @update:page="changeObservationPage" />
+        <Pagination :page="observationPage" :per-page="observationPerPage" :total="observationHistory.total || 0" @update:page="changeObservationPage" @update:per-page="changeObservationPerPage" />
         <RouterLink :to="{ name: 'observations', query: { document_id: doc.id } }">Open all findings for document #{{ doc.id }}</RouterLink>
       </div>
 
@@ -362,7 +364,9 @@ const pubExcerpt = ref('')
 const pubStatus = ref('draft')
 const sessionPage = ref(1)
 const observationPage = ref(1)
-const historyPerPage = 20
+const sessionPerPage = ref(20)
+const observationPerPage = ref(20)
+const historyError = ref('')
 const resolvingObservationId = ref(null)
 const observationError = ref('')
 const observationRefreshWarning = ref('')
@@ -432,6 +436,7 @@ async function loadDocument({ resetEditor = true, loadRevisions = true } = {}) {
     editVersion.value = doc.value.version
   }
   if (loadRevisions) {
+    lastRevisionRequest = null
     try {
       await store.fetchRevisions(id, 1)
     } catch {
@@ -448,25 +453,31 @@ function historyPage(page, totalPages) {
   return Math.min(Math.max(1, Number(page) || 1), Math.max(1, Number(totalPages) || 1))
 }
 
-async function loadHistory(nextSessionPage = sessionPage.value, nextObservationPage = observationPage.value) {
+async function loadHistory(nextSessionPage = sessionPage.value, nextObservationPage = observationPage.value, nextSessionPerPage = sessionPerPage.value, nextObservationPerPage = observationPerPage.value) {
   const id = route.params.id
   const requestHistory = async (sessionsPage, observationsPage) => {
-    await store.fetchDocument(id, {
+    return store.fetchDocument(id, {
       sessions_page: sessionsPage,
-      sessions_per_page: historyPerPage,
+      sessions_per_page: nextSessionPerPage,
       observations_page: observationsPage,
-      observations_per_page: historyPerPage,
-    })
+      observations_per_page: nextObservationPerPage,
+    }, { commit: false })
   }
 
-  await requestHistory(nextSessionPage, nextObservationPage)
-  const validSessionPage = historyPage(nextSessionPage, sessionHistory.value.total_pages)
-  const validObservationPage = historyPage(nextObservationPage, observationHistory.value.total_pages)
+  let document = await requestHistory(nextSessionPage, nextObservationPage)
+  if (document?.stale) return document
+  const validSessionPage = historyPage(nextSessionPage, document.history?.sessions?.total_pages)
+  const validObservationPage = historyPage(nextObservationPage, document.history?.observations?.total_pages)
   if (validSessionPage !== nextSessionPage || validObservationPage !== nextObservationPage) {
-    await requestHistory(validSessionPage, validObservationPage)
+    document = await requestHistory(validSessionPage, validObservationPage)
+    if (document?.stale) return document
   }
+  store.current = document
+  store.cacheDocumentVersions([document])
   sessionPage.value = validSessionPage
   observationPage.value = validObservationPage
+  sessionPerPage.value = nextSessionPerPage
+  observationPerPage.value = nextObservationPerPage
 }
 
 async function changeStatus(status) {
@@ -525,20 +536,49 @@ async function documentMutation(action) {
   }
 }
 
-async function changeRevisionPage(page) {
+let lastRevisionRequest = null
+
+async function changeRevisionPage(page, perPage = store.revisionsPerPage) {
+  lastRevisionRequest = { page, perPage }
   try {
-    await store.fetchRevisions(route.params.id, page)
+    await store.fetchRevisions(route.params.id, page, perPage)
   } catch {
     // The store retains the last confirmed page and exposes a retryable error.
   }
+}
+
+async function changeRevisionPerPage(perPage) {
+  await changeRevisionPage(1, perPage)
+}
+
+function retryRevisions() {
+  return changeRevisionPage(lastRevisionRequest?.page ?? store.revisionsPage, lastRevisionRequest?.perPage ?? store.revisionsPerPage)
 }
 
 async function changeSessionPage(page) {
   await loadHistory(page, 1)
 }
 
+async function changeSessionPerPage(perPage) {
+  historyError.value = ''
+  try {
+    await loadHistory(1, observationPage.value, perPage, observationPerPage.value)
+  } catch (error) {
+    historyError.value = `Sessions could not be loaded: ${error?.message || 'Request failed.'}`
+  }
+}
+
 async function changeObservationPage(page) {
   await loadHistory(sessionPage.value, page)
+}
+
+async function changeObservationPerPage(perPage) {
+  historyError.value = ''
+  try {
+    await loadHistory(sessionPage.value, 1, sessionPerPage.value, perPage)
+  } catch (error) {
+    historyError.value = `Findings could not be loaded: ${error?.message || 'Request failed.'}`
+  }
 }
 
 async function resolveObservation(obs) {

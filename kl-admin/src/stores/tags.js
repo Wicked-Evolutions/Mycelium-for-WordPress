@@ -25,20 +25,28 @@ export const useTagsStore = defineStore('tags', {
     allItems: [],
     loading: false,
     fetched: false,
+    requestSequence: 0,
   }),
 
   actions: {
-    async fetchTags(force = false, page = this.page) {
+    async fetchTags(force = false, page = this.page, perPage = this.perPage) {
       if (this.fetched && !force && page === this.page) return
+      const request = ++this.requestSequence
       this.loading = true
       try {
-        this.page = page
-        const result = await api.getCollection('tags', { page: this.page, per_page: this.perPage })
+        const result = await api.getCollection('tags', { page, per_page: perPage })
+        if (request !== this.requestSequence) return { stale: true }
         this.items = result.items.map(tagResponse)
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         this.fetched = true
+        return result
+      } catch (error) {
+        if (request !== this.requestSequence) return { stale: true }
+        throw error
       } finally {
-        this.loading = false
+        if (request === this.requestSequence) this.loading = false
       }
     },
 
@@ -85,5 +93,6 @@ export const useTagsStore = defineStore('tags', {
       const lastPage = Math.max(1, Math.ceil(remaining / this.perPage))
       await this.fetchTags(true, Math.min(this.page, lastPage))
     },
+
   },
 })

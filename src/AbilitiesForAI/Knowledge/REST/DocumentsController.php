@@ -228,9 +228,9 @@ class DocumentsController extends \WP_REST_Controller {
 		$revisions = Revision::list_for_document( $id, 1, 1 );
 		$data['revision_count'] = $revisions['total'];
 		$sessions_page          = max( 1, (int) ( $request->get_param( 'sessions_page' ) ?? 1 ) );
-		$sessions_per_page      = min( 100, max( 1, (int) ( $request->get_param( 'sessions_per_page' ) ?? 100 ) ) );
+		$sessions_per_page      = min( 300, max( 1, (int) ( $request->get_param( 'sessions_per_page' ) ?? 100 ) ) );
 		$observations_page      = max( 1, (int) ( $request->get_param( 'observations_page' ) ?? 1 ) );
-		$observations_per_page  = min( 100, max( 1, (int) ( $request->get_param( 'observations_per_page' ) ?? 100 ) ) );
+		$observations_per_page  = min( 300, max( 1, (int) ( $request->get_param( 'observations_per_page' ) ?? 100 ) ) );
 
 		$sessions = Session::list_sessions(
 			array(
@@ -419,7 +419,7 @@ class DocumentsController extends \WP_REST_Controller {
 	 */
 	public function get_revisions( $request ) {
 		$id       = (int) $request->get_param( 'id' );
-		$per_page = (int) ( $request->get_param( 'per_page' ) ?? 20 );
+		$per_page = min( 300, max( 1, (int) ( $request->get_param( 'per_page' ) ?? 20 ) ) );
 		$page     = (int) ( $request->get_param( 'page' ) ?? 1 );
 
 		$doc = Document::find( $id );
@@ -1322,7 +1322,7 @@ class DocumentsController extends \WP_REST_Controller {
 	 */
 	public function get_collection_params() {
 		return array(
-			'per_page' => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
+			'per_page' => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 300 ),
 			'page'     => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
 			'doc_type' => array( 'type' => 'string' ),
 			'status'   => array( 'type' => 'string', 'default' => 'active' ),
@@ -1340,7 +1340,7 @@ class DocumentsController extends \WP_REST_Controller {
 	 */
 	private function get_history_params() {
 		$page     = array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 );
-		$per_page = array( 'type' => 'integer', 'default' => 100, 'minimum' => 1, 'maximum' => 100 );
+		$per_page = array( 'type' => 'integer', 'default' => 100, 'minimum' => 1, 'maximum' => 300 );
 
 		return array(
 			'sessions_page'         => $page,

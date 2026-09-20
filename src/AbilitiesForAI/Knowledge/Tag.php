@@ -83,7 +83,7 @@ class Tag {
 			$values[] = $like;
 		}
 
-		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
+		$per_page = min( 300, max( 1, intval( $args['per_page'] ?? 20 ) ) );
 		$page     = max( 1, intval( $args['page'] ?? 1 ) );
 		$offset   = ( $page - 1 ) * $per_page;
 

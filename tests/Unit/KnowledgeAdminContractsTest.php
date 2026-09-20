@@ -48,6 +48,38 @@ final class KnowledgeAdminContractsTest extends TestCase {
 		$this->assertStringContainsString( 'ORDER BY updated_at DESC', $wpdb->last_results_query );
 	}
 
+	public function test_knowledge_lists_apply_large_page_sizes_to_both_limit_and_offset(): void {
+		global $wpdb;
+		$loaders = array(
+			static fn( $args ) => Document::list_documents( $args ),
+			static fn( $args ) => Session::list_sessions( $args ),
+			static fn( $args ) => \WickedEvolutions\AbilitiesForAI\Knowledge\Observation::list_observations( $args ),
+			static fn( $args ) => \WickedEvolutions\AbilitiesForAI\Knowledge\Tag::all( $args ),
+			static fn( $args ) => Revision::list_for_document( 1, $args['per_page'], $args['page'] ),
+			static fn( $args ) => ( new \WickedEvolutions\AbilitiesForAI\Knowledge\Search\Fulltext_Search_Provider() )->search( 'welcome', $args ),
+		);
+		foreach ( $loaders as $load ) {
+			foreach ( array( 150, 300, 999 ) as $requested ) {
+				$size = min( 300, $requested );
+				$result = $load( array( 'per_page' => $requested, 'page' => 2, 'query' => 'welcome' ) );
+				$this->assertSame( $size, $result['per_page'] );
+				$this->assertStringContainsString( "LIMIT {$size} OFFSET {$size}", $wpdb->last_results_query );
+			}
+		}
+	}
+
+	public function test_collection_schemas_accept_all_admin_page_sizes_without_changing_defaults(): void {
+		foreach ( array( 'Documents', 'Sessions', 'Observations', 'Activity', 'Boundary', 'Tags' ) as $name ) {
+			$class = '\\WickedEvolutions\\AbilitiesForAI\\Knowledge\\REST\\' . $name . 'Controller';
+			$controller = new $class();
+			$params = $controller->get_collection_params();
+			$this->assertGreaterThanOrEqual( 300, $params['per_page']['maximum'], $name );
+			$this->assertSame( 'Tags' === $name ? 100 : 20, $params['per_page']['default'], $name );
+		}
+		$params = ( new \WickedEvolutions\AbilitiesForAI\Knowledge\REST\BoundaryController() )->get_timeline_params();
+		$this->assertSame( 300, $params['per_page']['maximum'] );
+	}
+
 	public function test_revision_restore_round_trips_excerpt_status_and_replaces_metadata(): void {
 		global $wpdb;
 

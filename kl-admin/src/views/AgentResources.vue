@@ -10,7 +10,7 @@
         <input v-model="query" class="kl-search" type="search" :placeholder="`Search ${typeLabel.toLowerCase()}…`" :aria-label="`Search ${typeLabel.toLowerCase()}`" />
         <button class="kl-btn kl-btn-secondary" type="submit">Search</button>
       </form>
-      <p v-if="error" class="kl-request-error" role="alert">{{ error }} <button class="kl-btn kl-btn-sm" @click="load">Retry</button></p>
+      <p v-if="error" class="kl-request-error" role="alert">{{ error }} <button class="kl-btn kl-btn-sm" @click="load()">Retry</button></p>
       <div v-loading="loading" class="kl-resource-list" :aria-busy="loading">
         <article v-for="resource in items" :key="resource.id" class="kl-resource-row">
           <span class="dashicons kl-resource-icon" :class="activeType === 'skill' ? 'dashicons-book-alt' : activeType === 'config' ? 'dashicons-admin-settings' : 'dashicons-admin-users'" aria-hidden="true"></span>
@@ -23,7 +23,7 @@
         </article>
         <p v-if="!loading && !error && !items.length" class="kl-resource-empty">No {{ typeLabel.toLowerCase() }} match this view.</p>
       </div>
-      <Pagination v-if="!error" :page="page" :per-page="perPage" :total="total" @update:page="changePage" />
+      <Pagination :page="page" :per-page="perPage" :total="total" @update:page="changePage" @update:per-page="changePerPage" />
       <p class="kl-resource-footer"><router-link :to="{ name: 'documents', query: { record_scope: 'all' } }">Open all records</router-link> to manage the complete collection.</p>
     </div>
   </div>
@@ -44,22 +44,25 @@ const typeLabel = computed(() => kinds.find((kind) => kind.type === activeType.v
 const items = ref([])
 const total = ref(0)
 const page = ref(1)
-const perPage = 10
+const perPage = ref(10)
 const query = ref('')
 const loading = ref(false)
 const error = ref('')
 let requestId = 0
 
-async function load() {
+async function load(nextPage = page.value, nextPerPage = perPage.value) {
   const request = ++requestId
   loading.value = true
   error.value = ''
   items.value = []
+  total.value = 0
   try {
-    const result = await api.getCollection('documents', { doc_type: activeType.value, status: 'all', page: page.value, per_page: perPage, order_by: 'title', order: 'asc', search: query.value.trim() })
+    const result = await api.getCollection('documents', { doc_type: activeType.value, status: 'all', page: nextPage, per_page: nextPerPage, order_by: 'title', order: 'asc', search: query.value.trim() })
     if (request !== requestId) return
     items.value = result.items
     total.value = result.total
+    page.value = nextPage
+    perPage.value = nextPerPage
   } catch (failure) {
     if (request !== requestId) return
     error.value = failure?.message || 'Resources could not be loaded.'
@@ -73,6 +76,7 @@ function detailRoute(resource) {
 }
 function search() { page.value = 1; load() }
 function changePage(value) { page.value = value; load() }
+function changePerPage(value) { return load(1, value) }
 watch(activeType, () => { page.value = 1; query.value = ''; load() })
 onMounted(load)
 onUnmounted(() => { requestId += 1 })

@@ -269,7 +269,7 @@ class BoundaryController extends \WP_REST_Controller {
 
 	public function get_collection_params() {
 		return array(
-			'per_page'   => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
+			'per_page'   => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 300 ),
 			'page'       => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
 			'event'      => array( 'type' => 'string', 'description' => 'Filter by exact event name (e.g. boundary.auth.denied).' ),
 			'severity'   => array( 'type' => 'string', 'enum' => array( 'info', 'warn', 'error', 'critical' ) ),
@@ -283,7 +283,7 @@ class BoundaryController extends \WP_REST_Controller {
 	public function get_timeline_params() {
 		return array(
 			'view'      => array( 'type' => 'string', 'enum' => array( 'activity', 'boundary', 'both' ), 'default' => 'both' ),
-			'per_page'  => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
+			'per_page'  => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 300 ),
 			'page'      => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
 			'date_from' => array( 'type' => 'string', 'description' => 'ISO date — records created after this.' ),
 			'date_to'   => array( 'type' => 'string', 'description' => 'ISO date — records created before this.' ),

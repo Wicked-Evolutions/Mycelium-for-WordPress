@@ -150,7 +150,7 @@ final class CanonicalPermissionsAndSessionsTest extends TestCase {
 
 		$this->assertCount( 2, $wpdb->session_queries );
 		$this->assertStringContainsString( 'WHERE 1=1 AND 1=0', $wpdb->session_queries[0] );
-		$this->assertStringContainsString( 'LIMIT 100 OFFSET 0', $wpdb->session_queries[1] );
+		$this->assertStringContainsString( 'LIMIT 300 OFFSET 0', $wpdb->session_queries[1] );
 	}
 
 	public function test_document_id_normalization_rejects_overflow_without_casting(): void {

@@ -356,7 +356,7 @@ class ActivityController extends \WP_REST_Controller {
 
 	public function get_collection_params() {
 		return array(
-			'per_page'         => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
+			'per_page'         => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 300 ),
 			'page'             => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
 			'ability_name'     => array( 'type' => 'string', 'description' => 'Filter by ability name (LIKE search).' ),
 			'category'         => array( 'type' => 'string', 'description' => 'Filter by ability category.' ),

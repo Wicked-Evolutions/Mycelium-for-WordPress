@@ -58,6 +58,7 @@
       :per-page="store.perPage"
       :total="store.total"
       @update:page="changePage"
+      @update:per-page="changePerPage"
     />
 
     <!-- Edit Dialog -->
@@ -179,8 +180,17 @@ function formatDate(dateStr) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-function changePage(page) {
-  store.fetchTags(true, page)
+async function changePage(page, perPage = store.perPage) {
+  actionError.value = ''
+  try {
+    await store.fetchTags(true, page, perPage)
+  } catch (error) {
+    actionError.value = `Tags could not be loaded: ${error?.message || 'Request failed.'}`
+  }
+}
+
+function changePerPage(perPage) {
+  return changePage(1, perPage)
 }
 
 onMounted(() => store.fetchTags(true))

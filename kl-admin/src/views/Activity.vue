@@ -147,6 +147,7 @@
         :per-page="activityStore.perPage"
         :total="activityStore.total"
         @update:page="changeActivityPage"
+        @update:per-page="changeActivityPerPage"
       />
     </template>
 
@@ -252,12 +253,13 @@
         :per-page="boundaryStore.perPage"
         :total="boundaryStore.total"
         @update:page="changeBoundaryPage"
+        @update:per-page="changeBoundaryPerPage"
       />
     </template>
 
     <!-- Both — UNION timeline view via /timeline route. -->
     <template v-else>
-      <p v-if="timelineError" class="kl-request-error" role="alert">The combined timeline could not be loaded: {{ timelineError }} <button class="kl-btn kl-btn-sm" @click="fetchTimeline">Retry</button></p>
+      <p v-if="timelineError" class="kl-request-error" role="alert">The combined timeline could not be loaded: {{ timelineError }} <button class="kl-btn kl-btn-sm" @click="fetchTimeline()">Retry</button></p>
       <p class="kl-cell-muted">Combined is a chronological index. Open Ability executions or Boundary events for each source’s complete evidence.</p>
       <div class="kl-table-wrap" v-loading="timelineLoading">
         <table class="kl-table">
@@ -302,6 +304,7 @@
         :per-page="timelinePerPage"
         :total="timelineTotal"
         @update:page="changeTimelinePage"
+        @update:per-page="changeTimelinePerPage"
       />
     </template>
   </div>
@@ -391,9 +394,17 @@ function changeActivityPage(p) {
   loadActivity()
 }
 
+function changeActivityPerPage(perPage) {
+  return activityStore.fetchActivity(1, perPage).catch(() => undefined)
+}
+
 function changeBoundaryPage(p) {
   boundaryStore.setPage(p)
   loadBoundary()
+}
+
+function changeBoundaryPerPage(perPage) {
+  return boundaryStore.fetchBoundary(1, perPage).catch(() => undefined)
 }
 
 function changeTimelinePage(p) {
@@ -401,20 +412,26 @@ function changeTimelinePage(p) {
   fetchTimeline()
 }
 
-async function fetchTimeline() {
+function changeTimelinePerPage(perPage) {
+  return fetchTimeline(1, perPage)
+}
+
+async function fetchTimeline(page = timelinePage.value, perPage = timelinePerPage.value) {
   const request = ++timelineRequest
   timelineLoading.value = true
   timelineError.value = ''
   try {
     const params = {
       view: 'both',
-      page: timelinePage.value,
-      per_page: timelinePerPage.value,
+      page,
+      per_page: perPage,
     }
     const result = await api.getCollection('timeline', params)
     if (request !== timelineRequest) return
     timelineItems.value = result.items
     timelineTotal.value = result.total
+    timelinePage.value = page
+    timelinePerPage.value = perPage
   } catch (error) {
     if (request !== timelineRequest) return
     timelineError.value = error?.message || 'Request failed.'

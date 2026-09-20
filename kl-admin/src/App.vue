@@ -314,15 +314,31 @@ onMounted(() => {
   padding: 14px var(--content-pad);
   display: flex;
   align-items: center;
+  gap: 12px;
   justify-content: space-between;
+  flex-wrap: wrap;
   border-top: 1px solid var(--border-subtle);
   font-size: .8125rem;
   color: var(--text-muted);
 }
 .kl-pagination-info { font-family: var(--font-mono); font-size: .75rem; }
-.kl-pagination-pages { display: flex; gap: 4px; }
+.kl-pagination-size, .kl-pagination-pages { display: flex; align-items: center; gap: 7px; }
+.kl-pagination-size { color: var(--text-secondary); font-size: .75rem; white-space: nowrap; }
+#abilities-kl-app .kl-pagination-size select {
+  appearance: auto;
+  min-height: 30px;
+  padding: 4px 24px 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font: inherit;
+}
+.kl-pagination-pages { flex-wrap: wrap; }
+.kl-pagination-page { color: var(--text-secondary); font-family: var(--font-mono); font-size: .75rem; white-space: nowrap; }
 .kl-page-btn {
-  width: 30px; height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
   display: flex; align-items: center; justify-content: center;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-default);
@@ -334,7 +350,12 @@ onMounted(() => {
   transition: all .15s;
 }
 .kl-page-btn:hover { border-color: var(--border-strong); color: var(--text-primary); }
-.kl-page-btn.active { background: var(--accent-dim); border-color: var(--accent); color: var(--accent); }
+.kl-page-btn:disabled { cursor: not-allowed; opacity: .45; }
+.kl-pagination :is(button, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 520px) {
+  .kl-pagination { align-items: flex-start; }
+  .kl-pagination-info { width: 100%; }
+}
 
 /* ── Light Theme Overrides ── */
 #abilities-kl-app.light-theme {

@@ -41,6 +41,19 @@
 	}
 
 	if ( document.addEventListener ) {
+		document.addEventListener( 'change', ( event ) => {
+			const select = event.target.closest( '[data-mycelium-page-size]' );
+			if ( ! select ) { return; }
+			const destination = select.value;
+			select.value = select.getAttribute( 'data-current-url' );
+			// Existing save/draft link guards can cancel departure safely.
+			const link = document.createElement( 'a' );
+			link.href = destination;
+			link.hidden = true;
+			select.parentElement.appendChild( link );
+			link.click();
+			link.remove();
+		} );
 		document.addEventListener( 'click', ( event ) => {
 			const toggle = event.target.closest( '[data-mycelium-theme-toggle]' );
 			if ( ! toggle ) {

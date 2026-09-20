@@ -157,6 +157,28 @@ class AbilityExplorerTest extends TestCase {
 		$this->assertNotContains( 'missing-vendor', array_column( $catalog, 'module' ) );
 	}
 
+	public function test_catalog_honors_every_page_size_and_keeps_permission_filters(): void {
+		for ( $i = 0; $i < 251; $i++ ) { $this->register_ability( sprintf( 'content/paged-%03d', $i ), 'content', 'read' ); }
+		$explorer = $this->explorer();
+		$catalog = new ReflectionMethod( $explorer, 'filtered_catalog' );
+		foreach ( array( 10, 20, 50, 100, 150, 300 ) as $size ) {
+			$_GET = array( 'abilities_view' => 'permissions', 'permission_panel' => 'abilities', 'ability_query' => 'paged-', 'per_page' => (string) $size );
+			$result = $catalog->invoke( $explorer );
+			$this->assertCount( min( $size, 251 ), $result['items'] );
+			$this->assertSame( 251, $result['total'] );
+			$this->assertSame( $size, $result['per_page'] );
+		}
+		$_GET['per_page'] = '150';
+		$_GET['ability_page'] = '2';
+		$result = $catalog->invoke( $explorer );
+		$this->assertCount( 101, $result['items'] );
+		$this->assertSame( 'content/paged-150', $result['items'][0]['name'] );
+		ob_start(); $explorer->render(); $html = html_entity_decode( (string) ob_get_clean(), ENT_QUOTES );
+		$this->assertStringContainsString( '151–251 of 251', $html );
+		$this->assertStringContainsString( 'name="per_page" value="150"', $html );
+		$this->assertStringContainsString( 'permission_panel=abilities&ability_query=paged-', $html );
+	}
+
 	public function test_renderer_projects_compact_governance_states_and_a_detailed_inspector(): void {
 		ob_start();
 		$this->explorer()->render();

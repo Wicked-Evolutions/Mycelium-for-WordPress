@@ -21,14 +21,18 @@ export const useDocumentsStore = defineStore('documents', {
     page: 1,
     perPage: 20,
     loading: false,
+    error: '',
+    requestSequence: 0,
     current: null,
     currentLoading: false,
+    documentRequestSequence: 0,
     revisions: [],
     revisionsTotal: 0,
     revisionsPage: 1,
     revisionsPerPage: 20,
     revisionsLoading: false,
     revisionsError: '',
+    revisionsRequestSequence: 0,
     filters: {
       doc_type: '',
       status: '',
@@ -40,12 +44,14 @@ export const useDocumentsStore = defineStore('documents', {
   }),
 
   actions: {
-    async fetchDocuments() {
+    async fetchDocuments(page = this.page, perPage = this.perPage) {
+      const request = ++this.requestSequence
       this.loading = true
+      this.error = ''
       try {
         const params = {
-          page: this.page,
-          per_page: this.perPage,
+          page,
+          per_page: perPage,
           order_by: this.orderBy,
           order: this.order,
         }
@@ -55,15 +61,24 @@ export const useDocumentsStore = defineStore('documents', {
         if (this.filters.tags) params.tags = this.filters.tags
 
         const result = await api.getCollection('documents', params)
+        if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         this.cacheDocumentVersions(result.items)
+        return result
+      } catch (error) {
+        if (request !== this.requestSequence) return { stale: true }
+        this.error = error?.message || 'Documents could not be loaded.'
+        throw error
       } finally {
-        this.loading = false
+        if (request === this.requestSequence) this.loading = false
       }
     },
 
-    async fetchDocument(id, history = {}) {
+    async fetchDocument(id, history = {}, { commit = true } = {}) {
+      const request = ++this.documentRequestSequence
       this.currentLoading = true
       try {
         const params = new URLSearchParams()
@@ -71,10 +86,15 @@ export const useDocumentsStore = defineStore('documents', {
           if (value !== undefined && value !== null) params.set(key, value)
         }
         const query = params.toString()
-        this.current = await api.get(`documents/${id}${query ? `?${query}` : ''}`)
-        this.cacheDocumentVersions([this.current])
+        const document = await api.get(`documents/${id}${query ? `?${query}` : ''}`)
+        if (request !== this.documentRequestSequence) return { stale: true }
+        if (commit) {
+          this.current = document
+          this.cacheDocumentVersions([document])
+        }
+        return document
       } finally {
-        this.currentLoading = false
+        if (request === this.documentRequestSequence) this.currentLoading = false
       }
     },
 
@@ -94,23 +114,28 @@ export const useDocumentsStore = defineStore('documents', {
       return forked
     },
 
-    async fetchRevisions(id, page = this.revisionsPage) {
+    async fetchRevisions(id, page = this.revisionsPage, perPage = this.revisionsPerPage) {
+      const request = ++this.revisionsRequestSequence
       this.revisionsLoading = true
       this.revisionsError = ''
       try {
         const requestedPage = Math.max(1, Number(page) || 1)
         const result = await api.getCollection(`documents/${id}/revisions`, {
           page: requestedPage,
-          per_page: this.revisionsPerPage,
+          per_page: perPage,
         })
+        if (request !== this.revisionsRequestSequence) return { stale: true }
         this.revisions = result.items
         this.revisionsTotal = result.total
         this.revisionsPage = requestedPage
+        this.revisionsPerPage = perPage
+        return result
       } catch (error) {
+        if (request !== this.revisionsRequestSequence) return { stale: true }
         this.revisionsError = error?.message || 'Revisions could not be loaded.'
         throw error
       } finally {
-        this.revisionsLoading = false
+        if (request === this.revisionsRequestSequence) this.revisionsLoading = false
       }
     },
 

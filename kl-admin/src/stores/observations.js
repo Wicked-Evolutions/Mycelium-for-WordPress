@@ -20,12 +20,12 @@ export const useObservationsStore = defineStore('observations', {
   }),
 
   actions: {
-    async fetchObservations() {
+    async fetchObservations(page = this.page, perPage = this.perPage) {
       const request = ++this.requestSequence
       this.loading = true
       this.error = ''
       try {
-        const params = { page: this.page, per_page: this.perPage }
+        const params = { page, per_page: perPage }
         if (this.filters.status) params.status = this.filters.status
         if (this.filters.category) params.category = this.filters.category
         if (this.filters.severity) params.severity = this.filters.severity
@@ -36,6 +36,8 @@ export const useObservationsStore = defineStore('observations', {
         if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         return result
       } catch (error) {
         if (request !== this.requestSequence) return { stale: true }
@@ -71,5 +73,6 @@ export const useObservationsStore = defineStore('observations', {
     setPage(page) {
       this.page = page
     },
+
   },
 })

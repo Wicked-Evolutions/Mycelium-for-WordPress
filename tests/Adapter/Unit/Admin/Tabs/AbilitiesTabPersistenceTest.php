@@ -82,6 +82,28 @@ final class AbilitiesTabPersistenceTest extends TestCase {
 		$this->assertTrue( $GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ]['test/ability']['enabled'] );
 	}
 
+	public function test_mcp_catalog_uses_requested_page_size_and_keeps_search(): void {
+		for ( $i = 0; $i < 251; $i++ ) {
+			$name = sprintf( 'test/paged-%03d', $i );
+			$GLOBALS['wp_test_abilities'][ $name ] = new \WP_Ability( $name, array( 'label' => $name, 'meta' => array( 'mcp' => array( 'public' => true ) ) ) );
+		}
+		$method = new \ReflectionMethod( AbilitiesTab::class, 'filtered_catalog' );
+		foreach ( array( 10, 20, 50, 100, 150, 300 ) as $size ) {
+			$_GET = array( 'subtab' => 'mcp-access', 'ability_query' => 'paged-', 'per_page' => (string) $size );
+			$result = $method->invoke( null );
+			$this->assertCount( min( $size, 251 ), $result['items'] );
+			$this->assertSame( 251, $result['total'] );
+		}
+		$_GET['per_page'] = '150'; $_GET['ability_page'] = '2';
+		$result = $method->invoke( null );
+		$this->assertCount( 101, $result['items'] );
+		$this->assertSame( 'test/paged-150', $result['items'][0]['name'] );
+		ob_start(); AbilitiesTab::render(); $html = html_entity_decode( (string) ob_get_clean(), ENT_QUOTES );
+		$this->assertStringContainsString( '151–251 of 251', $html );
+		$this->assertStringContainsString( 'name="per_page" value="150"', $html );
+		$this->assertStringContainsString( 'ability_query=paged-', $html );
+	}
+
 	public function test_explicit_access_patch_preserves_unseen_settings(): void {
 		$GLOBALS['wp_test_options'][ PermissionManager::OPTION_NAME ] = array(
 			'test/ability' => array( 'enabled' => true ),
