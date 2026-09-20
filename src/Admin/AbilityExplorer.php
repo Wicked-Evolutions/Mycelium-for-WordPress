@@ -427,15 +427,15 @@ final class AbilityExplorer {
 		echo '</aside>';
 	}
 
-	/** @return array{items:array,total:int,page:int,pages:int} */
+	/** @return array{items:array,total:int,page:int,pages:int,per_page:int} */
 	private function filtered_catalog(): array {
 		$filters = $this->catalog_filters();
 		$items = array_values( array_filter( $this->catalog(), fn( array $ability ): bool => $this->matches_catalog_filters( $ability, $filters, true ) ) );
 		$page = isset( $_GET['ability_page'] ) ? max( 1, (int) $_GET['ability_page'] ) : 1;
-		$per_page = 20;
+		$per_page = Pagination::page_size( $_GET['per_page'] ?? null );
 		$pages = max( 1, (int) ceil( count( $items ) / $per_page ) );
 		$page = min( $page, $pages );
-		return array( 'items' => array_slice( $items, ( $page - 1 ) * $per_page, $per_page ), 'total' => count( $items ), 'page' => $page, 'pages' => $pages );
+		return array( 'items' => array_slice( $items, ( $page - 1 ) * $per_page, $per_page ), 'total' => count( $items ), 'page' => $page, 'pages' => $pages, 'per_page' => $per_page );
 	}
 
 	private function render_filters(): void {
@@ -453,6 +453,7 @@ final class AbilityExplorer {
 		echo '</nav>';
 		echo '<form class="mycelium-ability-filters" method="get"><input type="hidden" name="page" value="mycelium"><input type="hidden" name="mycelium_area" value="abilities"><input type="hidden" name="abilities_view" value="' . esc_attr( $this->requested_view() ) . '">';
 		if ( 'permissions' === $this->requested_view() ) { echo '<input type="hidden" name="permission_panel" value="abilities">'; }
+		echo '<input type="hidden" name="per_page" value="' . Pagination::page_size( $_GET['per_page'] ?? null ) . '">';
 		echo '<input type="hidden" name="ability_state" value="' . esc_attr( $state ) . '">';
 		echo '<label>' . esc_html__( 'Search', 'mycelium' ) . ' <input type="search" name="ability_query" value="' . esc_attr( $filters['query'] ) . '"></label>';
 		echo '<label>' . esc_html__( 'Module', 'mycelium' ) . ' <select name="ability_module"><option value="">' . esc_html__( 'All modules', 'mycelium' ) . '</option>';
@@ -467,14 +468,9 @@ final class AbilityExplorer {
 	}
 
 	private function render_pagination( array $result ): void {
-		if ( $result['pages'] < 2 ) { return; }
-		echo '<p class="mycelium-ability-pagination">' . sprintf( esc_html__( 'Page %1$d of %2$d (%3$d abilities)', 'mycelium' ), $result['page'], $result['pages'], $result['total'] );
-		if ( $result['page'] > 1 ) { echo ' <a href="' . esc_url( $this->page_with( $result['page'] - 1 ) ) . '">' . esc_html__( 'Previous', 'mycelium' ) . '</a>'; }
-		if ( $result['page'] < $result['pages'] ) { echo ' <a href="' . esc_url( $this->page_with( $result['page'] + 1 ) ) . '">' . esc_html__( 'Next', 'mycelium' ) . '</a>'; }
-		echo '</p>';
+		Pagination::render( $result, add_query_arg( $this->query_filters(), self::page_url( $this->requested_view() ) ), 'ability_page' );
 	}
 
-	private function page_with( int $page ): string { return add_query_arg( array_merge( $this->query_filters(), array( 'ability_page' => $page ) ), self::page_url( $this->requested_view() ) ); }
 	private function requested_view(): string { return isset( $_GET['abilities_view'] ) && 'permissions' === sanitize_key( wp_unslash( (string) $_GET['abilities_view'] ) ) ? 'permissions' : 'explorer'; }
 	private static function page_url( string $view ): string { return add_query_arg( array( 'page' => 'mycelium', 'mycelium_area' => 'abilities', 'abilities_view' => $view ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
 	private static function mcp_data_protection_url(): string { return add_query_arg( array( 'page' => 'mcp-adapter', 'tab' => 'safety', 'mycelium_area' => 'abilities' ), is_network_admin() ? network_admin_url( 'admin.php' ) : admin_url( 'admin.php' ) ); }
@@ -553,7 +549,7 @@ final class AbilityExplorer {
 
 	private function query_filters(): array {
 		$filters = $this->catalog_filters();
-		return array_filter( array( 'permission_panel' => 'permissions' === $this->requested_view() ? 'abilities' : '', 'ability_query' => $filters['query'], 'ability_module' => $filters['module'], 'ability_category' => $filters['category'], 'ability_operation' => $filters['operation'], 'ability_state' => $filters['state'] ) );
+		return array_filter( array( 'per_page' => Pagination::page_size( $_GET['per_page'] ?? null ), 'permission_panel' => 'permissions' === $this->requested_view() ? 'abilities' : '', 'ability_query' => $filters['query'], 'ability_module' => $filters['module'], 'ability_category' => $filters['category'], 'ability_operation' => $filters['operation'], 'ability_state' => $filters['state'] ) );
 	}
 
 	/** @return array{label:string,blocked:bool} */

@@ -28,6 +28,8 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Admin\Tabs;
 
+use WickedEvolutions\Mycelium\Admin\Pagination;
+
 use WickedEvolutions\McpAdapter\Admin\AdapterAdminPage;
 use WickedEvolutions\McpAdapter\Infrastructure\Observability\BoundaryEventEmitter;
 use WickedEvolutions\McpAdapter\Settings\SafetySettingsRepository as Repo;
@@ -242,7 +244,7 @@ final class SafetyTab {
 
 		</details>
 		<form method="get" class="wp-mcp-adapter-add-keyword-form">
-			<input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="safety">
+			<input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="safety"><input type="hidden" name="mycelium_area" value="abilities"><input type="hidden" name="per_page" value="<?php echo (int) $rules['per_page']; ?>">
 			<label><?php esc_html_e( 'Search rules', 'mcp-adapter' ); ?> <input type="search" name="mcp_rule_query" value="<?php echo esc_attr( $rules['query'] ); ?>"></label>
 			<label><?php esc_html_e( 'Protection group', 'mcp-adapter' ); ?> <select name="mcp_rule_group"><option value=""><?php esc_html_e( 'All groups', 'mcp-adapter' ); ?></option><option value="2"<?php echo '2' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Payment / regulated', 'mcp-adapter' ); ?></option><option value="3"<?php echo '3' === $rules['group'] ? ' selected' : ''; ?>><?php esc_html_e( 'Contact information', 'mcp-adapter' ); ?></option></select></label>
 			<label><?php esc_html_e( 'Rule state', 'mcp-adapter' ); ?> <select name="mcp_rule_state"><option value=""><?php esc_html_e( 'All states', 'mcp-adapter' ); ?></option><option value="default"<?php echo 'default' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Default', 'mcp-adapter' ); ?></option><option value="custom"<?php echo 'custom' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Custom', 'mcp-adapter' ); ?></option><option value="removed"<?php echo 'removed' === $rules['state'] ? ' selected' : ''; ?>><?php esc_html_e( 'Removed', 'mcp-adapter' ); ?></option></select></label>
@@ -292,7 +294,7 @@ final class SafetyTab {
 		echo '<datalist id="mcp-public-abilities">'; foreach ( $abilities as $name ) { echo '<option value="' . esc_attr( $name ) . '">'; } echo '</datalist>';
 	}
 
-	/** @return array{items:array<int,array{keyword:string,bucket:int,state:string}>,total:int,page:int,pages:int,query:string,group:string,state:string} */
+	/** @return array{items:array<int,array{keyword:string,bucket:int,state:string}>,total:int,page:int,pages:int,per_page:int,query:string,group:string,state:string} */
 	private static function filtered_keyword_rules(): array {
 		$query = isset( $_GET['mcp_rule_query'] ) ? strtolower( trim( wp_unslash( (string) $_GET['mcp_rule_query'] ) ) ) : '';
 		$group = isset( $_GET['mcp_rule_group'] ) ? sanitize_key( wp_unslash( (string) $_GET['mcp_rule_group'] ) ) : '3';
@@ -308,8 +310,9 @@ final class SafetyTab {
 			return ( '' === $query || false !== strpos( $item['keyword'], $query ) ) && ( '' === $group || (string) $item['bucket'] === $group ) && ( '' === $state || $item['state'] === $state );
 		} ) );
 		usort( $items, static fn( array $a, array $b ): int => $a['bucket'] <=> $b['bucket'] ?: strcmp( $a['keyword'], $b['keyword'] ) );
-		$total = count( $items ); $pages = max( 1, (int) ceil( $total / 20 ) ); $page = max( 1, min( $pages, isset( $_GET['mcp_rule_page'] ) ? (int) $_GET['mcp_rule_page'] : 1 ) );
-		return array( 'items' => array_slice( $items, ( $page - 1 ) * 20, 20 ), 'total' => $total, 'page' => $page, 'pages' => $pages, 'query' => $query, 'group' => $group, 'state' => $state );
+		$per_page = Pagination::page_size( $_GET['per_page'] ?? null );
+		$total = count( $items ); $pages = max( 1, (int) ceil( $total / $per_page ) ); $page = max( 1, min( $pages, isset( $_GET['mcp_rule_page'] ) ? (int) $_GET['mcp_rule_page'] : 1 ) );
+		return array( 'items' => array_slice( $items, ( $page - 1 ) * $per_page, $per_page ), 'total' => $total, 'page' => $page, 'pages' => $pages, 'per_page' => $per_page, 'query' => $query, 'group' => $group, 'state' => $state );
 	}
 
 	/** @param array{keyword:string,bucket:int,state:string} $rule */
@@ -321,13 +324,10 @@ final class SafetyTab {
 		echo '<button type="submit" class="button' . ( 'default' === $rule['state'] ? ' button-link-delete' : '' ) . '">' . esc_html( $label ) . '</button></form>';
 	}
 
-	/** @param array{page:int,pages:int,query:string,group:string,state:string} $rules */
+	/** @param array{page:int,pages:int,per_page:int,query:string,group:string,state:string} $rules */
 	private static function render_keyword_pagination( array $rules ): void {
-		if ( $rules['pages'] < 2 ) { return; }
-		for ( $page = 1; $page <= $rules['pages']; $page++ ) {
-			$args = array( 'tab' => 'safety', 'mcp_rule_page' => $page, 'mcp_rule_query' => $rules['query'], 'mcp_rule_group' => $rules['group'], 'mcp_rule_state' => $rules['state'] );
-			echo $page === $rules['page'] ? ' <strong>' . esc_html( (string) $page ) . '</strong>' : ' <a href="' . esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, $args ) ) . '">' . esc_html( (string) $page ) . '</a>';
-		}
+		$args = array( 'mycelium_area' => 'abilities', 'mcp_rule_query' => $rules['query'], 'mcp_rule_group' => $rules['group'], 'mcp_rule_state' => $rules['state'] );
+		Pagination::render( $rules, AdapterAdminPage::tab_url( AdapterAdminPage::TAB_SAFETY, $args ), 'mcp_rule_page' );
 	}
 
 	private static function render_trusted_proxy_section(): void {

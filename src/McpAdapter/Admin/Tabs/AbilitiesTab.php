@@ -38,6 +38,8 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Admin\Tabs;
 
+use WickedEvolutions\Mycelium\Admin\Pagination;
+
 use WickedEvolutions\McpAdapter\Admin\AdapterAdminPage;
 use WickedEvolutions\McpAdapter\Admin\PermissionManager;
 use WickedEvolutions\Mycelium\Admin\AbilityExplorer;
@@ -339,7 +341,7 @@ final class AbilitiesTab {
 		$out = array(); foreach ( function_exists( 'wp_get_abilities' ) ? wp_get_abilities() : array() as $name => $ability ) { $out[] = array( 'name' => $ability->get_name(), 'label' => $ability->get_name(), 'description' => $ability->get_description(), 'category' => $ability->get_category(), 'module' => '', 'operation' => '', 'managed' => false, 'input_schema' => array(), 'output_schema' => null ); } return $out;
 	}
 
-	/** @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int} */
+	/** @return array{items:array<int,array<string,mixed>>,total:int,page:int,pages:int,per_page:int} */
 	private static function filtered_catalog(): array {
 		$query = isset( $_GET['ability_query'] ) ? strtolower( trim( wp_unslash( (string) $_GET['ability_query'] ) ) ) : '';
 		$module = isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '';
@@ -348,23 +350,24 @@ final class AbilitiesTab {
 			$haystack = strtolower( (string) $item['name'] . ' ' . (string) $item['label'] . ' ' . (string) $item['description'] );
 			return ( '' === $query || false !== strpos( $haystack, $query ) ) && ( '' === $module || $module === sanitize_key( (string) ( $item['module'] ?: $item['category'] ) ) ) && ( '' === $operation || $operation === (string) $item['operation'] );
 		} ) );
-		$page = max( 1, isset( $_GET['ability_page'] ) ? (int) $_GET['ability_page'] : 1 ); $pages = max( 1, (int) ceil( count( $items ) / 20 ) ); $page = min( $page, $pages );
-		return array( 'items' => array_slice( $items, ( $page - 1 ) * 20, 20 ), 'total' => count( $items ), 'page' => $page, 'pages' => $pages );
+		$per_page = Pagination::page_size( $_GET['per_page'] ?? null );
+		$page = max( 1, isset( $_GET['ability_page'] ) ? (int) $_GET['ability_page'] : 1 ); $pages = max( 1, (int) ceil( count( $items ) / $per_page ) ); $page = min( $page, $pages );
+		return array( 'items' => array_slice( $items, ( $page - 1 ) * $per_page, $per_page ), 'total' => count( $items ), 'page' => $page, 'pages' => $pages, 'per_page' => $per_page );
 	}
 
 	private static function render_filters(): void {
 		$query = isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : ''; $module = isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : ''; $operation = isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '';
 		$options = array(); foreach ( self::catalog() as $item ) { $key = sanitize_key( (string) ( $item['module'] ?: $item['category'] ) ); if ( '' !== $key ) { $options[ $key ] = (string) ( $item['module'] ?: $item['category'] ); } }
-		echo '<form method="get" class="mycelium-ability-filters"><input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="abilities"><input type="hidden" name="subtab" value="mcp-access"><label>' . esc_html__( 'Search', 'mcp-adapter' ) . ' <input type="search" name="ability_query" value="' . esc_attr( $query ) . '"></label><label>' . esc_html__( 'Module or category', 'mcp-adapter' ) . ' <select name="ability_module"><option value="">' . esc_html__( 'All', 'mcp-adapter' ) . '</option>';
+		echo '<form method="get" class="mycelium-ability-filters"><input type="hidden" name="page" value="mcp-adapter"><input type="hidden" name="tab" value="abilities"><input type="hidden" name="subtab" value="mcp-access"><input type="hidden" name="mycelium_area" value="abilities"><input type="hidden" name="per_page" value="' . Pagination::page_size( $_GET['per_page'] ?? null ) . '"><label>' . esc_html__( 'Search', 'mcp-adapter' ) . ' <input type="search" name="ability_query" value="' . esc_attr( $query ) . '"></label><label>' . esc_html__( 'Module or category', 'mcp-adapter' ) . ' <select name="ability_module"><option value="">' . esc_html__( 'All', 'mcp-adapter' ) . '</option>';
 		foreach ( $options as $key => $label ) { echo '<option value="' . esc_attr( $key ) . '"' . ( $module === $key ? ' selected' : '' ) . '>' . esc_html( $label ) . '</option>'; }
 		echo '</select></label><label>' . esc_html__( 'Operation', 'mcp-adapter' ) . ' <select name="ability_operation"><option value="">' . esc_html__( 'All', 'mcp-adapter' ) . '</option>'; foreach ( array( 'read', 'write', 'delete' ) as $value ) { echo '<option value="' . esc_attr( $value ) . '"' . ( $operation === $value ? ' selected' : '' ) . '>' . esc_html( ucfirst( $value ) ) . '</option>'; } echo '</select></label> <button class="button" type="submit">' . esc_html__( 'Filter', 'mcp-adapter' ) . '</button></form>';
 	}
 
 	private static function render_pagination( array $catalog ): void {
-		if ( $catalog['pages'] < 2 ) { return; }
-		$base = array( 'page' => 'mcp-adapter', 'tab' => 'abilities', 'subtab' => 'mcp-access', 'ability_query' => isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : '', 'ability_module' => isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '', 'ability_operation' => isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '' );
-		echo '<p class="mycelium-ability-pagination">'; if ( $catalog['page'] > 1 ) { echo '<a href="' . esc_url( AdapterAdminPage::page_url( array_merge( $base, array( 'ability_page' => $catalog['page'] - 1 ) ) ) ) . '">' . esc_html__( 'Previous', 'mcp-adapter' ) . '</a> '; } if ( $catalog['page'] < $catalog['pages'] ) { echo '<a href="' . esc_url( AdapterAdminPage::page_url( array_merge( $base, array( 'ability_page' => $catalog['page'] + 1 ) ) ) ) . '">' . esc_html__( 'Next', 'mcp-adapter' ) . '</a>'; } echo '</p>';
+		$base = array( 'tab' => 'abilities', 'subtab' => 'mcp-access', 'mycelium_area' => 'abilities', 'ability_query' => isset( $_GET['ability_query'] ) ? wp_unslash( (string) $_GET['ability_query'] ) : '', 'ability_module' => isset( $_GET['ability_module'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_module'] ) ) : '', 'ability_operation' => isset( $_GET['ability_operation'] ) ? sanitize_key( wp_unslash( (string) $_GET['ability_operation'] ) ) : '' );
+		Pagination::render( $catalog, AdapterAdminPage::page_url( $base ), 'ability_page' );
 	}
+
 	/** @return string[] */
 	private static function catalog_names(): array { return array_column( self::catalog(), 'name' ); }
 	private static function draft_scope(): string {

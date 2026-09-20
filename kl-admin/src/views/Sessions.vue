@@ -62,7 +62,7 @@
         </tbody>
       </table>
     </div>
-    <Pagination :page="store.page" :per-page="store.perPage" :total="store.total" @update:page="changePage" />
+    <Pagination :page="store.page" :per-page="store.perPage" :total="store.total" @update:page="changePage" @update:per-page="changePerPage" />
   </div>
 </template>
 
@@ -141,6 +141,10 @@ function applyFilters() {
 function changePage(page) {
   store.setPage(page)
   load()
+}
+
+function changePerPage(perPage) {
+  if (!relationshipError.value) return store.fetchSessions(1, perPage).catch(() => undefined)
 }
 
 function toggleExpand(id) {

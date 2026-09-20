@@ -129,12 +129,14 @@
       </table>
     </div>
 
+    <p v-if="store.error" class="kl-cell-muted" role="alert">Documents could not be loaded: {{ store.error }}</p>
     <!-- Pagination -->
     <Pagination
       :page="store.page"
       :per-page="store.perPage"
       :total="store.total"
       @update:page="changePage"
+      @update:per-page="changePerPage"
     />
 
     <!-- Bulk Tag Dialog -->
@@ -332,6 +334,10 @@ function sort(field) {
 function changePage(p) {
   store.setPage(p)
   store.fetchDocuments()
+}
+
+function changePerPage(perPage) {
+  return store.fetchDocuments(1, perPage).catch(() => undefined)
 }
 
 async function toggleQuickView(id) {

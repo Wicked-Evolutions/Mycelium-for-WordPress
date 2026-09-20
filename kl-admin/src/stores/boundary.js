@@ -19,14 +19,14 @@ export const useBoundaryStore = defineStore('boundary', {
   }),
 
   actions: {
-    async fetchBoundary() {
+    async fetchBoundary(page = this.page, perPage = this.perPage) {
       const request = ++this.requestSequence
       this.loading = true
       this.error = ''
       try {
         const params = {
-          page: this.page,
-          per_page: this.perPage,
+          page,
+          per_page: perPage,
         }
         if (this.filters.event) params.event = this.filters.event
         if (this.filters.severity) params.severity = this.filters.severity
@@ -42,6 +42,8 @@ export const useBoundaryStore = defineStore('boundary', {
         if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         return result
       } catch (error) {
         if (request !== this.requestSequence) return { stale: true }
@@ -60,5 +62,6 @@ export const useBoundaryStore = defineStore('boundary', {
     setPage(page) {
       this.page = page
     },
+
   },
 })

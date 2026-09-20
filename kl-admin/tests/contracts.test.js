@@ -1227,11 +1227,16 @@ test('post-publication refresh preserves the selected history pages and unsaved 
   const observationHistory = { value: { total_pages: 5 } }
   const refreshes = []
   const store = {
-    fetchDocument: async (id, query) => refreshes.push({ id, query }),
+    fetchDocument: async (id, query) => {
+      refreshes.push({ id, query })
+      return { id, history: { sessions: sessionHistory.value, observations: observationHistory.value } }
+    },
+    cacheDocumentVersions: () => {},
   }
   const historyPage = (page, totalPages) => Math.min(Math.max(1, Number(page) || 1), Math.max(1, Number(totalPages) || 1))
   const loadHistory = await documentDetailAction(source, 'loadHistory', 'async function changeStatus', {
-    route: { params: { id: 21 } }, store, sessionPage, observationPage, sessionHistory, observationHistory, historyPerPage: 20, historyPage,
+    route: { params: { id: 21 } }, store, sessionPage, observationPage, sessionHistory, observationHistory,
+    sessionPerPage: { value: 20 }, observationPerPage: { value: 20 }, historyPage,
   })
   const editContent = { value: 'Unsaved draft content' }
   const editVersion = { value: 7 }

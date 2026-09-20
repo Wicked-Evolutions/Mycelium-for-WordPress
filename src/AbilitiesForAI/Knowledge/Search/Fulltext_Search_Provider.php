@@ -74,7 +74,7 @@ class Fulltext_Search_Provider implements KL_Search_Provider {
 					'items'    => [],
 					'total'    => 0,
 					'page'     => max( 1, intval( $args['page'] ?? 1 ) ),
-					'per_page' => min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) ),
+					'per_page' => min( 300, max( 1, intval( $args['per_page'] ?? 20 ) ) ),
 				];
 			} else {
 				$placeholders = implode( ',', array_fill( 0, count( $tag_ids ), '%d' ) );
@@ -91,7 +91,7 @@ class Fulltext_Search_Provider implements KL_Search_Provider {
 		}
 
 		// Pagination.
-		$per_page = min( 100, max( 1, intval( $args['per_page'] ?? 20 ) ) );
+		$per_page = min( 300, max( 1, intval( $args['per_page'] ?? 20 ) ) );
 		$page     = max( 1, intval( $args['page'] ?? 1 ) );
 		$offset   = ( $page - 1 ) * $per_page;
 

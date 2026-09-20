@@ -18,12 +18,12 @@ export const useSessionsStore = defineStore('sessions', {
   }),
 
   actions: {
-    async fetchSessions() {
+    async fetchSessions(page = this.page, perPage = this.perPage) {
       const request = ++this.requestSequence
       this.loading = true
       this.error = ''
       try {
-        const params = { page: this.page, per_page: this.perPage }
+        const params = { page, per_page: perPage }
         if (this.filters.agent_type) params.agent_type = this.filters.agent_type
         if (this.filters.date_range) {
           const days = Number(this.filters.date_range)
@@ -37,6 +37,8 @@ export const useSessionsStore = defineStore('sessions', {
         if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         return result
       } catch (error) {
         if (request !== this.requestSequence) return { stale: true }
@@ -63,5 +65,6 @@ export const useSessionsStore = defineStore('sessions', {
     setPage(page) {
       this.page = page
     },
+
   },
 })

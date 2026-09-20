@@ -209,7 +209,7 @@ class SessionsController extends \WP_REST_Controller {
 
 	public function get_collection_params() {
 		return array(
-			'per_page'   => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 100 ),
+			'per_page'   => array( 'type' => 'integer', 'default' => 20, 'minimum' => 1, 'maximum' => 300 ),
 			'page'       => array( 'type' => 'integer', 'default' => 1, 'minimum' => 1 ),
 				'agent_type' => array( 'type' => 'string' ),
 				'since'      => array( 'type' => 'string', 'description' => 'ISO date — sessions started after this.' ),

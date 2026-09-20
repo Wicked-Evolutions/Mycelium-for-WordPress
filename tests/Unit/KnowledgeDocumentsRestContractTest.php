@@ -485,8 +485,8 @@ final class KnowledgeDocumentsRestContractTest extends TestCase {
 		$this->assertSame( 'item_permissions_check', $item_route[0]['permission_callback'][1] );
 		$this->assertSame( 'item_permissions_check', $item_route[1]['permission_callback'][1] );
 		$this->assertSame( 'item_permissions_check', $item_route[2]['permission_callback'][1] );
-		$this->assertSame( 100, $item_route[0]['args']['sessions_per_page']['maximum'] );
-		$this->assertSame( 100, $item_route[0]['args']['observations_per_page']['maximum'] );
+		$this->assertSame( 300, $item_route[0]['args']['sessions_per_page']['maximum'] );
+		$this->assertSame( 300, $item_route[0]['args']['observations_per_page']['maximum'] );
 
 		foreach ( array( 'fork', 'revisions', 'restore/(?P<version>[\d]+)' ) as $suffix ) {
 			$route = $GLOBALS['_test_knowledge_rest_routes']["abilities-kl/v1/documents/(?P<id>[\\d]+)/{$suffix}"];

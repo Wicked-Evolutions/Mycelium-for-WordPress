@@ -27,14 +27,14 @@ export const useActivityStore = defineStore('activity', {
   }),
 
   actions: {
-    async fetchActivity() {
+    async fetchActivity(page = this.page, perPage = this.perPage) {
       const request = ++this.requestSequence
       this.loading = true
       this.error = ''
       try {
         const params = {
-          page: this.page,
-          per_page: this.perPage,
+          page,
+          per_page: perPage,
           orderby: this.orderby,
           order: this.order,
         }
@@ -62,6 +62,8 @@ export const useActivityStore = defineStore('activity', {
         if (request !== this.requestSequence) return { stale: true }
         this.items = result.items
         this.total = result.total
+        this.page = page
+        this.perPage = perPage
         return result
       } catch (error) {
         if (request !== this.requestSequence) return { stale: true }
