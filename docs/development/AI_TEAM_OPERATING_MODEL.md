@@ -40,7 +40,7 @@ Keep the existing six roles and four-thread ceiling; roles are available
 specialisms, not a checklist of agents to launch. Use a principal, one bounded
 implementer and one independent reviewer for a normal change. Add a test
 engineer only for substantial test design or verification. Two implementation
-lanes are enough for this admin sprint and must have disjoint files or isolated
+lanes are enough for this admin sprint and must have disjoint files and isolated
 worktrees; shared shell/router/API files have one owner.
 
 Use Luna/medium for narrow evidence gathering. A small copy, documentation or
@@ -82,18 +82,18 @@ by assumption.
 
 ## Worktrees and delegated scope
 
-Start each task by inspecting Git status, branch, HEAD, worktrees, existing
-changes, the active issue/PR, and minimum relevant canonical sources. Define the
-goal, non-goals, acceptance criteria, authority, assigned paths, risks, tests,
-and stop conditions before a writer starts.
+Follow [Workspace and delivery](WORKSPACE_AND_DELIVERY.md). Start with the
+read-only workspace check and identify new versus continuing work; preserve
+active ownership and inspect the minimum relevant issue/PR and sources. Define
+the goal, acceptance criteria, authority, assigned paths, risks and verification
+before a writer starts. Choose model/effort for the assignment within supported
+invocation settings; configuration alone does not establish the effective run.
 
-Concurrent writers use disjoint ownership and separate worktrees based on the
-current `origin/main`:
-
-```bash
-git fetch origin
-git worktree add ../mycelium-<task> -b codex/<task> origin/main
-```
+Prefer Codex-managed worktrees for new independent tasks. Verify the live
+remote baseline before selecting it; resume existing development on its
+identified branch. Concurrent writers use separate worktrees and disjoint
+ownership. Do not migrate an active task's checkout or delete retained packages
+merely to make the saved project folder clean.
 
 No role overwrites or reverts another person's changes. Workspace-write roles
 stop on unexpected dirtiness or ownership overlap. The implementer changes only
@@ -174,6 +174,12 @@ cron, package, or staging path. Never weaken assertions, hide contract drift,
 widen authority, or claim an unavailable check passed.
 
 ## Handoff evidence
+
+Run the explicit finish check and distinguish completion from a deliberate
+pause. Record workspace disposition and any recoverable local work. A merged
+PR, development-site installation and published release remain separate facts.
+User-reported installation is evidence with stated provenance; independently
+verify the installed build before claiming a machine-verified match.
 
 Every handoff records the canonical role ID and target mapping; branch, commit,
 worktree, and dirty-diff state; sources/files inspected or changed; exact checks

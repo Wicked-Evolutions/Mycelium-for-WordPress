@@ -33,12 +33,12 @@ J directs product strategy, resolves material choices, and controls merge and re
 
 ## Start every development task
 
-1. Inspect `git status`, branch, HEAD, worktrees, and existing changes. Never overwrite or revert work you did not create.
+1. Identify whether this continues an existing task. Run `python3 bin/development-status.py --mode resume --fresh` in the intended checkout, inspect worktrees and establish ownership of existing changes. For a genuinely new baseline use `--mode new`; do not infer a new task from a new conversation. Never overwrite or revert work you did not create.
 2. Identify and read the active GitHub issue, acceptance criteria, PR state, and required checks.
 3. Read the minimum relevant plan, Decision Ledger entries, evidence, and handoff notes.
 4. Verify historical claims against current source, tests, GitHub, package, and runtime.
 5. State intended files, ownership, tests, assumptions, authority, and stop conditions before writers start.
-6. Use a focused branch from current `origin/main`. Concurrent writers use separate worktrees or disjoint ownership.
+6. Prefer a Codex-managed worktree and focused branch from a verified current default branch for new work. Preserve the identified branch when resuming work. Concurrent writers use isolated worktrees and disjoint ownership. Follow `docs/development/WORKSPACE_AND_DELIVERY.md`; do not switch or retire an active task's checkout just to tidy the project directory.
 
 ## Team and delegation
 
@@ -59,7 +59,7 @@ Delegate bounded work to project roles in `.codex/agents/`:
 - `mycelium_wp_test_engineer`: regression design, test implementation, CI/package/live verification.
 - `mycelium_wp_adversarial_reviewer`: independent alignment, correctness, security, and compatibility review.
 
-Delegate only concrete tasks with explicit inputs, ownership, output, and verification expectations. Parallelize independent read-only work. Parallel writers require disjoint ownership or separate worktrees. The principal reviews every worker result against primary evidence.
+Delegate only concrete tasks with explicit inputs, ownership, output, and verification expectations. Parallelize independent read-only work. Parallel writers require disjoint ownership and separate worktrees. The principal reviews every worker result against primary evidence.
 
 Use only the roles a task needs. Ordinary work normally needs one implementer
 and one independent review pass; add a separate test engineer when test design
@@ -75,7 +75,7 @@ Use native exact custom-agent selection only when the current supported interfac
 
 ## Advisor and reviewer availability
 
-- Run a bounded availability canary before depending on a required independent lane.
+- Run a bounded availability canary before depending on a newly selected or previously failing required independent lane; reuse working availability evidence during the task.
 - If it fails, retry once using the same intended role and supported mechanism.
 - If it still fails, disclose the unavailable lane and consequence. Do not silently skip or simulate it.
 - Use an equivalent or stronger substitute only when authority permits, independence is preserved, and the substitution is recorded.
@@ -162,7 +162,7 @@ bin/verify-plugin-zip.sh build/mycelium.zip
 bin/wordpress-package-smoke.sh build/mycelium.zip
 ```
 
-CI lints all PHP, runs unit and adapter suites on PHP 8.2-8.5, runs unit tests in seeded random orders, validates emitted schema/meta and moved subsystem contracts, audits dependencies, verifies committed admin assets, and builds a byte-identical package twice before WordPress smoke.
+Workflow definitions cover PHP linting, unit/adapter suites, contracts, dependencies, admin assets and reproducible packages. Definitions do not prove execution: GitHub Actions was disabled when inspected on 2026-09-18. Verify current check availability and record commit-attributed local evidence where required; never treat absent checks as a pass or enable billing without authority.
 
 Report exact commands, outcomes, pass/fail/skip counts, environment limits, and checks not run. Unit tests do not prove live WordPress, provider, MCP, OAuth, Fluent, cron, package, or staging behavior.
 
@@ -182,6 +182,8 @@ Report exact commands, outcomes, pass/fail/skip counts, environment limits, and 
 - Do not merge, tag, publish, deploy, file upstream, or create a software release unless J separately authorizes it.
 
 ## Required handoff evidence
+
+Before finishing or deliberately pausing development, run `python3 bin/development-status.py --mode finish` and record the evidence below in the existing task/issue/PR. The command does not certify completion. Keep owned work recoverable and state whether each workspace continues, is paused, is retained for a reason, or is eligible for reviewed retirement. A development-site installation does not close a sprint or constitute publication.
 
 - Active issue and acceptance criteria.
 - Stable role ID and effective target mapping.
