@@ -28,10 +28,17 @@ result is principal-owned evidence.
 
 ## Activation and ongoing work
 
-No hook is installed by this repository change. A scoped user-level definition
-is prepared separately; native trust and actual invocation/context-delivery
-verification remain required before claiming automatic coverage. Workers using
-`--ignore-user-config` require the explicit check.
+The repository does not automatically install hooks. On the development host,
+a fixed reviewed copy was installed separately and its scoped SessionStart
+definition trusted through Codex's supported hook interface, without a trust
+bypass. A fresh ephemeral CLI 0.153.4 run received the correct workspace facts
+and returned them without tool calls. An unrelated-directory invocation of the
+installed script returned empty output. This verifies CLI delivery on that
+host, not every client/version or already-running session.
+
+The lightweight Luna canary was rejected as unavailable to that CLI account;
+the disclosed substitute was the known-working Astra model at low effort.
+Workers using `--ignore-user-config` still require the explicit check.
 
 Existing active development checkouts and test installations remain in place.
 The ongoing product sprint is not completed or published by this change.
