@@ -6,3 +6,8 @@ max_threads = 4
 max_depth = 1
 job_max_runtime_seconds = 1800
 interrupt_message = true
+
+[mcp_servers.wordpress-design-system]
+command = "npx"
+args = ["-y", "--ignore-scripts", "--min-release-age=2", "@wordpress/design-system-mcp@0.13.0"]
+startup_timeout_sec = 60

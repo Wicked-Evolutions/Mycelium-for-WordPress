@@ -40,6 +40,12 @@ J directs product strategy, resolves material choices, and controls merge and re
 5. State intended files, ownership, tests, assumptions, authority, and stop conditions before writers start.
 6. Prefer a Codex-managed worktree and focused branch from a verified current default branch for new work. Preserve the identified branch when resuming work. Concurrent writers use isolated worktrees and disjoint ownership. Follow `docs/development/WORKSPACE_AND_DELIVERY.md`; do not switch or retire an active task's checkout just to tidy the project directory.
 
+## WordPress development skills
+
+Repository-local WordPress development skills are vendored in [`.agents/skills/`](.agents/skills/). Roles define responsibility; the principal chooses model and effort for each assignment, selects task-matched skills, and delegates through the team roles. Read each selected `SKILL.md` in full, then only its needed supporting references. A skill does not create a role, launch an agent, or override current authority, contracts, approval gates, or verification requirements.
+
+See [`.agents/README.md`](.agents/README.md) for provenance, task use, Mycelium-specific constraints, and the scope snapshot. Apply only the relevant skill sections and follow Mycelium's WordPress 6.9+ and PHP 8.2+ baseline where upstream guidance assumes newer versions.
+
 ## Team and delegation
 
 The main session is the Principal Development Orchestrator. It retains accountability for founder-intent synthesis, scope, architecture, delegation, integration, evidence quality, independent-review gates, repository/Obsidian coherence, and final accuracy.
