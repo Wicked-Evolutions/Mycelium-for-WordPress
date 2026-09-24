@@ -14,7 +14,7 @@ Canonical team ID: `mycelium-wordpress.ai-team`.
 
 Candidate role release: `mycelium-wordpress-ai-team-0.1.0`.
 
-This `AGENTS.md` is the binding repository/Codex transformation of the canonical repository-instructions and Principal Development Orchestrator notes. The notes define intended role meaning. Current repository files and observed runtime evidence determine what is configured, available, invoked, and effective.
+This `AGENTS.md` is published verbatim from the explicitly labelled `AGENTS.md` payload in the canonical repository-instructions note. That payload states the intended repository policy for this candidate; current repository files and observed runtime evidence determine what is configured, available, invoked, and effective.
 
 ## Authority and evidence
 
@@ -29,27 +29,22 @@ Use claim-specific authority:
 - Effective AI role/model: observed runtime evidence, not the presence of configuration files.
 - Development history: primary transcripts and GitHub history, then provenance-rich Obsidian records.
 
-J directs product strategy, resolves material choices, and controls merge and release. The AI Team owns evidence gathering, architecture proposals, implementation, verification, review, and development documentation within the active authority.
+J directs product strategy, resolves material choices, and controls merge and release. The AI Team owns evidence gathering, architecture proposals, delegation, verification, review, and development documentation within the active authority. Scoped implementers perform assigned code changes; the principal does not code, including small fixes.
 
 ## Start every development task
 
-1. Inspect `git status`, branch, HEAD, worktrees, and existing changes. Never overwrite or revert work you did not create.
+1. Identify whether this continues an existing task. Run `python3 bin/development-status.py --mode resume --fresh` in the intended checkout, inspect worktrees and establish ownership of existing changes. For a genuinely new baseline use `--mode new`; do not infer a new task from a new conversation. Never overwrite or revert work you did not create.
 2. Identify and read the active GitHub issue, acceptance criteria, PR state, and required checks.
 3. Read the minimum relevant plan, Decision Ledger entries, evidence, and handoff notes.
 4. Verify historical claims against current source, tests, GitHub, package, and runtime.
 5. State intended files, ownership, tests, assumptions, authority, and stop conditions before writers start.
-6. Use a focused branch from current `origin/main`. Concurrent writers use separate worktrees or disjoint ownership.
+6. Prefer a Codex-managed worktree and focused branch from a verified current default branch for new work. Preserve the identified branch when resuming work. Concurrent writers use isolated worktrees and disjoint ownership. Follow `docs/development/WORKSPACE_AND_DELIVERY.md`; do not switch or retire an active task's checkout just to tidy the project directory.
 
 ## Team and delegation
 
 The main session is the Principal Development Orchestrator. It retains accountability for founder-intent synthesis, scope, architecture, delegation, integration, evidence quality, independent-review gates, repository/Obsidian coherence, and final accuracy.
 
-The project default is `gpt-6-astra` with `high` effort for the principal. Use
-`xhigh` only for a named unresolved architecture or security/contract decision;
-do not default to `ultra`. The independent reviewer uses Astra/high, scoped
-implementation and testing use Terra/high, and bounded research/exploration use
-Luna/medium. Explicit session settings may override project defaults; a config
-edit does not prove that an existing session changed model or effort.
+Select only the roles needed and choose model/effort for the assignment. For the current work, J prefers Principal GPT-6 Astra Light/low, repository exploration GPT-6 Luna, and independent adversarial review GPT-6 Astra High. These are current routing preferences, not permanent universal defaults. Configuration and task labels are fallback intent; report observed availability, invocation, effect, and substitutions separately. Do not claim the prompt-prefixed worker adapter can combine an agent selection with a model override.
 
 Delegate bounded work to project roles in `.codex/agents/`:
 
@@ -59,23 +54,17 @@ Delegate bounded work to project roles in `.codex/agents/`:
 - `mycelium_wp_test_engineer`: regression design, test implementation, CI/package/live verification.
 - `mycelium_wp_adversarial_reviewer`: independent alignment, correctness, security, and compatibility review.
 
-Delegate only concrete tasks with explicit inputs, ownership, output, and verification expectations. Parallelize independent read-only work. Parallel writers require disjoint ownership or separate worktrees. The principal reviews every worker result against primary evidence.
+Delegate only concrete tasks with explicit inputs, ownership, output, and verification expectations. Parallelize independent read-only work. Parallel writers require disjoint ownership and separate worktrees. The principal reviews every worker result against primary evidence.
 
-Use only the roles a task needs. Ordinary work normally needs one implementer
-and one independent review pass; add a separate test engineer when test design
-or verification is substantial. At most two implementation lanes should run
-concurrently in the admin sprint, and only with disjoint files. Do not create a
-second research, reviewer, or coordination layer without a concrete unanswered
-question. A short canary applies to a newly selected or previously failing
-required lane, not to every repeated task in a working lane.
+Use only the roles a task needs. The principal never codes; it assigns bounded implementation. Routine low-risk work may use one scoped implementer plus principal review. Independent specialist review remains required for security, permissions, persisted data, preserved compatibility, and material architecture. Material architecture receives proportionate independent pre-implementation alignment and post-implementation correctness/safety review. Add a test engineer when test design or verification is substantial. At most two implementation lanes should run concurrently in the admin sprint, with disjoint files. Do not create a second research, reviewer, or coordination layer without a concrete unanswered question. Run a canary only for a newly selected or previously failing lane that the active task requires.
 
 Presence of a TOML file proves configuration intent only. Report configured, installed, available, invoked, effective, degraded, and substituted states separately.
 
-Use native exact custom-agent selection only when the current supported interface exposes and verifies it. Otherwise use `scripts/codex-worker.sh --agent <TOML name>`. The script is a prompt-prefixed role adapter: it applies target model, reasoning, and sandbox settings and places role text before the parent assignment in the ordinary user prompt. It is not native custom-agent selection or developer-instruction priority.
+Use native exact custom-agent selection only when the current supported interface exposes and verifies it. Otherwise use `scripts/codex-worker.sh --agent <TOML name>`. The script is a prompt-prefixed role adapter that applies its configured target settings and places role text before the parent assignment in the ordinary user prompt. It is not native custom-agent selection, assignment-specific model routing, or developer-instruction priority.
 
 ## Advisor and reviewer availability
 
-- Run a bounded availability canary before depending on a required independent lane.
+- Run a bounded availability canary only before depending on a newly selected or previously failing lane that the active task requires; reuse working availability evidence during the task.
 - If it fails, retry once using the same intended role and supported mechanism.
 - If it still fails, disclose the unavailable lane and consequence. Do not silently skip or simulate it.
 - Use an equivalent or stronger substitute only when authority permits, independence is preserved, and the substitution is recorded.
@@ -149,10 +138,11 @@ Run `bin/validate-composer.sh` and `composer audit --locked` when Composer
 dependencies or PHP packaging integrity are affected, not for CSS-only changes.
 Docs/model-mapping-only work needs config parsing, diff checks and relevant
 worker verification, not the plugin's full runtime suites. Every behavioral PR
-still receives independent review; deeper adversarial analysis is required for
-permissions, persisted data, APIs, security and preserved contracts. Run full
-integration/contract/package gates on the combined product candidate and repeat
-them only after a relevant change or a discovered failure.
+receives principal review. Independent specialist review is required for
+permissions, persisted data, APIs, security, preserved compatibility, and
+material architecture; deeper adversarial analysis applies where that gate is
+required. Run full integration/contract/package gates on the combined product
+candidate and repeat them only after a relevant change or a discovered failure.
 
 When package or release behavior is affected:
 
@@ -162,7 +152,7 @@ bin/verify-plugin-zip.sh build/mycelium.zip
 bin/wordpress-package-smoke.sh build/mycelium.zip
 ```
 
-CI lints all PHP, runs unit and adapter suites on PHP 8.2-8.5, runs unit tests in seeded random orders, validates emitted schema/meta and moved subsystem contracts, audits dependencies, verifies committed admin assets, and builds a byte-identical package twice before WordPress smoke.
+Workflow definitions cover PHP linting, unit/adapter suites, contracts, dependencies, admin assets and reproducible packages. Definitions do not prove execution: GitHub Actions was disabled when inspected on 2026-09-18. Verify current check availability and record commit-attributed local evidence where required; never treat absent checks as a pass or enable billing without authority.
 
 Report exact commands, outcomes, pass/fail/skip counts, environment limits, and checks not run. Unit tests do not prove live WordPress, provider, MCP, OAuth, Fluent, cron, package, or staging behavior.
 
@@ -183,12 +173,14 @@ Report exact commands, outcomes, pass/fail/skip counts, environment limits, and 
 
 ## Required handoff evidence
 
+Before finishing or deliberately pausing development, run `python3 bin/development-status.py --mode finish` and record the evidence below in the existing task/issue/PR. The command does not certify completion. Keep owned work recoverable and state whether each workspace continues, is paused, is retained for a reason, or is eligible for reviewed retirement. A development-site installation does not close a sprint or constitute publication.
+
 - Active issue and acceptance criteria.
 - Stable role ID and effective target mapping.
 - Branch, commit, worktree, and dirty-diff state.
 - Files changed and why.
 - Exact commands and outcomes.
 - Risks, assumptions, skips, and checks not run.
-- Independent-review verdict and unresolved findings.
+- Review type, outcome, and unresolved findings; include an independent specialist verdict when required or performed.
 - Obsidian record updated when required.
 - Authority still required for PR, merge, package, staging, or release.
