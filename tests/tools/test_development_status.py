@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,7 +23,7 @@ class WorkspaceStatusTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         base = Path(self.tmp.name)
         self.remote = base / 'remote.git'
-        self.repo = base / 'repo'
+        self.repo = base / 'repo with spaces'
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1',
                         GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.invalid',
                         GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.invalid')
@@ -31,6 +32,8 @@ class WorkspaceStatusTests(unittest.TestCase):
         (self.repo / '.codex').mkdir()
         (self.repo / 'AGENTS.md').write_text('Project guidance\n')
         (self.repo / '.codex/config.toml').write_text('model = "test"\n')
+        (self.repo / 'bin').mkdir()
+        shutil.copy2(SCRIPT, self.repo / 'bin/development-status.py')
         (self.repo / 'source.txt').write_text('one\n')
         self.commit()
         self.call('push', '-u', 'origin', 'main')
@@ -46,6 +49,16 @@ class WorkspaceStatusTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), '--cwd', str(self.repo), *args],
                               input=json.dumps(event) if event is not None else None,
                               text=True, capture_output=True, env=self.env, timeout=20)
+
+    def run_project_hook(self, cwd, event, env=None, command=None):
+        definition = json.loads((SCRIPT.parents[1] / '.codex/hooks.json').read_text())
+        command = command or definition['hooks']['SessionStart'][0]['hooks'][0]['command']
+        hook_env = dict(self.env)
+        if env:
+            hook_env.update(env)
+        return subprocess.run(['/bin/sh', '-c', command], cwd=cwd,
+                              input=json.dumps(event), text=True, capture_output=True,
+                              env=hook_env, timeout=20)
 
     def test_new_clean_current_baseline_and_no_mutation(self):
         before = (self.call('status', '--porcelain=v1', '-z'), self.call('show-ref'))
@@ -163,6 +176,62 @@ class WorkspaceStatusTests(unittest.TestCase):
         event = {'hook_event_name': 'SessionStart', 'cwd': str(self.repo)}
         result = self.run_status('--hook', '--only-common-dir', str(self.repo / 'different'), event=event)
         self.assertEqual(json.loads(result.stdout), {})
+
+    def test_project_hook_launcher_runs_from_repository_root_with_spaces(self):
+        event = {'hook_event_name': 'SessionStart', 'cwd': str(self.repo)}
+        result = self.run_project_hook(self.repo, event)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn(str(self.repo), context)
+
+    def test_project_hook_launcher_runs_from_repository_subdirectory(self):
+        subdirectory = self.repo / 'subdirectory with spaces'
+        subdirectory.mkdir()
+        event = {'hook_event_name': 'SessionStart', 'cwd': str(subdirectory)}
+        result = self.run_project_hook(subdirectory, event)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        context = json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        self.assertIn(str(self.repo), context)
+
+    def test_project_hook_launcher_ignores_hostile_git_root_overrides(self):
+        outside = Path(self.tmp.name) / 'outside'
+        outside.mkdir()
+        self.call('init', '--initial-branch=main', str(outside), cwd=Path(self.tmp.name))
+        malicious_script = outside / 'bin/development-status.py'
+        malicious_script.parent.mkdir()
+        marker = outside / 'unexpected-script-ran'
+        malicious_script.write_text('from pathlib import Path\nPath(' + repr(str(marker)) + ').write_text("ran")\n')
+        event = {'hook_event_name': 'SessionStart', 'cwd': str(self.repo)}
+        result = self.run_project_hook(
+            self.repo, event,
+            env={'GIT_DIR': str(outside / '.git'), 'GIT_WORK_TREE': str(outside)},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists())
+
+    def test_project_hook_launcher_failed_discovery_does_not_run_script(self):
+        non_repository = Path(self.tmp.name) / 'not a repository'
+        non_repository.mkdir()
+        marker = non_repository / 'python-ran'
+        fake_bin = non_repository / 'fake-bin'
+        fake_bin.mkdir()
+        fake_python = fake_bin / 'python3'
+        fake_python.write_text('#!/bin/sh\nprintf ran > "$MYCELIUM_HOOK_MARKER"\n')
+        fake_python.chmod(0o755)
+        event = {'hook_event_name': 'SessionStart', 'cwd': str(non_repository)}
+        hook_env = {
+            'PATH': str(fake_bin) + os.pathsep + os.environ['PATH'],
+            'MYCELIUM_HOOK_MARKER': str(marker),
+        }
+        definition = json.loads((SCRIPT.parents[1] / '.codex/hooks.json').read_text())
+        command = definition['hooks']['SessionStart'][0]['hooks'][0]['command']
+        unchecked = command.replace(' && ', '; ', 1)
+        self.run_project_hook(non_repository, event, env=hook_env, command=unchecked)
+        self.assertTrue(marker.exists(), 'unchecked discovery would invoke Python')
+        marker.unlink()
+        result = self.run_project_hook(non_repository, event, env=hook_env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
 
     def test_malformed_hook_input_returns_unknown(self):
         result = self.run_status('--hook', event=['wrong shape'])

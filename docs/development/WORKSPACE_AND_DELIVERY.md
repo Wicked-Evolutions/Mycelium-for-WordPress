@@ -40,6 +40,11 @@ writers need isolated worktrees and disjoint ownership; shared integration
 files have one owner. Record workspace/commit and ownership in the normal task
 handoff. Old or clean folders are not automatically safe to remove.
 
+Keep public issue progress neutral: identify each inventory item, its action,
+evidence and blocker without publishing machine-local paths, private task
+identifiers, backup locations or restoration records. Keep that detailed
+recovery evidence local.
+
 ## Optional startup hook
 
 `development-status.py --hook` accepts the documented SessionStart JSON on
@@ -48,32 +53,29 @@ does not contact origin, and never identifies session startup as a new task.
 The explicit `--fresh` command above remains necessary before selecting a
 new baseline. Hook presence does not prove effective invocation.
 
-A repository-local hook is insufficient for an older checkout that lacks the
-hook itself. For that migration case, a user-level hook may invoke a fixed,
-reviewed copy of this script outside repository-controlled paths, scoped with
-`--only-common-dir` to this repository's canonical Git common directory. Do
-not invoke a script from an arbitrary hook `cwd` before checking scope.
+The project-scoped definition in `.codex/hooks.json` resolves the Git top-level
+directory before it invokes `bin/development-status.py`. It clears inherited
+Git routing variables for that discovery, so an inherited `GIT_DIR` or
+`GIT_WORK_TREE` cannot make it choose another checkout's script. It supports a
+repository root or subdirectory as the process working directory, including
+paths with spaces. The definition is intentionally POSIX-shell-only.
 
-Example (replace both absolute placeholders; merge with existing user hooks):
+Use Codex's supported `/hooks` definition review/trust flow. That trust covers
+the hook command definition; it does not pin future script contents. Review the
+checked-out script before trusting or running it. Project-scoped desktop
+delivery still needs actual-harness verification before it is treated as
+effective.
 
-```json
-{
-  "hooks": {
-    "SessionStart": [{
-      "matcher": "startup|resume|clear|compact",
-      "hooks": [{
-        "type": "command",
-        "command": "python3 /ABSOLUTE/TRUSTED/development-status.py --hook --only-common-dir /ABSOLUTE/PROJECT/.git",
-        "timeout": 15
-      }]
-    }]
-  }
-}
-```
+A user-level fallback remains appropriate for older-base worktrees that do not
+contain the project definition and until project-scoped desktop coverage is
+proven. Scope that fallback to this repository's canonical Git common directory
+and invoke a fixed, reviewed copy outside repository-controlled paths. Do not
+invoke a script from an arbitrary hook `cwd` before checking scope. If both
+definitions apply, advisory context can be duplicated; this is additive and is
+not evidence that either definition was invoked or trusted.
 
-Use supported Codex hook review/trust; do not bypass it. Verify an actual
-invocation and delivered context, including an unrelated repository producing
-no context. Keep the reviewed installed script consistent with its source.
+Verify an actual invocation and delivered context, including an unrelated
+repository producing no context, before claiming a given definition effective.
 The worker adapter normally uses `--ignore-user-config`, so user-level hooks
 do not cover that lane: give workers the verified starting state and require
 the explicit check when their assignment needs it. Hooks are advisory
