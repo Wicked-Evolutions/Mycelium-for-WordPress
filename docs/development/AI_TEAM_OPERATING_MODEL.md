@@ -1,19 +1,14 @@
 # AI Team Operating Model for Mycelium for WordPress
 
-This is the repository/Codex runbook for the candidate WordPress-local AI Team
-release `mycelium-wordpress-ai-team-0.1.0`. It is a target distribution, not the
-canonical source of role semantics. The canonical operating model is
-`mycelium-wordpress.ai-team.operating-model`; target mappings and observed
-runtime effects remain replaceable evidence.
+This document is published verbatim from the explicitly labelled
+`AI_TEAM_OPERATING_MODEL.md` payload in the canonical operating-model note. It
+is the repository runbook for candidate release `mycelium-wordpress-ai-team-0.1.0`.
+The payload states intended repository policy; target mappings and observed
+runtime effects remain separately evidenced facts.
 
 ## Topology and authority
 
-The main session is the Principal Development Orchestrator. Its project default
-is `gpt-6-astra` with `high` effort in `.codex/config.toml`. It owns integration
-and remains accountable for every delegated result. Use `xhigh` only for a named
-unresolved architecture or security/contract decision, never as an automatic
-escalation for every task. No lane defaults to `ultra`. The five specialist target
-roles are:
+The main session is the Principal Development Orchestrator. It owns integration and remains accountable for every delegated result, but it does not code, including small fixes. Select only the roles needed and assignment-specific model/effort. For the current work, J prefers Principal GPT-6 Astra Light/low, repository exploration GPT-6 Luna, and independent adversarial review GPT-6 Astra High. These are current routing preferences, not permanent universal defaults or proof of an effective runtime. The five specialist target roles are:
 
 | Target name | Canonical role ID | Target mapping |
 |---|---|---|
@@ -36,20 +31,9 @@ candidate release remain unchanged by this model mapping update.
 
 ### Proportionate use
 
-Keep the existing six roles and four-thread ceiling; roles are available
-specialisms, not a checklist of agents to launch. Use a principal, one bounded
-implementer and one independent reviewer for a normal change. Add a test
-engineer only for substantial test design or verification. Two implementation
-lanes are enough for this admin sprint and must have disjoint files and isolated
-worktrees; shared shell/router/API files have one owner.
+The six roles are available specialisms, not a checklist of agents to launch. The principal selects only the necessary lanes and delegates every code change, including small corrections. Routine low-risk work may use one scoped implementer plus principal review. Add a test engineer only for substantial test design or verification. Two implementation lanes are enough for this admin sprint and must have disjoint files and isolated worktrees; shared shell/router/API files have one owner.
 
-Use Luna/medium for narrow evidence gathering. A small copy, documentation or
-isolated styling task may use a Luna/medium writer only through an explicitly
-scoped invocation that supports selecting both model and effort. Record that as
-a model-selected assignment, not a native custom role. Do not turn the
-read-only research roles into writers or bypass the worker adapter's override
-guards. Use the Terra/high implementer for cross-file UI and PHP work. Escalate
-an implementation to Astra only after a concrete unresolved problem is stated.
+Independent specialist review is required for security, permissions, persisted data, preserved compatibility, and material architecture. Material architecture receives proportionate independent pre-implementation alignment and post-implementation correctness/safety review. Current model preferences guide a supported assignment but do not turn configuration into runtime proof. The existing adapter does not support combining agent selection and model override; preserve it unless a separately scoped mapping-only correction is approved.
 
 Prefer short handoffs containing paths, acceptance criteria and checks over
 replaying the whole product history. Do not add a new orchestration framework,
@@ -106,19 +90,9 @@ Use an independent pre-implementation alignment review for material persistent
 architecture. It checks problem fit, founder intent, generic/local boundary,
 maintenance cost, alternatives, non-capabilities, and stop conditions.
 
-After implementation, use one independent review for correctness,
-compatibility and sufficiency of evidence, scaling depth to the actual diff.
-For security, permissions, persistence, API or contract changes, that pass must
-include adversarial analysis. A second review lane is needed only when a
-specific risk remains unresolved; do not duplicate the same review by default.
-The implementer does not
-certify its own work, and the principal's own second look is not independent.
-For security- or contract-sensitive changes, give the reviewer the complete
-candidate plus surrounding source, tests, frozen contracts, issue criteria, and
-package/runtime evidence.
+After implementation, the principal reviews every candidate. Routine low-risk work may use scoped implementation plus principal review. For security, permissions, persistence, API or contract changes, preserved compatibility, and material architecture, the required independent specialist pass includes adversarial analysis. Material architecture also receives proportionate independent pre-implementation alignment. A second review lane is needed only when a specific risk remains unresolved; do not duplicate the same review by default. The implementer does not certify its own work, and the principal's own second look is not independent. For security- or contract-sensitive changes, give the reviewer the complete candidate plus surrounding source, tests, frozen contracts, issue criteria, and package/runtime evidence.
 
-Before relying on a newly selected or previously failing required advisor or
-reviewer lane, run one bounded availability canary. Reuse successful availability
+Before relying on a newly selected or previously failing advisor or reviewer lane that the active task requires, run one bounded availability canary. Reuse successful availability
 evidence during the task; do not probe again for every routine assignment.
 If it fails, retry once with the same intended role and supported mechanism. On a
 second failure, disclose the unavailable lane and consequence. Substitute only
@@ -183,7 +157,8 @@ verify the installed build before claiming a machine-verified match.
 
 Every handoff records the canonical role ID and target mapping; branch, commit,
 worktree, and dirty-diff state; sources/files inspected or changed; exact checks
-and outcomes; assumptions, risks, substitutions, and checks not run; review
-verdict and unresolved findings; and remaining founder authority. Keep canonical
+and outcomes; assumptions, risks, substitutions, and checks not run; review type
+and outcome, including an independent specialist verdict when required or
+performed; unresolved findings; and remaining founder authority. Keep canonical
 release, target distribution, PR, merge, package, staging, tag, and software
 release as separate states.

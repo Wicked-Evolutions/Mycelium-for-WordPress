@@ -60,11 +60,7 @@ Git routing variables for that discovery, so an inherited `GIT_DIR` or
 repository root or subdirectory as the process working directory, including
 paths with spaces. The definition is intentionally POSIX-shell-only.
 
-Use Codex's supported `/hooks` definition review/trust flow. That trust covers
-the hook command definition; it does not pin future script contents. Review the
-checked-out script before trusting or running it. Project-scoped desktop
-delivery still needs actual-harness verification before it is treated as
-effective.
+Use the supported hook-definition review/trust flow. That trust covers the hook command definition; it does not pin future script contents. Review the checked-out script before trusting or running it. Project-scoped desktop delivery still needs actual-harness verification before it is treated as effective. Do not claim a desktop slash-command path without desktop evidence.
 
 A user-level fallback remains appropriate for older-base worktrees that do not
 contain the project definition and until project-scoped desktop coverage is
@@ -94,7 +90,7 @@ tracking data; use `--fresh` when live comparison is needed.
 
 The principal records in the existing task/issue/PR:
 
-- Acceptance state, commit/PR, independent review and verification evidence.
+- Acceptance state, commit/PR, applicable review type/outcome and verification evidence.
 - Remaining findings, owned local changes and continuation instructions.
 - Workspace disposition: continue, deliberately pause, retain for a stated
   reason, or eligible for retirement after preservation/ownership checks.
