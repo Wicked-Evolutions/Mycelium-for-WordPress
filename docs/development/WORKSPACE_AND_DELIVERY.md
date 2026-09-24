@@ -53,22 +53,24 @@ does not contact origin, and never identifies session startup as a new task.
 The explicit `--fresh` command above remains necessary before selecting a
 new baseline. Hook presence does not prove effective invocation.
 
-The project-scoped definition in `.codex/hooks.json` resolves the Git top-level
-directory before it invokes `bin/development-status.py`. It clears inherited
-Git routing variables for that discovery, so an inherited `GIT_DIR` or
-`GIT_WORK_TREE` cannot make it choose another checkout's script. It supports a
-repository root or subdirectory as the process working directory, including
-paths with spaces. The definition is intentionally POSIX-shell-only.
+The supported setup is a Mycelium-only user-level `SessionStart` command. It
+invokes a fixed, reviewed `development-status.py` copy outside
+repository-controlled paths with `--only-common-dir` set to the canonical Git
+common directory. That scoped guard applies to every linked Mycelium worktree;
+separate clones and unrelated projects remain silent.
 
-Use the supported hook-definition review/trust flow. That trust covers the hook command definition; it does not pin future script contents. Review the checked-out script before trusting or running it. Project-scoped desktop delivery still needs actual-harness verification before it is treated as effective. Do not claim a desktop slash-command path without desktop evidence.
+Match startup, resume, clear, and compact only. Do not run it per prompt or from
+Stop/SessionEnd. It runs local, read-only Python and Git and makes no network
+calls. It does not launch a model or agent. In a matching checkout, it adds a
+small report to ordinary model context. The report can add input tokens when a
+model request includes it; the hook itself makes no model call.
 
-A user-level fallback remains appropriate for older-base worktrees that do not
-contain the project definition and until project-scoped desktop coverage is
-proven. Scope that fallback to this repository's canonical Git common directory
-and invoke a fixed, reviewed copy outside repository-controlled paths. Do not
-invoke a script from an arbitrary hook `cwd` before checking scope. If both
-definitions apply, advisory context can be duplicated; this is additive and is
-not evidence that either definition was invoked or trusted.
+The host installation and its matching definition are explicit and local. Use
+the supported hook-definition review/trust flow; that trust covers the command
+definition, not future script contents. Keep the installed fixed copy
+synchronized with the reviewed repository script, and compare their hashes after
+updates. If the canonical Git common directory moves, update the local guard.
+The repository does not depend on project-hook automatic discovery.
 
 Verify an actual invocation and delivered context, including an unrelated
 repository producing no context, before claiming a given definition effective.
