@@ -50,11 +50,12 @@ services:
   node:
     image: node:20
     working_dir: /bridge
+    network_mode: service:web
     depends_on:
       web:
         condition: service_healthy
     environment:
-      OAUTH_RENEWAL_SITE_URL: http://mycelium.test
+      OAUTH_RENEWAL_SITE_URL: http://127.0.0.1
       OAUTH_RENEWAL_ADMIN_USER: admin
       OAUTH_RENEWAL_ADMIN_PASSWORD: ${WP_TEST_ADMIN_PASSWORD}
       OAUTH_RENEWAL_WORK_DIR: /work

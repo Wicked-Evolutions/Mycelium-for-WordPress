@@ -15,6 +15,9 @@ const { URL, URLSearchParams } = require('node:url');
 const bridgeRoot = '/bridge';
 const { OAuthClient } = require(`${bridgeRoot}/lib/auth/oauth-client`);
 const { FreshEachTimeIdentityProvider } = require(`${bridgeRoot}/lib/auth/fresh-each-time-identity`);
+const { TokenManager, SECRET_SERVICE } = require(`${bridgeRoot}/lib/auth/token-manager`);
+const { MemorySecretStore } = require(`${bridgeRoot}/lib/auth/memory-secret-store`);
+const { makeRef } = require(`${bridgeRoot}/lib/auth/secret-store`);
 
 const siteUrl = process.env.OAUTH_RENEWAL_SITE_URL;
 const adminUser = process.env.OAUTH_RENEWAL_ADMIN_USER;
@@ -107,6 +110,34 @@ async function main() {
   assert.equal(typeof result.tokens.access_token, 'string');
   assert.equal(typeof result.tokens.refresh_token, 'string');
   assert.equal(typeof result.clientId, 'string');
+  assert.equal(typeof result.tokens.refresh_token_timeout, 'number');
+  assert.equal(typeof result.tokens.authorization_expires_in, 'number');
+
+  // Exercise the bridge's real TokenManager against the real packaged token
+  // endpoint. The store is deliberately in-memory: this proves protocol and
+  // metadata handling without touching the host Keychain or site config.
+  const store = new MemorySecretStore();
+  const accessRef = makeRef(SECRET_SERVICE, 'integration/access');
+  const refreshRef = makeRef(SECRET_SERVICE, 'integration/refresh');
+  await store.set(SECRET_SERVICE, 'integration/access', result.tokens.access_token);
+  await store.set(SECRET_SERVICE, 'integration/refresh', result.tokens.refresh_token);
+  const start = Date.now();
+  const refreshed = await new TokenManager({ secretStore: store, allowInsecure: true }).getAccessToken({
+    siteId: 'integration',
+    tokenEndpoint: result.asMetadata.token_endpoint,
+    clientId: result.clientId,
+    accessTokenRef: accessRef,
+    refreshTokenRef: refreshRef,
+    accessTokenExpiresAt: new Date(start + result.tokens.expires_in * 1000).toISOString(),
+    refreshTokenExpiresAt: new Date(start + result.tokens.refresh_token_timeout * 1000).toISOString(),
+    authorizationExpiresAt: new Date(start + result.tokens.authorization_expires_in * 1000).toISOString(),
+    authStatus: 'active',
+  }, { forceRefresh: true });
+  assert.equal(refreshed.refreshed, true);
+  assert.equal(typeof refreshed.tokens.refresh_token_timeout, 'number');
+  assert.equal(typeof refreshed.updatedAuth.refreshTokenExpiresAt, 'string');
+  assert.equal(typeof refreshed.updatedAuth.authorizationExpiresAt, 'string');
+  assert.equal(refreshed.updatedAuth.refreshExpirySource, 'authoritative');
   process.stdout.write('Headless OAuth login and consent route passed.\n');
 }
 

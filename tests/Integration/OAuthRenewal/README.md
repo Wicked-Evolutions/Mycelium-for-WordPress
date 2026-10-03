@@ -22,7 +22,9 @@ That flow uses the bridge's real `OAuthClient`, its real loopback callback,
 WordPress login, and the server-rendered consent form. It follows the form with
 a cookie jar because the consent page is deliberately JavaScript-free. This is
 route and protocol coverage; it does not claim visual-browser rendering
-coverage.
+coverage. The Node service shares Apache's network namespace and changes only
+the disposable site's generated endpoints to `127.0.0.1`, because the bridge
+correctly refuses non-loopback HTTP discovery even in local-development mode.
 
 The forthcoming bridge recovery slice extends the Node driver with two fresh
 processes, a shared temporary test-only credential store, and a token proxy

@@ -68,7 +68,17 @@ dc up --detach --wait web
 wp_cli eval-file /harness/server-contract.php --allow-root
 
 if [[ "${OAUTH_RENEWAL_RUN_BRIDGE_FLOW:-0}" == "1" ]]; then
-	dc run --rm node /harness/headless-consent.js
+	# The bridge intentionally accepts local HTTP only for loopback hosts. The
+	# Node service shares Apache's network namespace, so this changes only the
+	# disposable site's generated OAuth endpoints from its compose alias to
+	# 127.0.0.1; the already-completed server contract continues to use the
+	# compose-internal mycelium.test hostname.
+	echo "Preparing disposable loopback endpoint for the bridge flow."
+	wp_cli option update home http://127.0.0.1 --allow-root
+	echo "Prepared disposable home endpoint."
+	wp_cli option update siteurl http://127.0.0.1 --allow-root
+	echo "Prepared disposable site URL endpoint."
+	dc run --rm node node /harness/headless-consent.js
 else
 	echo "Server OAuth contract passed; bridge flow pending OAUTH_RENEWAL_RUN_BRIDGE_FLOW=1."
 fi
