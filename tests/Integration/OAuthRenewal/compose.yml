@@ -1,0 +1,67 @@
+services:
+  db:
+    image: mariadb:11.4@sha256:a794d9eb009e20de605858a11f32f63b4075cbd197c650436f0e3b457e4caed7
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: wordpress
+      MARIADB_ROOT_PASSWORD: root
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  cli:
+    image: wordpress:cli-2.12.0-php8.2@sha256:b93ed9324c515901534955dfb528b7e1de158827815d7bb699d774b6bb6df8aa
+    user: "0:0"
+    environment:
+      WP_CLI_PHP_ARGS: "-d memory_limit=512M"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - wordpress:/var/www/html
+      - ${PLUGIN_ZIP}:/artifact/mycelium.zip:ro
+      - ${HARNESS_DIR}:/harness:ro
+
+  web:
+    image: wordpress:6.9.4-php8.2-apache@sha256:29a3af5db27d8c1716367575280bbf449cd231ced707daf8ce411895c042ed76
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: wordpress
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - wordpress:/var/www/html
+    networks:
+      default:
+        aliases:
+          - mycelium.test
+    healthcheck:
+      test: ["CMD-SHELL", "php -r 'exit(@fsockopen(\"127.0.0.1\", 80) ? 0 : 1);'"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  node:
+    image: node:20
+    working_dir: /bridge
+    depends_on:
+      web:
+        condition: service_healthy
+    environment:
+      OAUTH_RENEWAL_SITE_URL: http://mycelium.test
+      OAUTH_RENEWAL_ADMIN_USER: admin
+      OAUTH_RENEWAL_ADMIN_PASSWORD: ${WP_TEST_ADMIN_PASSWORD}
+      OAUTH_RENEWAL_WORK_DIR: /work
+    volumes:
+      - ${BRIDGE_DIR}:/bridge:ro
+      - ${HARNESS_DIR}/node:/harness:ro
+      - ${HARNESS_TMP_DIR}:/work
+
+volumes:
+  wordpress:
