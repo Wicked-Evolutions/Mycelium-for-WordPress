@@ -98,6 +98,24 @@ async function completeConsent(authorizeUrl) {
   await request(callback, { jar });
 }
 
+async function verifyInteractiveGrantReplay(result) {
+  const requestBody = new URLSearchParams({
+    grant_type: 'refresh_token', refresh_token: result.tokens.refresh_token, client_id: result.clientId,
+  }).toString();
+  const first = await request(result.asMetadata.token_endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: requestBody,
+  });
+  const firstPair = JSON.parse(first.body);
+  assert.equal(first.status, 200, 'Interactive grant must refresh successfully before the fault scenario.');
+  const replay = await request(result.asMetadata.token_endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: requestBody,
+  });
+  const replayPair = JSON.parse(replay.body);
+  assert.equal(replay.status, 200, 'Interactive grant replay inside the grace window must return 200.');
+  assert.equal(replayPair.access_token, firstPair.access_token, 'Interactive grant replay must return the committed access token.');
+  assert.equal(replayPair.refresh_token, firstPair.refresh_token, 'Interactive grant replay must return the committed refresh token.');
+}
+
 function addSeconds(start, seconds) {
   return new Date(start + seconds * 1000).toISOString();
 }
@@ -166,6 +184,9 @@ async function verifyDroppedResponseRecovery(result) {
   await fs.writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
 
   let requestCount = 0;
+  let firstResponseStatus = null;
+  let secondResponseStatus = null;
+  let firstResponseAt = null;
   let firstWorker;
   let parallelResult;
   let firstCommitted;
@@ -185,6 +206,8 @@ async function verifyDroppedResponseRecovery(result) {
         requestCount++;
         if (requestCount === 1) {
           try {
+            firstResponseStatus = upstreamResponse.statusCode || null;
+            firstResponseAt = Date.now();
             // The response is fully received before this point: the provider
             // has committed the rotated family, but the bridge has not seen it.
             const second = startWorker(workerArgs());
@@ -198,6 +221,7 @@ async function verifyDroppedResponseRecovery(result) {
           }
           return;
         }
+        secondResponseStatus = upstreamResponse.statusCode || null;
         clientResponse.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
         clientResponse.end(Buffer.concat(chunks));
       });
@@ -211,7 +235,9 @@ async function verifyDroppedResponseRecovery(result) {
   await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
   const address = proxy.address();
   assert.ok(address && typeof address !== 'string', 'Fault proxy must bind a loopback port.');
-  const tokenEndpoint = `http://127.0.0.1:${address.port}/wp-json/mycelium/v1/oauth/token`;
+  const discoveredTokenPath = new URL(result.asMetadata.token_endpoint).pathname;
+  assert.match(discoveredTokenPath, /^\/wp-json\//, 'Discovery must provide a WordPress token endpoint path.');
+  const tokenEndpoint = `http://127.0.0.1:${address.port}${discoveredTokenPath}`;
   const workerArgs = () => [configPath, secretRoot, stateRoot, tokenEndpoint, siteId];
 
   try {
@@ -226,9 +252,11 @@ async function verifyDroppedResponseRecovery(result) {
     assert.equal(firstResult.signal, 'SIGKILL', 'Worker one must be stopped after the committed response is dropped.');
     assert.equal(parallelResult.code, 1, 'Concurrent worker must fail closed while the first process owns the credential lock.');
     assert.equal(parallelResult.result && parallelResult.result.code, 'credential_operation_busy');
+    assert.equal(firstResponseStatus, 200, 'The response dropped after the first worker must be a committed 200 token response.');
     const restarted = startWorker(workerArgs());
     const restartResult = await restarted.completed;
-    assert.equal(restartResult.code, 0, 'Fresh worker must recover and refresh from the server grace window.');
+    const elapsedMs = firstResponseAt === null ? -1 : Date.now() - firstResponseAt;
+    assert.equal(restartResult.code, 0, `Fresh worker must recover and refresh from the server grace window (${restartResult.result && restartResult.result.code || 'unknown'}; HTTP ${secondResponseStatus || 'none'}; ${elapsedMs}ms after first response).`);
     assert.equal(restartResult.result && restartResult.result.kind, 'success');
     assert.equal(restartResult.result && restartResult.result.refreshed, true);
     assert.equal(requestCount, 2, 'Only the initial and recovered refresh requests may reach the real token endpoint.');
@@ -243,7 +271,7 @@ async function verifyDroppedResponseRecovery(result) {
 }
 
 async function main() {
-  const client = new OAuthClient({
+  const newClient = () => new OAuthClient({
     siteUrl,
     clientName: 'OAuth renewal integration bridge',
     softwareVersion: 'integration',
@@ -252,14 +280,16 @@ async function main() {
     loopbackTimeoutMs: 20_000,
     deps: { openBrowser: completeConsent },
   });
-  const result = await client.run();
+  const result = await newClient().run();
   assert.equal(typeof result.tokens.access_token, 'string');
   assert.equal(typeof result.tokens.refresh_token, 'string');
   assert.equal(typeof result.clientId, 'string');
   assert.equal(typeof result.tokens.refresh_token_timeout, 'number');
   assert.equal(typeof result.tokens.authorization_expires_in, 'number');
 
-  await verifyDroppedResponseRecovery(result);
+  await verifyInteractiveGrantReplay(result);
+  const recoveryResult = await newClient().run();
+  await verifyDroppedResponseRecovery(recoveryResult);
   process.stdout.write('Headless OAuth login and consent route passed.\n');
 }
 

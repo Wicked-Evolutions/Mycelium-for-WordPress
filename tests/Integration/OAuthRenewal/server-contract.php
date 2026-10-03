@@ -148,6 +148,20 @@ oauth_integration_assert( 200 === wp_remote_retrieve_response_code( $refresh ), 
 oauth_integration_assert( isset( $rotated_pair['authorization_expires_in'], $rotated_pair['refresh_token_timeout'] ), 'Rotation omitted finite renewal metadata.' );
 oauth_integration_assert( $rotated_pair['authorization_expires_in'] <= $finite_pair['authorization_expires_in'], 'Rotation extended the fixed authorization deadline.' );
 
+// The server may have committed a rotation even when the bridge loses its
+// response. An immediate repeat of the old token must return that same pair
+// once, inside the server's replay-grace window, rather than invalid_grant.
+$replayed = wp_remote_post(
+	(string) $metadata['token_endpoint'],
+	array( 'timeout' => 20, 'body' => array(
+		'grant_type' => 'refresh_token', 'refresh_token' => $finite_pair['refresh_token'], 'client_id' => $finite_grant['client_id'],
+	) )
+);
+$replayed_pair = oauth_integration_json( $replayed, 'Committed-response replay' );
+oauth_integration_assert( 200 === wp_remote_retrieve_response_code( $replayed ), 'Committed-response replay did not return 200.' );
+oauth_integration_assert( $rotated_pair['access_token'] === ( $replayed_pair['access_token'] ?? null ), 'Committed-response replay did not return the original rotated access token.' );
+oauth_integration_assert( $rotated_pair['refresh_token'] === ( $replayed_pair['refresh_token'] ?? null ), 'Committed-response replay did not return the original rotated refresh token.' );
+
 // Advance only disposable database state to cross the server expiry guard
 // immediately. No clock change, external request, or real credential is used.
 global $wpdb;
