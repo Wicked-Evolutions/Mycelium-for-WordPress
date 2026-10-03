@@ -1,5 +1,7 @@
 # Mycelium admin design correction — founder review candidate
 
+> Historical founder-review candidate. The implementation is merged; current acceptance and continuation status are in [Current development state](docs/development/CURRENT_STATE.md).
+
 Issue [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95), PR [#96](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/96), development version `0.2.0-dev.8`.
 
 **Result: ready for founder review.** The previous first slice was incomplete. Native screens, a proper Settings landing and Agent resources are now implemented. This report is not J’s acceptance or a public release.
