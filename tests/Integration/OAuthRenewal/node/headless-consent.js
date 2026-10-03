@@ -238,7 +238,7 @@ async function verifyDroppedResponseRecovery(result) {
   const discoveredTokenPath = new URL(result.asMetadata.token_endpoint).pathname;
   assert.match(discoveredTokenPath, /^\/wp-json\//, 'Discovery must provide a WordPress token endpoint path.');
   const tokenEndpoint = `http://127.0.0.1:${address.port}${discoveredTokenPath}`;
-  const workerArgs = () => [configPath, secretRoot, stateRoot, tokenEndpoint, siteId];
+  const workerArgs = (mode = 'force') => [configPath, secretRoot, stateRoot, tokenEndpoint, siteId, mode, result.prMetadata.resource];
 
   try {
     firstWorker = startWorker(workerArgs());
@@ -269,6 +269,27 @@ async function verifyDroppedResponseRecovery(result) {
     assert.equal(finalAuth.refresh_attempt, undefined, 'Recovered pair must clear its durable unknown-outcome marker.');
     assert.notEqual(finalAuth.credential_generation, initialPair.credential_generation, 'Recovered pair must advance the generation.');
     assert.equal(finalAuth.refresh_expiry_source, 'authoritative');
+    const recoveredGeneration = finalAuth.credential_generation;
+
+    // A persisted due point, not forceRefresh, drives normal automatic renewal.
+    finalAuth.next_refresh_at = new Date(Date.now() - 1_000).toISOString();
+    await fs.writeFile(configPath, JSON.stringify(finalConfig), { mode: 0o600 });
+    const ordinaryRenewal = await startWorker(workerArgs('ordinary')).completed;
+    assert.equal(ordinaryRenewal.code, 0, 'Ordinary due renewal must complete without forceRefresh.');
+    assert.equal(ordinaryRenewal.result && ordinaryRenewal.result.refreshed, true, 'Ordinary due renewal must refresh the access token.');
+    assert.equal(ordinaryRenewal.result && ordinaryRenewal.result.authenticatedMcp, true, 'Ordinary due renewal must authenticate an MCP request.');
+    assert.equal(requestCount, 3, 'Ordinary due renewal must send exactly one additional token request.');
+    const ordinaryConfig = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    const ordinaryAuth = ordinaryConfig.sites[siteId].auth;
+    assert.notEqual(ordinaryAuth.credential_generation, recoveredGeneration, 'Ordinary due renewal must publish a new generation.');
+    assert.equal(ordinaryAuth.refresh_attempt, undefined, 'Ordinary due renewal must clear its marker.');
+
+    const ordinaryReuse = await startWorker(workerArgs('ordinary')).completed;
+    assert.equal(ordinaryReuse.code, 0, 'Ordinary request after renewal must complete.');
+    assert.equal(ordinaryReuse.result && ordinaryReuse.result.refreshed, false, 'Ordinary request after renewal must reuse the accepted generation.');
+    assert.equal(ordinaryReuse.result && ordinaryReuse.result.authenticatedMcp, true, 'Reused ordinary generation must authenticate an MCP request.');
+    assert.equal(ordinaryReuse.result && ordinaryReuse.result.generation, ordinaryRenewal.result && ordinaryRenewal.result.generation, 'Ordinary reuse must retain the accepted generation.');
+    assert.equal(requestCount, 3, 'Ordinary request after renewal must not send another token request.');
   } finally {
     await closeServer(proxy);
   }
