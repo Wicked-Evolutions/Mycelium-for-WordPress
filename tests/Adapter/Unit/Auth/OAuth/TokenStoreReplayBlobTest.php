@@ -299,6 +299,31 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$this->assertSame( 1, $state->claims );
 	}
 
+	public function test_replay_claim_does_not_return_positive_lifetime_after_target_deadline_passes(): void {
+		$old = 'synthetic-delayed-claim-token';
+		$pair = array( 'access_token' => 'synthetic-access', 'token_type' => 'Bearer', 'refresh_token' => 'synthetic-refresh', 'expires_in' => 3600, 'scope' => 'abilities:content:read' );
+		$method = new \ReflectionMethod( TokenStore::class, 'encrypt_replay_blob' );
+		$blob = $method->invoke( null, $pair, $old );
+		$deadline = gmdate( 'Y-m-d H:i:s', time() + 1 );
+		$row = (object) array( 'revoked' => 1, 'rotated_to_hash' => 'synthetic-hash', 'rotated_at' => gmdate( 'Y-m-d H:i:s' ), 'replay_blob' => $blob['ciphertext'], 'replay_blob_iv' => $blob['iv'], 'client_id' => 'synthetic-client', 'family_id' => 'synthetic-family' );
+		$GLOBALS['wpdb'] = new class( $row, $deadline ) {
+			public string $prefix = 'wp_';
+			public string $last_error = '';
+			public function __construct( private object $row, private string $deadline ) {}
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) {
+				if ( str_contains( (string) $query, 'INNER JOIN' ) ) {
+					return (object) array( 'client_id' => 'synthetic-client', 'family_id' => 'synthetic-family', 'refresh_revoked' => 0, 'access_revoked' => 0, 'refresh_expires_at' => $this->deadline, 'access_expires_at' => $this->deadline, 'refresh_authorization_expires_at' => $this->deadline, 'access_authorization_expires_at' => $this->deadline );
+				}
+				return clone $this->row;
+			}
+			public function update( $table, $data, $where, $format = null, $where_format = null ) { sleep( 2 ); return 1; }
+			public function query( $query ) { return 1; }
+		};
+
+		$this->assertNull( TokenStore::rotate( $old, 'synthetic-client' ) );
+	}
+
 	public function test_initial_rotation_cas_loser_rolls_back_then_claims_winners_pair(): void {
 		$old_plaintext = bin2hex( random_bytes( 32 ) );
 		$pair = [

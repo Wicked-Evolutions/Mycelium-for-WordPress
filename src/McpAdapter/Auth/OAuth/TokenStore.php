@@ -399,7 +399,11 @@ final class TokenStore {
 			return null;
 		}
 
-		return $response;
+		try {
+			return self::response_from_persisted_expiries( $response );
+		} catch ( OAuthGrantExpiredException ) {
+			return null;
+		}
 	}
 
 	/**
@@ -473,6 +477,9 @@ final class TokenStore {
 		} else {
 			$pair['authorization_expires_in'] = $deadline - $now;
 		}
+		$pair['__access_expires_at'] = (string) $target->access_expires_at;
+		$pair['__refresh_expires_at'] = (string) $target->refresh_expires_at;
+		$pair['__authorization_expires_at'] = null === $access_deadline ? null : (string) $access_deadline;
 		return $pair;
 	}
 

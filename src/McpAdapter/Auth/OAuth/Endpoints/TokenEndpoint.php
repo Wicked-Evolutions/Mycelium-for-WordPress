@@ -67,8 +67,6 @@ final class TokenEndpoint {
 		// Verify client exists (invalid_client → 401).
 		try {
 			$client = ClientRegistry::find( $client_id );
-		} catch ( OAuthGrantExpiredException ) {
-			\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
 		} catch ( OAuthStorageException $e ) {
 			self::storage_error( $e, $client_id, 'boundary.oauth_token_client_lookup_failed' );
 		}
@@ -109,6 +107,8 @@ final class TokenEndpoint {
 				$selected_role,
 				isset( $code_row->authorization_expires_at ) ? $code_row->authorization_expires_at : null
 			);
+		} catch ( OAuthGrantExpiredException ) {
+			\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
 		} catch ( OAuthStorageException $e ) {
 			\oauth_log_boundary( 'boundary.oauth_token_issue_failed', [
 				'client_id' => $client_id,
