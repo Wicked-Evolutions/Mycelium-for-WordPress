@@ -192,8 +192,20 @@ foreach ( array( "kl_oauth_clients", "kl_oauth_codes", "kl_oauth_tokens", "kl_oa
 		WP_CLI::error( "Missing OAuth table: {$table}" );
 	}
 }
-if ( "1.2.0" !== get_option( "abilities_oauth_db_version" ) ) {
+if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) {
 	WP_CLI::error( "Unexpected OAuth schema version." );
+}
+foreach ( array(
+	"kl_oauth_codes" => array( "authorization_expires_at" ),
+	"kl_oauth_tokens" => array( "authorization_expires_at" ),
+	"kl_oauth_refresh_tokens" => array( "authorization_expires_at", "last_successful_renewal_at" ),
+) as $suffix => $columns ) {
+	$table = $wpdb->prefix . $suffix;
+	foreach ( $columns as $column ) {
+		if ( ! $wpdb->get_var( $wpdb->prepare( "SHOW COLUMNS FROM `{$table}` LIKE %s", $column ) ) ) {
+			WP_CLI::error( "Missing OAuth renewal schema column: {$table}.{$column}" );
+		}
+	}
 }
 
 $adapter = \WickedEvolutions\McpAdapter\Core\McpAdapter::instance();
