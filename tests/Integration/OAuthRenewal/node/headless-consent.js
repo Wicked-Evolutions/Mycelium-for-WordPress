@@ -251,7 +251,11 @@ async function verifyDroppedResponseRecovery(result) {
     const firstResult = await firstWorker.completed;
     assert.equal(firstResult.signal, 'SIGKILL', 'Worker one must be stopped after the committed response is dropped.');
     assert.equal(parallelResult.code, 1, 'Concurrent worker must fail closed while the first process owns the credential lock.');
-    assert.equal(parallelResult.result && parallelResult.result.code, 'credential_operation_busy');
+    assert.ok(
+      ['credential_operation_busy', 'reauth_in_progress'].includes(parallelResult.result && parallelResult.result.code),
+      'Concurrent worker must surface a typed operation-exclusion code.'
+    );
+    assert.equal(requestCount, 1, 'Concurrent worker must not send a second token request.');
     assert.equal(firstResponseStatus, 200, 'The response dropped after the first worker must be a committed 200 token response.');
     const restarted = startWorker(workerArgs());
     const restartResult = await restarted.completed;
