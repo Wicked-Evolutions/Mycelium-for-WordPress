@@ -17,6 +17,7 @@ namespace WickedEvolutions\McpAdapter\Auth\OAuth\Endpoints;
 
 use WickedEvolutions\McpAdapter\Auth\OAuth\AuthorizationCodeStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthGrantExpiredException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\TokenStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
@@ -66,6 +67,8 @@ final class TokenEndpoint {
 		// Verify client exists (invalid_client → 401).
 		try {
 			$client = ClientRegistry::find( $client_id );
+		} catch ( OAuthGrantExpiredException ) {
+			\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
 		} catch ( OAuthStorageException $e ) {
 			self::storage_error( $e, $client_id, 'boundary.oauth_token_client_lookup_failed' );
 		}

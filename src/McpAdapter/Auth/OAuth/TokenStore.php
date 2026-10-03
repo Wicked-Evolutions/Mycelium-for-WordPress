@@ -94,10 +94,11 @@ final class TokenStore {
 				$last_successful_renewal_at
 			);
 			self::commit_transaction( 'token_issue_commit' );
-			return $pair;
 		} catch ( \Throwable $e ) {
 			self::rollback_and_throw( 'token_issue', $e );
 		}
+
+		return self::response_from_persisted_expiries( $pair );
 	}
 
 	/**
@@ -208,6 +209,9 @@ final class TokenStore {
 		if ( null !== $authorization_expires_at ) {
 			$pair['authorization_expires_in'] = self::parse_utc_timestamp( $authorization_expires_at ) - $now_unix;
 		}
+		$pair['__access_expires_at'] = $access_expires_at;
+		$pair['__refresh_expires_at'] = $refresh_expires_at;
+		$pair['__authorization_expires_at'] = $authorization_expires_at;
 		return $pair;
 	}
 
@@ -276,6 +280,7 @@ final class TokenStore {
 		// Issue new pair — inherit family_id so replay detection covers the full chain (H.2.1),
 		// and inherit selected_role so an operator-chosen role downgrade survives token rotation (#88).
 		$inherited_role = isset( $row->selected_role ) ? (string) $row->selected_role : '';
+		$completed_pair = null;
 		self::begin_transaction( 'token_rotation_begin' );
 		try {
 			$new_pair = self::insert_pair(
@@ -317,10 +322,17 @@ final class TokenStore {
 			}
 			if ( 1 === $updated ) {
 				self::commit_transaction( 'token_rotation_commit' );
-				return $new_pair;
+				$completed_pair = $new_pair;
 			}
 		} catch ( \Throwable $e ) {
 			self::rollback_and_throw( 'token_rotation', $e );
+		}
+		if ( null !== $completed_pair ) {
+			try {
+				return self::response_from_persisted_expiries( $completed_pair );
+			} catch ( OAuthGrantExpiredException ) {
+				return null;
+			}
 		}
 
 		// Another request rotated this same row after both requests read it as
@@ -357,6 +369,18 @@ final class TokenStore {
 			return null;
 		}
 
+		$pair = self::decrypt_replay_blob( $row, $refresh_token );
+		if ( null === $pair ) {
+			return null;
+		}
+
+		// Validate the persisted replacement before consuming the one-shot blob.
+		// A transient metadata read failure must leave the retry recoverable.
+		$response = self::replay_response_from_persisted_target( $row, $pair );
+		if ( null === $response ) {
+			return null;
+		}
+
 		$claimed = $wpdb->update(
 			self::refresh_table(),
 			[ 'replay_blob' => null, 'replay_blob_iv' => null ],
@@ -375,12 +399,33 @@ final class TokenStore {
 			return null;
 		}
 
-		$pair = self::decrypt_replay_blob( $row, $refresh_token );
-		if ( null === $pair ) {
-			return null;
-		}
+		return $response;
+	}
 
-		return self::replay_response_from_persisted_target( $row, $pair );
+	/**
+	 * Serialize a just-committed pair from its persisted UTC expiry snapshot.
+	 *
+	 * @throws OAuthGrantExpiredException When the fixed deadline passed during
+	 *                                    storage and no successful response is safe.
+	 */
+	private static function response_from_persisted_expiries( array $pair ): array {
+		$access = self::parse_utc_timestamp( (string) ( $pair['__access_expires_at'] ?? '' ) );
+		$refresh = self::parse_utc_timestamp( (string) ( $pair['__refresh_expires_at'] ?? '' ) );
+		$deadline_raw = $pair['__authorization_expires_at'] ?? null;
+		$deadline = null === $deadline_raw ? null : self::parse_utc_timestamp( (string) $deadline_raw );
+		$now = time();
+		if ( null === $access || null === $refresh || $access <= $now || $refresh <= $now || ( null !== $deadline_raw && ( null === $deadline || $deadline <= $now ) ) ) {
+			throw new OAuthGrantExpiredException( 'OAuth grant expired while token issuance completed.' );
+		}
+		$pair['expires_in'] = $access - $now;
+		$pair['refresh_token_timeout'] = $refresh - $now;
+		if ( null === $deadline ) {
+			unset( $pair['authorization_expires_in'] );
+		} else {
+			$pair['authorization_expires_in'] = $deadline - $now;
+		}
+		unset( $pair['__access_expires_at'], $pair['__refresh_expires_at'], $pair['__authorization_expires_at'] );
+		return $pair;
 	}
 
 	/** Recompute replay response expiry metadata from the persisted replacement pair. */

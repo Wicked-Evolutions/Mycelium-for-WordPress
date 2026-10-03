@@ -89,6 +89,44 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$this->assertSame( 24, strlen( $rotation_update['replay_blob_iv'] ), 'IV is 12 bytes hex-encoded → 24 chars' );
 	}
 
+	public function test_rotation_never_returns_positive_expiry_metadata_after_deadline_passes_during_storage(): void {
+		$old_plaintext = bin2hex( random_bytes( 32 ) );
+		$old_hash = hash( 'sha256', $old_plaintext );
+		$row = (object) array(
+			'token_hash' => $old_hash,
+			'client_id' => 'synthetic-client',
+			'user_id' => 1,
+			'scope' => 'abilities:content:read',
+			'resource' => 'https://example.invalid/resource',
+			'family_id' => 'synthetic-family',
+			'selected_role' => '',
+			'expires_at' => gmdate( 'Y-m-d H:i:s', time() + 3600 ),
+			'authorization_expires_at' => gmdate( 'Y-m-d H:i:s', time() + 1 ),
+			'revoked' => 0,
+			'rotated_at' => null,
+			'rotated_to_hash' => null,
+		);
+		$GLOBALS['wpdb'] = new class( $row ) {
+			public string $prefix = 'wp_';
+			public string $last_error = '';
+			public int $insert_id = 0;
+			public function __construct( private object $row ) {}
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) { return clone $this->row; }
+			public function query( $query ) { return 1; }
+			public function insert( $table, $data, $format = null ) {
+				++$this->insert_id;
+				if ( 2 === $this->insert_id ) {
+					sleep( 2 );
+				}
+				return 1;
+			}
+			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }
+		};
+
+		$this->assertNull( TokenStore::rotate( $old_plaintext, 'synthetic-client' ) );
+	}
+
 	// -------------------------------------------------------------------------
 	// Idempotent retry decrypts blob → returns original plaintext pair
 	// -------------------------------------------------------------------------
@@ -191,6 +229,74 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$this->assertArrayHasKey( 'refresh_token_timeout', $winner );
 		$this->assertNull( $loser, 'A request that loses the atomic claim must not deliver the pair.' );
 		$this->assertSame( 2, $claim_state->attempts );
+	}
+
+	public function test_transient_replay_metadata_read_failure_does_not_consume_the_one_shot_blob(): void {
+		$old = 'synthetic-review-only-old-token';
+		$pair = array(
+			'access_token' => 'synthetic-review-access',
+			'token_type' => 'Bearer',
+			'refresh_token' => 'synthetic-review-refresh',
+			'expires_in' => 3600,
+			'scope' => 'abilities:content:read',
+		);
+		$method = new \ReflectionMethod( TokenStore::class, 'encrypt_replay_blob' );
+		$blob = $method->invoke( null, $pair, $old );
+		$state = new \stdClass();
+		$state->row = (object) array(
+			'revoked' => 1,
+			'rotated_to_hash' => 'synthetic-hash',
+			'rotated_at' => gmdate( 'Y-m-d H:i:s' ),
+			'replay_blob' => $blob['ciphertext'],
+			'replay_blob_iv' => $blob['iv'],
+			'client_id' => 'synthetic-client',
+			'family_id' => 'synthetic-family',
+		);
+		$state->fail_target_once = true;
+		$state->claims = 0;
+		$future = gmdate( 'Y-m-d H:i:s', time() + 3600 );
+		$GLOBALS['wpdb'] = new class( $state, $future ) {
+			public string $prefix = 'wp_';
+			public string $last_error = '';
+			public function __construct( private object $state, private string $future ) {}
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function get_row( $query ) {
+				if ( str_contains( (string) $query, 'INNER JOIN' ) ) {
+					if ( $this->state->fail_target_once ) {
+						$this->state->fail_target_once = false;
+						$this->last_error = 'synthetic transient metadata read failure';
+						return null;
+					}
+					$this->last_error = '';
+					return (object) array( 'client_id' => 'synthetic-client', 'family_id' => 'synthetic-family', 'refresh_revoked' => 0, 'access_revoked' => 0, 'refresh_expires_at' => $this->future, 'access_expires_at' => $this->future, 'refresh_authorization_expires_at' => null, 'access_authorization_expires_at' => null );
+				}
+				$this->last_error = '';
+				return clone $this->state->row;
+			}
+			public function update( $table, $data, $where, $format = null, $where_format = null ) {
+				if ( array_key_exists( 'replay_blob', $data ) ) {
+					++$this->state->claims;
+					$this->state->row->replay_blob = $data['replay_blob'];
+					$this->state->row->replay_blob_iv = $data['replay_blob_iv'];
+				}
+				return 1;
+			}
+			public function query( $query ) { return 1; }
+		};
+
+		try {
+			TokenStore::rotate( $old, 'synthetic-client' );
+			$this->fail( 'The transient metadata error must be surfaced before blob claim.' );
+		} catch ( \WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException $error ) {
+			$this->assertSame( 'token_rotation_replay_target', $error->operation );
+		}
+		$this->assertSame( $blob['ciphertext'], $state->row->replay_blob );
+		$this->assertSame( 0, $state->claims );
+
+		$result = TokenStore::rotate( $old, 'synthetic-client' );
+		$this->assertSame( $pair['access_token'], $result['access_token'] );
+		$this->assertSame( $pair['refresh_token'], $result['refresh_token'] );
+		$this->assertSame( 1, $state->claims );
 	}
 
 	public function test_initial_rotation_cas_loser_rolls_back_then_claims_winners_pair(): void {

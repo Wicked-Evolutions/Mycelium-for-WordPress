@@ -227,18 +227,32 @@ final class OAuthStorageFailureTest extends TestCase {
 
 	public function test_replay_delivery_fails_closed_when_atomic_claim_fails(): void {
 		$db = new OAuthFailureWpdbStub();
+		$old_refresh = 'synthetic-claim-failure-token';
+		$pair = array( 'access_token' => 'synthetic-access', 'token_type' => 'Bearer', 'refresh_token' => 'synthetic-refresh', 'expires_in' => 3600, 'scope' => 'abilities:content:read' );
+		$method = new \ReflectionMethod( TokenStore::class, 'encrypt_replay_blob' );
+		$blob = $method->invoke( null, $pair, $old_refresh );
 		$row = $this->valid_refresh_row();
 		$row->revoked         = 1;
 		$row->rotated_at      = gmdate( 'Y-m-d H:i:s', time() - 5 );
 		$row->rotated_to_hash = 'next-refresh-hash';
-		$row->replay_blob     = 'ciphertext-and-tag';
-		$row->replay_blob_iv  = '00112233445566778899aabb';
+		$row->replay_blob     = $blob['ciphertext'];
+		$row->replay_blob_iv  = $blob['iv'];
 		$db->rows[]           = $row;
+		$db->rows[] = (object) array(
+			'client_id' => 'client-1',
+			'family_id' => (string) $row->family_id,
+			'refresh_revoked' => 0,
+			'access_revoked' => 0,
+			'refresh_expires_at' => gmdate( 'Y-m-d H:i:s', time() + 3600 ),
+			'access_expires_at' => gmdate( 'Y-m-d H:i:s', time() + 3600 ),
+			'refresh_authorization_expires_at' => null,
+			'access_authorization_expires_at' => null,
+		);
 		$db->fail_update_at   = 1;
 		$GLOBALS['wpdb']      = $db;
 
 		try {
-			TokenStore::rotate( 'old-refresh-token', 'client-1' );
+			TokenStore::rotate( $old_refresh, 'client-1' );
 			$this->fail( 'A failed replay claim must not deliver the stored plaintext pair.' );
 		} catch ( OAuthStorageException $e ) {
 			$this->assertSame( 'token_rotation_replay_claim', $e->operation );

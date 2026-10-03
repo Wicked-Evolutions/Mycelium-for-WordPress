@@ -40,6 +40,9 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
  */
 final class ConnectedBridgesTab {
 
+	/** Same-request feedback for the small policy form; no credentials or values are retained. */
+	private static string $policy_notice = '';
+
 	/** Filter hook reserved for the H.2.6 Authorization-header diagnostic. */
 	public const DIAGNOSTIC_FILTER = 'mcp_adapter_bridges_authorization_header_status';
 
@@ -414,9 +417,12 @@ final class ConnectedBridgesTab {
 			<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_SAVE_POLICY ); ?>">
 			<h2><?php esc_html_e( 'Authorization policy', 'mcp-adapter' ); ?></h2>
 			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Access credentials renew automatically. These defaults affect new or rotated credentials; existing authorization deadlines do not change. A developer policy filter may impose a different effective lifetime.', 'mcp-adapter' ); ?></p>
-			<p><label><?php esc_html_e( 'Access credential lifetime (seconds)', 'mcp-adapter' ); ?><br><input type="number" min="300" max="7776000" name="access_ttl_seconds" value="<?php echo esc_attr( (string) $policy['access_ttl_seconds'] ); ?>"></label></p>
-			<p><label><?php esc_html_e( 'Refresh-token timeout (seconds)', 'mcp-adapter' ); ?><br><input type="number" min="3600" max="63072000" name="refresh_token_timeout_seconds" value="<?php echo esc_attr( (string) $policy['refresh_token_timeout_seconds'] ); ?>"></label></p>
-			<p><label><?php esc_html_e( 'Ask me to authorize again after days (0 means never)', 'mcp-adapter' ); ?><br><input type="number" min="0" max="730" name="authorization_deadline_days" value="<?php echo esc_attr( (string) $policy['authorization_deadline_days'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Use 7, 30, 90, or another whole number from 1 to 730.', 'mcp-adapter' ); ?></span></p>
+			<?php self::render_policy_notice(); ?>
+			<p><label><?php esc_html_e( 'Access credential lifetime', 'mcp-adapter' ); ?><br><input type="number" list="mcp-access-lifetime-presets" min="300" max="7776000" name="access_ttl_seconds" value="<?php echo esc_attr( (string) $policy['access_ttl_seconds'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Seconds. Common choices: 1 hour, 24 hours, or 7 days; enter a custom value from 5 minutes to 90 days.', 'mcp-adapter' ); ?></span></p>
+			<datalist id="mcp-access-lifetime-presets"><option value="3600" label="<?php esc_attr_e( '1 hour', 'mcp-adapter' ); ?>"></option><option value="86400" label="<?php esc_attr_e( '24 hours', 'mcp-adapter' ); ?>"></option><option value="604800" label="<?php esc_attr_e( '7 days', 'mcp-adapter' ); ?>"></option></datalist>
+			<p><label><?php esc_html_e( 'Renew automatically until', 'mcp-adapter' ); ?><br><input type="number" list="mcp-refresh-timeout-presets" min="3600" max="63072000" name="refresh_token_timeout_seconds" value="<?php echo esc_attr( (string) $policy['refresh_token_timeout_seconds'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Time without a successful renewal before the refresh credential expires. Common choices: 30, 90, or 365 days.', 'mcp-adapter' ); ?></span></p>
+			<datalist id="mcp-refresh-timeout-presets"><option value="2592000" label="<?php esc_attr_e( '30 days', 'mcp-adapter' ); ?>"></option><option value="7776000" label="<?php esc_attr_e( '90 days', 'mcp-adapter' ); ?>"></option><option value="31536000" label="<?php esc_attr_e( '365 days', 'mcp-adapter' ); ?>"></option></datalist>
+			<p><label><?php esc_html_e( 'Ask me to authorize again after days (0 means never)', 'mcp-adapter' ); ?><br><input type="number" min="0" max="730" name="authorization_deadline_days" value="<?php echo esc_attr( (string) $policy['authorization_deadline_days'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'This is an optional fixed deadline for a new authorization, not a rolling renewal window. Use 7, 30, 90, or another whole number from 1 to 730.', 'mcp-adapter' ); ?></span></p>
 			<p><button type="submit" class="button button-primary"><?php esc_html_e( 'Save authorization policy', 'mcp-adapter' ); ?></button></p>
 		</form>
 		<?php
@@ -428,6 +434,7 @@ final class ConnectedBridgesTab {
 		foreach ( $fields as $field ) {
 			$raw = isset( $_POST[ $field ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $field ] ) ) : '';
 			if ( ! ctype_digit( $raw ) ) {
+				self::$policy_notice = 'invalid';
 				return;
 			}
 			$values[ $field ] = (int) $raw;
@@ -438,9 +445,26 @@ final class ConnectedBridgesTab {
 			$values['authorization_deadline_days'] < 0 || $values['authorization_deadline_days'] > PolicyStore::MAX_DEADLINE_DAYS ||
 			$values['access_ttl_seconds'] > $values['refresh_token_timeout_seconds'] - 300
 		) {
+			self::$policy_notice = 'invalid';
 			return;
 		}
-		update_option( PolicyStore::OPTION_RENEWAL_POLICY, $values, false );
+		$prior = get_option( PolicyStore::OPTION_RENEWAL_POLICY, null );
+		if ( $prior === $values || update_option( PolicyStore::OPTION_RENEWAL_POLICY, $values, false ) ) {
+			self::$policy_notice = 'saved';
+			return;
+		}
+		self::$policy_notice = 'storage_failure';
+	}
+
+	/** Render non-secret policy save feedback while retaining the saved values on failure. */
+	private static function render_policy_notice(): void {
+		if ( 'saved' === self::$policy_notice ) {
+			echo '<div class="notice notice-success inline"><p>' . esc_html__( 'Authorization policy saved.', 'mcp-adapter' ) . '</p></div>';
+		} elseif ( 'invalid' === self::$policy_notice ) {
+			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'The policy was not saved. Check each duration and keep the access lifetime at least five minutes shorter than the renewal window.', 'mcp-adapter' ) . '</p></div>';
+		} elseif ( 'storage_failure' === self::$policy_notice ) {
+			echo '<div class="notice notice-error inline"><p>' . esc_html__( 'The policy could not be saved. The previous values remain in effect.', 'mcp-adapter' ) . '</p></div>';
+		}
 	}
 
 	// ─── Helpers ────────────────────────────────────────────────────────────────

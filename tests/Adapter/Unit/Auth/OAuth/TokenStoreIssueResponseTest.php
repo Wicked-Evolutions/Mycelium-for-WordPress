@@ -25,6 +25,7 @@ declare( strict_types=1 );
 namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth;
 
 use PHPUnit\Framework\TestCase;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthGrantExpiredException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\TokenStore;
 
@@ -174,5 +175,25 @@ final class TokenStoreIssueResponseTest extends TestCase {
 		$this->expectExceptionMessage( 'token_issue' );
 
 		TokenStore::issue( 'cl_test', 1, 'abilities:content:read', 'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server' );
+	}
+
+	public function test_issue_never_returns_positive_expiry_metadata_after_deadline_passes_during_storage(): void {
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public int $insert_id = 0;
+			public string $last_error = '';
+			public function query( $sql ) { return 1; }
+			public function insert( $table, $data, $format = null ) {
+				++$this->insert_id;
+				if ( 2 === $this->insert_id ) {
+					sleep( 2 );
+				}
+				return 1;
+			}
+		};
+		$deadline = gmdate( 'Y-m-d H:i:s', time() + 1 );
+		$this->expectException( OAuthGrantExpiredException::class );
+
+		TokenStore::issue( 'synthetic-client', 1, 'abilities:content:read', 'https://example.invalid/resource', 86400, 7776000, null, '', $deadline );
 	}
 }
