@@ -143,8 +143,9 @@ final class AuthorizeEndpoint {
 
 		if ( $decision->is_auto_approve() ) {
 			$prior_role = SilentAuthorizationRole::resolve( $prior_grant, RoleSelector::roles_for_user_id( $user_id ) );
-			if ( null !== $prior_role ) {
-				self::mint_code_and_redirect( $validation, $decision, $user_id, /* interactive */ false, null, $prior_role );
+			$deadline_evidence = PriorGrantLookup::deadline_evidence_for_silent( (string) $validation->client->client_id, $user_id );
+			if ( null !== $prior_role && null !== $deadline_evidence ) {
+				self::mint_code_and_redirect( $validation, $decision, $user_id, /* interactive */ false, null, $prior_role, $deadline_evidence['deadline'] );
 			}
 
 			// A legacy/empty role or a role the user no longer holds cannot prove
@@ -174,7 +175,8 @@ final class AuthorizeEndpoint {
 		int $user_id,
 		bool $interactive,
 		?array $effective_scopes = null,
-		string $selected_role = ''
+		string $selected_role = '',
+		?string $authorization_expires_at = null
 	): never {
 		$client_id = (string) $validation->client->client_id;
 		$scopes    = $effective_scopes ?? $decision->requested;
@@ -190,7 +192,8 @@ final class AuthorizeEndpoint {
 			$validation->resource,
 			$validation->code_challenge,
 			self::CODE_TTL,
-			$selected_role
+			$selected_role,
+			$authorization_expires_at
 		);
 
 		// M-9: do not redirect with a code the bridge can't redeem. The store
@@ -410,7 +413,8 @@ final class AuthorizeEndpoint {
 			$user_id,
 			/* interactive */ true,
 			$submitted_scopes,
-			$submitted_role
+			$submitted_role,
+			PolicyStore::new_authorization_deadline()
 		);
 	}
 

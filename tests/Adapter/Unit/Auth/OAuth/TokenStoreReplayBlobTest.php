@@ -118,7 +118,9 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$this->assertSame( $original_pair['access_token'], $result['access_token'], 'Original access_token returned verbatim' );
 		$this->assertSame( $original_pair['refresh_token'], $result['refresh_token'], 'Original refresh_token returned verbatim' );
 		$this->assertSame( 'Bearer', $result['token_type'] );
-		$this->assertSame( 86400, $result['expires_in'] );
+		$this->assertGreaterThan( 0, $result['expires_in'] );
+		$this->assertArrayHasKey( 'refresh_token_timeout', $result );
+		$this->assertGreaterThan( 0, $result['refresh_token_timeout'] );
 		$this->assertSame( 'abilities:content:read', $result['scope'] );
 	}
 
@@ -184,7 +186,9 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$winner = TokenStore::rotate( $old_plaintext, 'cl_test' );
 		$loser  = TokenStore::rotate( $old_plaintext, 'cl_test' );
 
-		$this->assertSame( $pair, $winner );
+		$this->assertSame( $pair['access_token'], $winner['access_token'] );
+		$this->assertSame( $pair['refresh_token'], $winner['refresh_token'] );
+		$this->assertArrayHasKey( 'refresh_token_timeout', $winner );
 		$this->assertNull( $loser, 'A request that loses the atomic claim must not deliver the pair.' );
 		$this->assertSame( 2, $claim_state->attempts );
 	}
@@ -219,16 +223,22 @@ final class TokenStoreReplayBlobTest extends TestCase {
 		$winner_row->replay_blob     = $blob['ciphertext'];
 		$winner_row->replay_blob_iv  = $blob['iv'];
 
-		$GLOBALS['wpdb'] = new class( $old_row, $winner_row ) {
+		$GLOBALS['wpdb'] = new class( $old_row, $winner_row, $future ) {
 			public string $prefix = 'wp_';
 			public int $insert_id = 10;
 			public int $insert_calls = 0;
 			public int $update_calls = 0;
 			public array $queries = [];
 			private array $rows;
-			public function __construct( object $old, object $winner ) { $this->rows = [ $old, $winner ]; }
+			private string $future;
+			public function __construct( object $old, object $winner, string $future ) { $this->rows = [ $old, $winner ]; $this->future = $future; }
 			public function prepare( $query, ...$args ) { return (string) $query; }
-			public function get_row( $query ) { return array_shift( $this->rows ); }
+			public function get_row( $query ) {
+				if ( str_contains( (string) $query, 'INNER JOIN' ) ) {
+					return (object) [ 'client_id' => 'cl_test', 'family_id' => 'fam_cas', 'refresh_revoked' => 0, 'access_revoked' => 0, 'refresh_expires_at' => $this->future, 'access_expires_at' => $this->future, 'refresh_authorization_expires_at' => null, 'access_authorization_expires_at' => null ];
+				}
+				return array_shift( $this->rows );
+			}
 			public function query( $query ) { $this->queries[] = $query; return 1; }
 			public function insert( $table, $data, $format = null ) { ++$this->insert_calls; ++$this->insert_id; return 1; }
 			public function update( $table, $data, $where, $format = null, $where_format = null ) {
@@ -240,7 +250,9 @@ final class TokenStoreReplayBlobTest extends TestCase {
 
 		$result = TokenStore::rotate( $old_plaintext, 'cl_test' );
 
-		$this->assertSame( $pair, $result );
+		$this->assertSame( $pair['access_token'], $result['access_token'] );
+		$this->assertSame( $pair['refresh_token'], $result['refresh_token'] );
+		$this->assertArrayHasKey( 'refresh_token_timeout', $result );
 		$this->assertSame( 2, $db->insert_calls, 'The loser speculatively inserts one access/refresh pair.' );
 		$this->assertSame( 2, $db->update_calls, 'The failed CAS is followed by one replay-blob claim.' );
 		$this->assertSame( [ 'START TRANSACTION', 'ROLLBACK' ], $db->queries );
@@ -475,6 +487,18 @@ final class TokenStoreReplayBlobTest extends TestCase {
 			}
 
 			public function get_row( $q ) {
+				if ( str_contains( (string) $q, 'INNER JOIN' ) ) {
+					return (object) [
+						'client_id' => 'cl_test',
+						'family_id' => $this->family_id,
+						'refresh_revoked' => 0,
+						'access_revoked' => 0,
+						'refresh_expires_at' => $this->future,
+						'access_expires_at' => $this->future,
+						'refresh_authorization_expires_at' => null,
+						'access_authorization_expires_at' => null,
+					];
+				}
 				return (object) [
 					'token_hash'      => $this->old_hash,
 					'client_id'       => 'cl_test',

@@ -52,6 +52,7 @@ final class ConnectedBridgesTab {
 
 	/** Action values. */
 	public const ACTION_REVOKE = 'revoke';
+	public const ACTION_SAVE_POLICY = 'save_renewal_policy';
 
 	/**
 	 * Render the tab body.
@@ -72,6 +73,9 @@ final class ConnectedBridgesTab {
 		$headings = array( 'clients' => __( 'AI Connections', 'mcp-adapter' ), 'activity' => __( 'Connection activity', 'mcp-adapter' ), 'diagnostics' => __( 'Diagnostics', 'mcp-adapter' ) );
 		$subtitles = array( 'clients' => __( 'See the registered AI clients and the limited authorization evidence available for each.', 'mcp-adapter' ), 'activity' => __( 'Recent retained OAuth boundary events. This is not a complete audit history.', 'mcp-adapter' ), 'diagnostics' => __( 'Passive observations of how MCP authorization reaches this site.', 'mcp-adapter' ) );
 		echo '<header class="wp-mcp-adapter-page-heading"><h1>' . esc_html( $headings[ $view ] ?? $headings['clients'] ) . '</h1><p>' . esc_html( $subtitles[ $view ] ?? $subtitles['clients'] ) . '</p></header>';
+		if ( 'clients' === $view ) {
+			self::render_renewal_policy();
+		}
 
 		if ( 'clients' === $view && empty( $clients ) ) {
 			?>
@@ -194,6 +198,7 @@ final class ConnectedBridgesTab {
 	private static function render_client_inspector( object $client ): void {
 		$now = time();
 		$token = self::latest_token_for( (string) $client->client_id );
+		$refresh = self::latest_refresh_for( (string) $client->client_id );
 		$row = BridgeRowProjector::project( $client, $token, LastConsentLookup::timestamp_for( (string) $client->client_id, (int) ( $token->user_id ?? 0 ) ), $now, PolicyStore::consent_max_silent_days() );
 		$close_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'connections_view' => 'clients' ) );
 		$redirects = json_decode( (string) ( $client->redirect_uris ?? '' ), true );
@@ -209,6 +214,9 @@ final class ConnectedBridgesTab {
 				<dt><?php esc_html_e( 'Registered network', 'mcp-adapter' ); ?></dt><dd><code><?php echo esc_html( (string) ( $client->registered_ip ?? '—' ) ); ?></code></dd>
 				<dt><?php esc_html_e( 'Latest token user', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( $row['user_id'] > 0 ? ( self::user_login( $row['user_id'] ) ?: '#' . $row['user_id'] ) : __( 'No latest token', 'mcp-adapter' ) ); ?></dd>
 				<dt><?php esc_html_e( 'Last used / expiry', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( self::format_datetime( $row['last_used_at'] ) . ' / ' . self::format_datetime( $row['expires_at'] ) ); ?></dd>
+				<dt><?php esc_html_e( 'Refresh credential expiry', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( self::format_datetime( $refresh->expires_at ?? null ) ); ?></dd>
+				<dt><?php esc_html_e( 'Fixed authorization deadline', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( self::format_datetime( $refresh->authorization_expires_at ?? ( $token->authorization_expires_at ?? null ) ) ); ?></dd>
+				<dt><?php esc_html_e( 'Server-recorded renewal', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( ! empty( $refresh->last_successful_renewal_at ) ? sprintf( __( 'Server recorded a token renewal %s', 'mcp-adapter' ), self::format_datetime( (string) $refresh->last_successful_renewal_at ) ) : __( 'Not yet verified', 'mcp-adapter' ) ); ?></dd>
 				<dt><?php esc_html_e( 'Last consent', 'mcp-adapter' ); ?></dt><dd><?php echo esc_html( null === $row['last_consent_days'] ? __( 'No recorded interactive consent', 'mcp-adapter' ) : sprintf( _n( '%d day ago', '%d days ago', (int) $row['last_consent_days'], 'mcp-adapter' ), (int) $row['last_consent_days'] ) ); ?></dd>
 			</dl>
 			<?php if ( $row['show_silent_warning'] ) : ?><p class="wp-mcp-bridges-warning"><?php esc_html_e( 'Interactive consent is due for reconfirmation soon.', 'mcp-adapter' ); ?></p><?php endif; ?>
@@ -349,6 +357,11 @@ final class ConnectedBridgesTab {
 			return;
 		}
 
+		if ( self::ACTION_SAVE_POLICY === $action ) {
+			self::save_renewal_policy();
+			return;
+		}
+
 		if ( self::ACTION_REVOKE !== $action ) {
 			return;
 		}
@@ -388,6 +401,48 @@ final class ConnectedBridgesTab {
 		self::redirect_revoke_result( 'revoked' );
 	}
 
+	/** Render and save the site-default OAuth duration policy. */
+	private static function render_renewal_policy(): void {
+		$policy = PolicyStore::renewal_policy();
+		if ( is_network_admin() ) {
+			echo '<p class="wp-mcp-adapter-hint">' . esc_html__( 'Authorization policy is configured per site and is read-only in Network Admin.', 'mcp-adapter' ) . '</p>';
+			return;
+		}
+		?>
+		<form method="post" class="wp-mcp-adapter-card">
+			<?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?>
+			<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_SAVE_POLICY ); ?>">
+			<h2><?php esc_html_e( 'Authorization policy', 'mcp-adapter' ); ?></h2>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Access credentials renew automatically. These defaults affect new or rotated credentials; existing authorization deadlines do not change. A developer policy filter may impose a different effective lifetime.', 'mcp-adapter' ); ?></p>
+			<p><label><?php esc_html_e( 'Access credential lifetime (seconds)', 'mcp-adapter' ); ?><br><input type="number" min="300" max="7776000" name="access_ttl_seconds" value="<?php echo esc_attr( (string) $policy['access_ttl_seconds'] ); ?>"></label></p>
+			<p><label><?php esc_html_e( 'Refresh-token timeout (seconds)', 'mcp-adapter' ); ?><br><input type="number" min="3600" max="63072000" name="refresh_token_timeout_seconds" value="<?php echo esc_attr( (string) $policy['refresh_token_timeout_seconds'] ); ?>"></label></p>
+			<p><label><?php esc_html_e( 'Ask me to authorize again after days (0 means never)', 'mcp-adapter' ); ?><br><input type="number" min="0" max="730" name="authorization_deadline_days" value="<?php echo esc_attr( (string) $policy['authorization_deadline_days'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Use 7, 30, 90, or another whole number from 1 to 730.', 'mcp-adapter' ); ?></span></p>
+			<p><button type="submit" class="button button-primary"><?php esc_html_e( 'Save authorization policy', 'mcp-adapter' ); ?></button></p>
+		</form>
+		<?php
+	}
+
+	private static function save_renewal_policy(): void {
+		$fields = array( 'access_ttl_seconds', 'refresh_token_timeout_seconds', 'authorization_deadline_days' );
+		$values = array();
+		foreach ( $fields as $field ) {
+			$raw = isset( $_POST[ $field ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $field ] ) ) : '';
+			if ( ! ctype_digit( $raw ) ) {
+				return;
+			}
+			$values[ $field ] = (int) $raw;
+		}
+		if (
+			$values['access_ttl_seconds'] < PolicyStore::MIN_ACCESS_TTL || $values['access_ttl_seconds'] > PolicyStore::MAX_ACCESS_TTL ||
+			$values['refresh_token_timeout_seconds'] < PolicyStore::MIN_REFRESH_TIMEOUT || $values['refresh_token_timeout_seconds'] > PolicyStore::MAX_REFRESH_TIMEOUT ||
+			$values['authorization_deadline_days'] < 0 || $values['authorization_deadline_days'] > PolicyStore::MAX_DEADLINE_DAYS ||
+			$values['access_ttl_seconds'] > $values['refresh_token_timeout_seconds'] - 300
+		) {
+			return;
+		}
+		update_option( PolicyStore::OPTION_RENEWAL_POLICY, $values, false );
+	}
+
 	// ─── Helpers ────────────────────────────────────────────────────────────────
 
 	/** Most recent active token row for a client_id. */
@@ -402,6 +457,24 @@ final class ConnectedBridgesTab {
 				"SELECT user_id, scope, last_used_at, expires_at, revoked
 				 FROM `{$table}` WHERE client_id = %s AND revoked = 0
 				 ORDER BY created_at DESC LIMIT 1",
+				$client_id
+			)
+		);
+		return $row ?: null;
+	}
+
+	/** Latest non-revoked refresh metadata for a client, without credential material. */
+	private static function latest_refresh_for( string $client_id ): ?object {
+		global $wpdb;
+		if ( ! isset( $wpdb ) ) {
+			return null;
+		}
+		$table = $wpdb->prefix . 'kl_oauth_refresh_tokens';
+		$row = $wpdb->get_row(
+			$wpdb->prepare(
+				"SELECT expires_at, authorization_expires_at, last_successful_renewal_at
+				 FROM `{$table}` WHERE client_id = %s AND revoked = 0
+				 ORDER BY created_at DESC, id DESC LIMIT 1",
 				$client_id
 			)
 		);

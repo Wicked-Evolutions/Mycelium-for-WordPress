@@ -23,6 +23,36 @@ final class PolicyStoreTest extends TestCase {
 		$this->assertSame( PolicyStore::DEFAULT_SILENT_DAYS, PolicyStore::consent_max_silent_days() );
 	}
 
+	public function test_renewal_policy_defaults_to_no_scheduled_reauthorization(): void {
+		$this->assertSame(
+			array(
+				'access_ttl_seconds' => 86400,
+				'refresh_token_timeout_seconds' => 7776000,
+				'authorization_deadline_days' => 0,
+			),
+			PolicyStore::renewal_policy()
+		);
+		$this->assertNull( PolicyStore::new_authorization_deadline( 1_700_000_000 ) );
+	}
+
+	public function test_renewal_policy_uses_valid_per_field_values_and_rejects_malformed_ones(): void {
+		update_option( PolicyStore::OPTION_RENEWAL_POLICY, array(
+			'access_ttl_seconds' => '600',
+			'refresh_token_timeout_seconds' => 'not-a-number',
+			'authorization_deadline_days' => 31,
+		) );
+
+		$this->assertSame(
+			array(
+				'access_ttl_seconds' => 600,
+				'refresh_token_timeout_seconds' => PolicyStore::DEFAULT_REFRESH_TIMEOUT,
+				'authorization_deadline_days' => 31,
+			),
+			PolicyStore::renewal_policy()
+		);
+		$this->assertSame( gmdate( 'Y-m-d H:i:s', 1_700_000_000 + ( 31 * DAY_IN_SECONDS ) ), PolicyStore::new_authorization_deadline( 1_700_000_000 ) );
+	}
+
 	public function test_option_overrides_default(): void {
 		update_option( PolicyStore::OPTION_SILENT_DAYS, 90 );
 		$this->assertSame( 90, PolicyStore::consent_max_silent_days() );

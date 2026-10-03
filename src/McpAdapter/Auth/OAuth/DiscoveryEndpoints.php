@@ -123,6 +123,7 @@ final class DiscoveryEndpoints {
 			'grant_types_supported'                 => [ 'authorization_code', 'refresh_token' ],
 			'code_challenge_methods_supported'      => [ 'S256' ],
 			'token_endpoint_auth_methods_supported' => [ 'none' ],
+			'refresh_token_expiration_types_supported' => [ 'authorization', 'token_timeout' ],
 			// Intentionally omit: id_token_signing_alg_values_supported, subject_types_supported,
 			// userinfo_endpoint — we serve this for client-discovery compat ONLY. No ID tokens.
 		];

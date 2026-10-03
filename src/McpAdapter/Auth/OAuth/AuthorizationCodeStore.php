@@ -57,7 +57,8 @@ final class AuthorizationCodeStore {
 		string $resource,
 		string $code_challenge,
 		int    $ttl_seconds = 600,
-		string $selected_role = ''
+		string $selected_role = '',
+		?string $authorization_expires_at = null
 	): bool {
 		global $wpdb;
 
@@ -73,11 +74,12 @@ final class AuthorizationCodeStore {
 				'code_challenge'       => $code_challenge,
 				'code_challenge_method'=> 'S256',
 				'selected_role'        => $selected_role,
+				'authorization_expires_at' => $authorization_expires_at,
 				'expires_at'           => gmdate( 'Y-m-d H:i:s', time() + $ttl_seconds ),
 				'used'                 => 0,
 				'created_at'           => gmdate( 'Y-m-d H:i:s' ),
 			],
-			[ '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
+			[ '%s', '%s', '%d', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%s', '%d', '%s' ]
 		);
 
 		if ( false === $inserted ) {

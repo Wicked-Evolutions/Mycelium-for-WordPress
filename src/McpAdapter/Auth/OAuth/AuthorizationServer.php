@@ -109,7 +109,7 @@ final class AuthorizationServer {
 		// 1.0.0: initial four-table schema.
 		// 1.1.0: refresh replay blob columns (C-2).
 		// 1.2.0: selected_role on codes / access tokens / refresh tokens (#88).
-		$current = '1.2.0';
+		$current = '1.3.0';
 
 		try {
 			$stored_version = get_option( $version_key );
@@ -197,6 +197,7 @@ final class AuthorizationServer {
 			code_challenge        VARCHAR(128)    NOT NULL,
 			code_challenge_method VARCHAR(8)      NOT NULL DEFAULT 'S256',
 			selected_role         VARCHAR(64)     NOT NULL DEFAULT '',
+			authorization_expires_at DATETIME              DEFAULT NULL,
 			expires_at            DATETIME        NOT NULL,
 			used                  TINYINT(1)      NOT NULL DEFAULT 0,
 			created_at            DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -214,6 +215,7 @@ final class AuthorizationServer {
 			resource      VARCHAR(2048)   NOT NULL DEFAULT '',
 			token_type    VARCHAR(16)     NOT NULL DEFAULT 'Bearer',
 			selected_role VARCHAR(64)     NOT NULL DEFAULT '',
+			authorization_expires_at DATETIME         DEFAULT NULL,
 			expires_at    DATETIME        NOT NULL,
 			revoked       TINYINT(1)      NOT NULL DEFAULT 0,
 			last_used_at  DATETIME                 DEFAULT NULL,
@@ -233,6 +235,8 @@ final class AuthorizationServer {
 			resource         VARCHAR(2048)   NOT NULL DEFAULT '',
 			family_id        VARCHAR(64)     NOT NULL,
 			selected_role    VARCHAR(64)     NOT NULL DEFAULT '',
+			authorization_expires_at DATETIME          DEFAULT NULL,
+			last_successful_renewal_at DATETIME         DEFAULT NULL,
 			expires_at       DATETIME        NOT NULL,
 			revoked          TINYINT(1)      NOT NULL DEFAULT 0,
 			rotated_at       DATETIME                 DEFAULT NULL,
@@ -413,6 +417,7 @@ final class AuthorizationServer {
 					'code_challenge'        => [ 'type' => '/^varchar\(128\)$/', 'null' => 'NO' ],
 					'code_challenge_method' => [ 'type' => '/^varchar\(8\)$/', 'null' => 'NO', 'default' => 'S256' ],
 					'selected_role'         => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'authorization_expires_at' => $nullable_datetime,
 					'expires_at'            => $datetime,
 					'used'                  => $flag,
 					'created_at'            => [ 'type' => '/^datetime$/', 'null' => 'NO', 'default' => 'CURRENT_TIMESTAMP' ],
@@ -433,6 +438,7 @@ final class AuthorizationServer {
 					'resource'      => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
 					'token_type'    => [ 'type' => '/^varchar\(16\)$/', 'null' => 'NO', 'default' => 'Bearer' ],
 					'selected_role' => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'authorization_expires_at' => $nullable_datetime,
 					'expires_at'    => $datetime,
 					'revoked'       => $flag,
 					'last_used_at'  => $nullable_datetime,
@@ -455,6 +461,8 @@ final class AuthorizationServer {
 					'resource'        => [ 'type' => '/^varchar\(2048\)$/', 'null' => 'NO', 'default' => '' ],
 					'family_id'       => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO' ],
 					'selected_role'   => [ 'type' => '/^varchar\(64\)$/', 'null' => 'NO', 'default' => '' ],
+					'authorization_expires_at' => $nullable_datetime,
+					'last_successful_renewal_at' => $nullable_datetime,
 					'expires_at'      => $datetime,
 					'revoked'         => $flag,
 					'rotated_at'      => $nullable_datetime,
@@ -926,6 +934,18 @@ final class AuthorizationServer {
 			self::schedule_www_authenticate( 'invalid_token', 'The access token is invalid.' );
 			\oauth_log_boundary( 'boundary.oauth_invalid_token', [ 'client_id' => $row->client_id, 'reason' => 'not_found_or_expired' ] );
 			return $user_id;
+		}
+
+		// A fixed authorization deadline is a second fail-closed bound on the
+		// bearer, independent of the individual access-token expiry.
+		if ( isset( $row->authorization_expires_at ) && null !== $row->authorization_expires_at ) {
+			$deadline = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', (string) $row->authorization_expires_at, new \DateTimeZone( 'UTC' ) );
+			$errors = \DateTimeImmutable::getLastErrors();
+			if ( false === $deadline || ( is_array( $errors ) && ( 0 !== $errors['warning_count'] || 0 !== $errors['error_count'] ) ) || $deadline->format( 'Y-m-d H:i:s' ) !== (string) $row->authorization_expires_at || $deadline <= new \DateTimeImmutable( 'now', new \DateTimeZone( 'UTC' ) ) ) {
+				self::schedule_www_authenticate( 'invalid_token', 'The access token is invalid.' );
+				\oauth_log_boundary( 'boundary.oauth_invalid_token', [ 'client_id' => $row->client_id, 'reason' => 'authorization_expired_or_invalid' ] );
+				return $user_id;
+			}
 		}
 
 		// Resource indicator validation (H.1.2) — token must be bound to this site's MCP endpoint.

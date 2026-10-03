@@ -19,6 +19,7 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\AuthorizationCodeStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\TokenStore;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 
 /**
  * Handles GET and POST /oauth/token.
@@ -81,20 +82,29 @@ final class TokenEndpoint {
 		if ( ! $code_row ) {
 			\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
 		}
+		if ( isset( $code_row->authorization_expires_at ) && null !== $code_row->authorization_expires_at ) {
+			$deadline = \DateTimeImmutable::createFromFormat( '!Y-m-d H:i:s', (string) $code_row->authorization_expires_at, new \DateTimeZone( 'UTC' ) );
+			$errors = \DateTimeImmutable::getLastErrors();
+			if ( false === $deadline || ( is_array( $errors ) && ( 0 !== $errors['warning_count'] || 0 !== $errors['error_count'] ) ) || $deadline->format( 'Y-m-d H:i:s' ) !== (string) $code_row->authorization_expires_at || $deadline->getTimestamp() <= time() ) {
+				\token_error( 'invalid_grant', 'Authorization code is invalid, expired, or already used.', 400 );
+			}
+		}
 
 		// Issue token pair. Carry through any operator-selected role from
 		// consent (#88). Silent consent preserves the role from the prior grant.
 		$selected_role = isset( $code_row->selected_role ) ? (string) $code_row->selected_role : '';
+		$policy = PolicyStore::renewal_policy();
 		try {
 			$token = TokenStore::issue(
 				$client_id,
 				(int) $code_row->user_id,
 				$code_row->scope,
 				$code_row->resource,
-				TokenStore::ACCESS_TTL,
-				TokenStore::REFRESH_TTL,
+				$policy['access_ttl_seconds'],
+				$policy['refresh_token_timeout_seconds'],
 				null,
-				$selected_role
+				$selected_role,
+				isset( $code_row->authorization_expires_at ) ? $code_row->authorization_expires_at : null
 			);
 		} catch ( OAuthStorageException $e ) {
 			\oauth_log_boundary( 'boundary.oauth_token_issue_failed', [
