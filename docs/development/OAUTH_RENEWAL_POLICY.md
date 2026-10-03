@@ -1,14 +1,16 @@
 # OAuth renewal and authorization-expiry policy
 
-**Status:** Phase A shared contract draft for independent pre-implementation review.  
-**Scope:** Mycelium issue [#107](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/107), coordinated by [#106](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/106), with Abilities MCP issue [#120](https://github.com/Wicked-Evolutions/abilities-mcp/issues/120).  
+**Status:** Approved shared contract; implementation candidate verified and ready for founder review. It is not merged, deployed, or released.
+**Scope:** Mycelium issue [#107](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/107), coordinated by [#106](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/106), with Abilities MCP issue [#120](https://github.com/Wicked-Evolutions/abilities-mcp/issues/120).
 **Baseline:** `c8bb35cef6f4fe7e093dc0bfbede9aaa3a344756`.
+**Implementation candidate:** Mycelium [PR #108](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/108), server commit `21440e1`; Abilities MCP [PR #121](https://github.com/Wicked-Evolutions/abilities-mcp/pull/121), bridge commit `fa16969`.
+**Review and integration evidence:** Independent source reviews accepted the implemented contract. The retained [OAuth renewal integration harness](../../tests/Integration/OAuthRenewal/README.md) records final combined evidence; it does not authorize merge or deployment.
 
-This is a design contract, not implemented behavior, a settings change, or a security approval. It describes the smallest shared server/client boundary that lets Mycelium state the policy and lets the bridge renew safely. It preserves the existing OAuth endpoints, fields, scopes, consent, role narrowing, replay protection, and redaction.
+This document preserves the approved design contract and implementation boundary for the candidate above. It describes the shared server/client behavior that lets Mycelium state the policy and lets the bridge renew safely. It preserves the existing OAuth endpoints, fields, scopes, consent, role narrowing, replay protection, and redaction; it is not a security approval or release authorization.
 
-## Decision requested from the pre-implementation gate
+## Approved contract from the pre-implementation gate
 
-Approve or revise this direction before either repository changes OAuth persistence, token responses, discovery metadata, or the Connected Bridges UI:
+The pre-implementation gate approved this direction before either repository changed OAuth persistence, token responses, discovery metadata, or the Connected Bridges UI:
 
 1. Mycelium is authoritative for access-token life, refresh-token timeout, and any fixed authorization deadline.
 2. The default policy is a 24-hour access credential, automatic renewal, and a 90-day refresh-token timeout after the latest successful exchange. It does **not** schedule routine human reauthorization.
@@ -19,7 +21,7 @@ The terminology below follows the active work-in-progress [draft-ietf-oauth-refr
 
 ## User-facing policy
 
-| User-facing setting | Default | Meaning | Existing behavior / proposed change |
+| User-facing setting | Default | Meaning | Candidate behavior |
 |---|---:|---|---|
 | **Access credential lifetime** | 24 hours | How long a bearer access credential can make ordinary requests. | Existing server default. It should be renewed silently; it is not a request to log in every 24 hours. |
 | **Renew automatically until** | 90 days without a successful renewal | The latest refresh credential expires if the client does not exchange it during this window. A successful exchange creates the next credential with a new window. | Existing rolling lifetime behavior, made explicit and returned authoritatively. |
@@ -35,7 +37,7 @@ No existing token response field, endpoint, route, scope, or discovery field cha
 
 ### Authorization-server metadata
 
-When this feature is implemented, the existing authorization-server metadata document adds:
+The implementation candidate adds this field to the existing authorization-server metadata document:
 
 ```json
 {
@@ -126,9 +128,9 @@ If the operator changes a policy after authorization but before the authorizatio
 
 Bearer validation checks both the existing access `expires_at` and the persisted authorization deadline, even though issuance caps the former. This defence-in-depth check covers schema/data corruption and guarantees that an access token cannot remain accepted merely because its individual expiry timestamp was calculated incorrectly. The check does not change scope, selected-role, resource, client, or revocation validation.
 
-## Additive grant persistence proposal
+## Historical pre-implementation persistence proposal
 
-The existing four OAuth tables remain the source of truth. This proposal adds nullable timestamps rather than a new grant table or a second persistence system.
+The existing four OAuth tables remain the source of truth. This pre-implementation proposal specified nullable timestamps rather than a new grant table or a second persistence system; the implementation candidate follows that boundary.
 
 | Table | Additive column | Purpose | Write rule |
 |---|---|---|
@@ -180,7 +182,7 @@ For a finite authorization deadline `D`, the bridge skips a near-deadline refres
 
 ## Common fixtures and test scenarios
 
-The exact shared JSON examples and fixture names are frozen only after the independent gate. Both repositories will cover the following common cases using credential-free values:
+The independent gate froze the shared JSON examples and fixture names. Both repositories cover the following common cases using credential-free values:
 
 1. **Default initial issuance:** existing response plus `refresh_token_timeout: 7776000`; no `authorization_expires_in`; discovery lists both supported types.
 2. **Default rotation:** a new pair has fresh finite timeout; scopes, selected role, resource, client binding, family replay protections, and access expiry remain valid.
@@ -199,9 +201,9 @@ The exact shared JSON examples and fixture names are frozen only after the indep
 15. **Malformed persisted deadline:** every non-`NULL` malformed deadline fails closed for code, refresh, replay, and bearer paths; it never becomes unlimited.
 16. **Migration:** fresh, upgraded, partial-schema, per-blog multisite readiness, and failed migration tests prove the additive columns and fail-closed endpoint gate.
 
-## Alternatives, maintenance, and stop conditions
+## Historical pre-implementation rationale, maintenance, and stop conditions
 
-| Alternative | Why it is not the Phase A recommendation |
+| Alternative | Why it was not selected for the approved contract |
 |---|---|
 | Keep hidden PHP filters only | Retains an operator-opaque policy and leaves the bridge unable to consume actual expiry values. |
 | Let the bridge set or extend durations | Violates server authority and can mix local assumptions with a shorter server grant. |
@@ -210,10 +212,10 @@ The exact shared JSON examples and fixture names are frozen only after the indep
 | Retroactively add finite deadlines to active grants | Shortens existing authorizations without consent and complicates migration/recovery. |
 | Per-client or per-scope settings in the first UI | Adds policy complexity before the site-default use case is proven. |
 
-Maintenance costs are a schema migration, policy validation, response/discovery compatibility, admin copy, test fixtures, and paired bridge/server integration evidence. Stop and return to the principal before implementation if review rejects the nullable deadline model; the current schema cannot migrate safely; an older-client behavior would be weakened; a proposed status needs a secret/local bridge read; the design would alter scope/role/consent/replay ordering; or a server response cannot truthfully provide the effective expiry.
+The pre-implementation review identified maintenance costs in schema migration, policy validation, response/discovery compatibility, admin copy, test fixtures, and paired bridge/server integration evidence. Its stop conditions were rejection of the nullable-deadline model; unsafe schema migration; weakened older-client behavior; a status that required a secret/local bridge read; altered scope/role/consent/replay ordering; or a server response unable to truthfully provide the effective expiry.
 
-## Implementation ownership after approval
+## Historical implementation ownership plan
 
-Mycelium changes are expected to be limited to `AuthorizationServer`, `AuthorizationCodeStore`, consent/authorize handling, `TokenStore`, `TokenEndpoint`, `DiscoveryEndpoints`, `PolicyStore`, `ConnectedBridgesTab` and focused adapter/unit/contract tests. Abilities MCP owns local generation coordination, Keychain/config persistence, reload behavior, and client-side status. Neither lane may implement the other repository's policy or persist secrets in a new shared store.
+The approved plan assigned Mycelium changes to `AuthorizationServer`, `AuthorizationCodeStore`, consent/authorize handling, `TokenStore`, `TokenEndpoint`, `DiscoveryEndpoints`, `PolicyStore`, `ConnectedBridgesTab` and focused adapter/unit/contract tests. It assigned Abilities MCP local generation coordination, Keychain/config persistence, reload behavior, and client-side status. Neither lane may implement the other repository's policy or persist secrets in a new shared store.
 
-Before code begins, an independent reviewer must accept the schema/lifecycle contract, filter precedence, fixed-deadline enforcement, legacy treatment, response semantics, and the bridge/server division. After implementation, each repository needs focused tests plus the combined disposable WordPress/real bridge evidence required by issue #106. This document does not authorize a merge, live settings change, staging installation, or release.
+The pre-implementation gate required independent acceptance of the schema/lifecycle contract, filter precedence, fixed-deadline enforcement, legacy treatment, response semantics, and the bridge/server division. The candidate then required focused repository tests and the combined disposable WordPress/real bridge evidence required by issue #106. This document does not authorize a merge, live settings change, staging installation, or release.
