@@ -26,13 +26,15 @@ coverage. The Node service shares Apache's network namespace and changes only
 the disposable site's generated endpoints to `127.0.0.1`, because the bridge
 correctly refuses non-loopback HTTP discovery even in local-development mode.
 
-The forthcoming bridge recovery slice extends the Node driver with two fresh
-processes, a shared temporary test-only credential store, and a token proxy
-that drops one response after the server commits rotation. It must assert
-generation-safe persistence, restart recovery, and family safety through the
-bridge's public configuration surface. No Keychain, configured site, external
-provider, or real credential is used. Diagnostics must contain only assertion
-names, counters, and hashed correlation values.
+The bridge recovery gate starts two fresh Node processes with a shared,
+temporary test-only credential store and a token proxy that drops the first
+successful response only after the real server has committed its rotation. The
+first process is stopped at that point, the concurrent process must fail closed
+on the credential lock, and a fresh process must recover through the server's
+grace window. It asserts generation-safe config publication, marker cleanup,
+and exactly two requests to the real token endpoint. No Keychain, configured
+site, external provider, or real credential is used. Diagnostics contain only
+assertion names, result codes, counters, and hashed generation values.
 
 Requirements: Docker Desktop/Compose, the pinned images (or network access to
 pull them), a local plugin ZIP, and a local bridge checkout. The bridge runs as

@@ -8,16 +8,18 @@
  */
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs/promises');
 const http = require('node:http');
 const https = require('node:https');
+const { spawn } = require('node:child_process');
 const { URL, URLSearchParams } = require('node:url');
 
 const bridgeRoot = '/bridge';
 const { OAuthClient } = require(`${bridgeRoot}/lib/auth/oauth-client`);
 const { FreshEachTimeIdentityProvider } = require(`${bridgeRoot}/lib/auth/fresh-each-time-identity`);
-const { TokenManager, SECRET_SERVICE } = require(`${bridgeRoot}/lib/auth/token-manager`);
-const { MemorySecretStore } = require(`${bridgeRoot}/lib/auth/memory-secret-store`);
-const { makeRef } = require(`${bridgeRoot}/lib/auth/secret-store`);
+const { CredentialCoordinator } = require(`${bridgeRoot}/lib/auth/credential-coordinator`);
+const { FileSecretStore } = require('./file-secret-store');
 
 const siteUrl = process.env.OAUTH_RENEWAL_SITE_URL;
 const adminUser = process.env.OAUTH_RENEWAL_ADMIN_USER;
@@ -96,6 +98,150 @@ async function completeConsent(authorizeUrl) {
   await request(callback, { jar });
 }
 
+function addSeconds(start, seconds) {
+  return new Date(start + seconds * 1000).toISOString();
+}
+
+function startWorker(args) {
+  const child = spawn(process.execPath, ['/harness/refresh-worker.js', ...args], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const completed = new Promise((resolve, reject) => {
+    let output = '';
+    child.stdout.on('data', (chunk) => { output += chunk; });
+    child.on('error', reject);
+    child.on('close', (code, signal) => {
+      let result = null;
+      try { result = JSON.parse(output.trim()); } catch {}
+      resolve({ code, signal, result });
+    });
+  });
+  return { child, completed };
+}
+
+async function closeServer(server) {
+  await new Promise((resolve) => server.close(() => resolve()));
+}
+
+/*
+ * A real server rotation whose first successful response is dropped after the
+ * server has committed it. Worker one is then stopped to model process loss;
+ * worker two proves the live lock is not stolen; a fresh process retries in
+ * the server grace window and publishes the complete prepared pair.
+ */
+async function verifyDroppedResponseRecovery(result) {
+  const workDir = process.env.OAUTH_RENEWAL_WORK_DIR;
+  assert.ok(workDir, 'Missing disposable work directory.');
+  const secretRoot = `${workDir}/cross-process-secrets`;
+  const stateRoot = `${workDir}/cross-process-state`;
+  const configPath = `${workDir}/wp-sites.json`;
+  const siteId = 'integration';
+  const start = Date.now();
+  const identity = crypto.randomBytes(32).toString('hex');
+  const config = {
+    schema_version: 2,
+    defaultSite: siteId,
+    sites: {
+      [siteId]: {
+        url: siteUrl,
+        auth_status: 'active',
+        auth: { method: 'oauth', client_id: result.clientId, credential_identity: identity },
+      },
+    },
+  };
+  await fs.writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+  const store = new FileSecretStore(secretRoot);
+  const coordinator = new CredentialCoordinator({ secretStore: store, configPath, siteId, deps: { stateRoot } });
+  const initialPair = await coordinator.preparePair({
+    credentialIdentity: identity,
+    auth: { credential_pair_slot: 'b' },
+    tokens: { access_token: result.tokens.access_token, refresh_token: result.tokens.refresh_token },
+    accessTokenExpiresAt: addSeconds(start, result.tokens.expires_in),
+    refreshTokenExpiresAt: addSeconds(start, result.tokens.refresh_token_timeout),
+    authorizationExpiresAt: addSeconds(start, result.tokens.authorization_expires_in),
+  });
+  Object.assign(config.sites[siteId].auth, initialPair, {
+    refresh_expiry_source: 'authoritative',
+  });
+  await fs.writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
+
+  let requestCount = 0;
+  let firstWorker;
+  let parallelResult;
+  let firstCommitted;
+  let rejectFirstCommitted;
+  const firstCommittedPromise = new Promise((resolve, reject) => {
+    firstCommitted = resolve;
+    rejectFirstCommitted = reject;
+  });
+  const proxy = http.createServer((clientRequest, clientResponse) => {
+    const upstream = http.request({
+      hostname: '127.0.0.1', port: 80, method: clientRequest.method,
+      path: clientRequest.url, headers: clientRequest.headers,
+    }, (upstreamResponse) => {
+      const chunks = [];
+      upstreamResponse.on('data', (chunk) => chunks.push(chunk));
+      upstreamResponse.on('end', async () => {
+        requestCount++;
+        if (requestCount === 1) {
+          try {
+            // The response is fully received before this point: the provider
+            // has committed the rotated family, but the bridge has not seen it.
+            const second = startWorker(workerArgs());
+            parallelResult = await second.completed;
+            firstWorker.child.kill('SIGKILL');
+            firstCommitted();
+          } catch (error) {
+            rejectFirstCommitted(error);
+          } finally {
+            clientResponse.destroy();
+          }
+          return;
+        }
+        clientResponse.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
+        clientResponse.end(Buffer.concat(chunks));
+      });
+    });
+    upstream.on('error', (error) => {
+      rejectFirstCommitted(error);
+      clientResponse.destroy();
+    });
+    clientRequest.pipe(upstream);
+  });
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  const address = proxy.address();
+  assert.ok(address && typeof address !== 'string', 'Fault proxy must bind a loopback port.');
+  const tokenEndpoint = `http://127.0.0.1:${address.port}/wp-json/mycelium/v1/oauth/token`;
+  const workerArgs = () => [configPath, secretRoot, stateRoot, tokenEndpoint, siteId];
+
+  try {
+    firstWorker = startWorker(workerArgs());
+    await Promise.race([
+      firstCommittedPromise,
+      firstWorker.completed.then((outcome) => {
+        throw new Error(`First refresh worker ended before its committed response was dropped (${outcome.code || outcome.signal || 'unknown'}:${outcome.result && outcome.result.code || 'unknown'}:${outcome.result && outcome.result.message || 'unknown'}).`);
+      }),
+    ]);
+    const firstResult = await firstWorker.completed;
+    assert.equal(firstResult.signal, 'SIGKILL', 'Worker one must be stopped after the committed response is dropped.');
+    assert.equal(parallelResult.code, 1, 'Concurrent worker must fail closed while the first process owns the credential lock.');
+    assert.equal(parallelResult.result && parallelResult.result.code, 'credential_operation_busy');
+    const restarted = startWorker(workerArgs());
+    const restartResult = await restarted.completed;
+    assert.equal(restartResult.code, 0, 'Fresh worker must recover and refresh from the server grace window.');
+    assert.equal(restartResult.result && restartResult.result.kind, 'success');
+    assert.equal(restartResult.result && restartResult.result.refreshed, true);
+    assert.equal(requestCount, 2, 'Only the initial and recovered refresh requests may reach the real token endpoint.');
+    const finalConfig = JSON.parse(await fs.readFile(configPath, 'utf8'));
+    const finalAuth = finalConfig.sites[siteId].auth;
+    assert.equal(finalAuth.refresh_attempt, undefined, 'Recovered pair must clear its durable unknown-outcome marker.');
+    assert.notEqual(finalAuth.credential_generation, initialPair.credential_generation, 'Recovered pair must advance the generation.');
+    assert.equal(finalAuth.refresh_expiry_source, 'authoritative');
+  } finally {
+    await closeServer(proxy);
+  }
+}
+
 async function main() {
   const client = new OAuthClient({
     siteUrl,
@@ -113,31 +259,7 @@ async function main() {
   assert.equal(typeof result.tokens.refresh_token_timeout, 'number');
   assert.equal(typeof result.tokens.authorization_expires_in, 'number');
 
-  // Exercise the bridge's real TokenManager against the real packaged token
-  // endpoint. The store is deliberately in-memory: this proves protocol and
-  // metadata handling without touching the host Keychain or site config.
-  const store = new MemorySecretStore();
-  const accessRef = makeRef(SECRET_SERVICE, 'integration/access');
-  const refreshRef = makeRef(SECRET_SERVICE, 'integration/refresh');
-  await store.set(SECRET_SERVICE, 'integration/access', result.tokens.access_token);
-  await store.set(SECRET_SERVICE, 'integration/refresh', result.tokens.refresh_token);
-  const start = Date.now();
-  const refreshed = await new TokenManager({ secretStore: store, allowInsecure: true }).getAccessToken({
-    siteId: 'integration',
-    tokenEndpoint: result.asMetadata.token_endpoint,
-    clientId: result.clientId,
-    accessTokenRef: accessRef,
-    refreshTokenRef: refreshRef,
-    accessTokenExpiresAt: new Date(start + result.tokens.expires_in * 1000).toISOString(),
-    refreshTokenExpiresAt: new Date(start + result.tokens.refresh_token_timeout * 1000).toISOString(),
-    authorizationExpiresAt: new Date(start + result.tokens.authorization_expires_in * 1000).toISOString(),
-    authStatus: 'active',
-  }, { forceRefresh: true });
-  assert.equal(refreshed.refreshed, true);
-  assert.equal(typeof refreshed.tokens.refresh_token_timeout, 'number');
-  assert.equal(typeof refreshed.updatedAuth.refreshTokenExpiresAt, 'string');
-  assert.equal(typeof refreshed.updatedAuth.authorizationExpiresAt, 'string');
-  assert.equal(refreshed.updatedAuth.refreshExpirySource, 'authoritative');
+  await verifyDroppedResponseRecovery(result);
   process.stdout.write('Headless OAuth login and consent route passed.\n');
 }
 
