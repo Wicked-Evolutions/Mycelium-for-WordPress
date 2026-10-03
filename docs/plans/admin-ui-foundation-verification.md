@@ -1,5 +1,7 @@
 # Planning and team configuration verification
 
+> Historical planning verification. The implementation is merged; current configuration and continuation claims are limited to [Current development state](../development/CURRENT_STATE.md).
+
 18 September 2026. Scope: the planning candidate for [#78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78), based on `4e99166b4af805d808793354d93cba285e47c2fc`. This evidence does not certify a product implementation or deployment.
 
 ## Changes

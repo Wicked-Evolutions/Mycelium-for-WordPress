@@ -2,6 +2,9 @@
 
 Mycelium by Wicked Evolutions is the AI Operation Layer for WordPress: the second-generation consolidation of three shipped plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter — into one product. It exposes WordPress operations to AI clients through the WordPress Abilities API and the Model Context Protocol.
 
+For the current development baseline, active acceptance state, Studio continuation
+rules, and dispositions of dated plans, begin with [Current development state](docs/development/CURRENT_STATE.md).
+
 ## Switching from the standalone plugins
 
 Mycelium replaces three standalone plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter. It is its own release; you uninstall the old plugins rather than upgrade them in place.

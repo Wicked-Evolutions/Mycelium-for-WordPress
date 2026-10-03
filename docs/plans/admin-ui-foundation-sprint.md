@@ -1,5 +1,8 @@
 # Sprint plan: unified Mycelium administration foundation
 
+> Historical planning record (18 September 2026). The implementation is merged;
+> current acceptance and continuation status are in [Current development state](../development/CURRENT_STATE.md).
+
 Status: execution authorized by J on 18 September 2026, including implementation, tests, independent review, PR merges and a verified founder test ZIP. J will upload the ZIP to wickedevolutions.com. Live-site testing and publication remain at that later gate; the team must not install on a live site, tag or publish now.
 
 Tracking: [sprint issue #78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78), [milestone](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/milestone/1), and [planning verification](admin-ui-foundation-verification.md), and [execution evidence](admin-ui-foundation-execution.md).

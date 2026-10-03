@@ -1,5 +1,7 @@
 # Admin foundation: founder acceptance
 
+> Historical acceptance checklist. The implementation is merged; read [Current development state](../development/CURRENT_STATE.md) before using this checklist on the current candidate.
+
 This checklist is for J's manual upload and review on wickedevolutions.com after the team supplies the verified development ZIP. Local verification does not replace acceptance with the site's actual plugins and records. Publication follows a separate decision after that review.
 
 ## Navigation and space

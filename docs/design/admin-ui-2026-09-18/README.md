@@ -1,5 +1,7 @@
 # Mycelium admin design reference — 18 September 2026
 
+> Historical design reference. The implementation is merged; current acceptance and continuation status are in [Current development state](../../development/CURRENT_STATE.md).
+
 This is the reference package for the [admin foundation sprint](../../plans/admin-ui-foundation-sprint.md), distilled from J's design review. It does not certify complete functional parity or authorize production deployment.
 
 ## Current direction

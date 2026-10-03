@@ -1,5 +1,7 @@
 # Sticky admin navigation — 20 September 2026
 
+> Historical implementation and verification record. The implementation is merged; current package and acceptance status are in [Current development state](../development/CURRENT_STATE.md).
+
 Follow-up to J's browser annotation under [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95#issuecomment-5750903460): keep both the Mycelium primary menu and contextual submenu visible while the main page scrolls beneath them. The reported screen is AI Connections / Clients; the shared behavior also applies to native Abilities/Permissions/MCP and Vue Knowledge/Activity/Settings. Dashboard has no contextual submenu.
 
 J subsequently instructed **“Wait with the zip.”** Packaging, installation and release are deferred. This work is limited to implementation and verification in the existing local development environment. #95 and #78 remain open for founder acceptance.
