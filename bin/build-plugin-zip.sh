@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUTPUT="${1:-${ROOT}/build/mycelium.zip}"
-REQUIRED_COMPOSER_VERSION="2.9.2"
+REQUIRED_COMPOSER_VERSION="2.10.3"
 
 SOURCE_COMMIT="$(git -C "${ROOT}" rev-parse --verify HEAD)"
 SOURCE_DIRTY="false"
