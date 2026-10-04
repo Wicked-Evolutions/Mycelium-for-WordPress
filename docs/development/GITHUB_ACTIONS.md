@@ -34,12 +34,10 @@ CI actionlint wrapper downloads a specific upstream archive only after its
 hard-coded SHA-256 matches; changing that pin requires updating all supported
 platform hashes together.
 
-GitHub Actions remains disabled for this private repository at this record's
-creation, so these definitions and local checks do not establish hosted run
-status, duration, billing, or branch-protection configuration. Activating
-Actions or billing, setting required checks, merging, publishing, and releasing
-remain separate founder decisions. Studio OAuth acceptance is a distinct local
-runtime gate and is not replaced by this workflow policy.
+GitHub Actions was disabled for this private repository when this policy was
+created, so its initial local checks did not establish hosted run status,
+duration, billing, or branch-protection configuration. Studio OAuth acceptance
+is a distinct local runtime gate and is not replaced by this workflow policy.
 
 The design uses job-level conditions rather than workflow-level path filters so
 the final workflow check is always created and can report skipped expensive
@@ -67,9 +65,12 @@ revisions by full commit SHA: `actions/checkout` v7.0.1
 (`3d3c42e5aac5ba805825da76410c181273ba90b1`), `actions/setup-node` v7.0.0
 (`820762786026740c76f36085b0efc47a31fe5020`), `actions/setup-python` v7.0.0
 (`5fda3b95a4ea91299a34e894583c3862153e4b97`), and `actions/upload-artifact`
-v7.0.1 (`043fb46d1a93c77aae656e7c1c64a875d1fc6a0a`). Update a pin only after
-reviewing the official action metadata and preserving the existing workflow
-inputs, permissions, graph, cache settings and artifact behavior.
+v7.0.1 (`043fb46d1a93c77aae656e7c1c64a875d1fc6a0a`). `pnpm/action-setup`
+v6.1.0 (`ea17c68df8912ef543352723c149a84f56e3d413`) also uses Node 24 while
+preserving its existing pnpm `10.32.1` input and the separate frozen install
+and setup-node cache. Update a pin only after reviewing the official action
+metadata and preserving the existing workflow inputs, permissions, graph,
+cache settings and artifact behavior.
 
 Actions is enabled with the existing organization Free-plan zero-dollar stop
 and alerts preserved. Repository logs retain for 30 days and workflow package
