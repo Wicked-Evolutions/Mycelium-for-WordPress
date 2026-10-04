@@ -1,12 +1,19 @@
 # OAuth renewal and authorization-expiry policy
 
-**Status:** Approved shared contract; implementation candidate verified and ready for founder review. It is not merged, deployed, or released.
+**Status:** Approved shared contract. The reviewed paired candidates passed real
+Studio browser, bridge, natural-renewal, and restart acceptance; a desktop
+Codex connection reload and tool call remain separate acceptance evidence. No
+candidate is merged, live-deployed, or released.
 **Scope:** Mycelium issue [#107](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/107), coordinated by [#106](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/106), with Abilities MCP issue [#120](https://github.com/Wicked-Evolutions/abilities-mcp/issues/120).
 **Baseline:** `c8bb35cef6f4fe7e093dc0bfbede9aaa3a344756`.
-**Implementation candidate:** Mycelium [PR #108](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/108), server commit `21440e1`; Abilities MCP [PR #121](https://github.com/Wicked-Evolutions/abilities-mcp/pull/121), bridge commit `fa16969`.
+**Implementation candidate:** Mycelium [PR #108](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/108), server commit `a8da3891ba344ac9dba0ba224b3595a4c4553200`; Abilities MCP [PR #121](https://github.com/Wicked-Evolutions/abilities-mcp/pull/121), bridge commit `65d1c1e58cacb7463eb0a09e324d79fbb0962450`.
 **Review and integration evidence:** Independent source reviews accepted the implemented contract. The retained [OAuth renewal integration harness](../../tests/Integration/OAuthRenewal/README.md) records final combined evidence; it does not authorize merge or deployment.
 
 This document preserves the approved design contract and implementation boundary for the candidate above. It describes the shared server/client behavior that lets Mycelium state the policy and lets the bridge renew safely. It preserves the existing OAuth endpoints, fields, scopes, consent, role narrowing, replay protection, and redaction; it is not a security approval or release authorization.
+
+The local [Studio OAuth acceptance procedure](STUDIO_OAUTH_ACCEPTANCE.md)
+describes the isolated development setup and the distinction between bridge
+evidence and a tool call through a reloaded Codex connection.
 
 ## Approved contract from the pre-implementation gate
 
@@ -30,6 +37,28 @@ The terminology below follows the active work-in-progress [draft-ietf-oauth-refr
 “No scheduled reauthorization” does not promise permanent access. A human reconnect is still required if the current refresh credential expires, is revoked, or an exchange fails. “Automatic renewal working” is a status earned only after an observed successful refresh exchange; successful login or an ordinary call is **not** that evidence.
 
 The existing 24-hour MCP session inactivity setting and the consent-silence policy are separate. Neither must be presented as the OAuth token duration or as a reason for ordinary daily reauthorization.
+
+## Operator workflow and local development
+
+The current operator UI is **Mycelium → AI Connections → Clients →
+Authorization policy**. Access lifetime and refresh-token timeout use numeric
+seconds; the optional fixed authorization deadline uses days. The form supplies
+common duration choices and accepts a valid custom value. The server owns the
+effective values. Abilities MCP reads the values returned by the token endpoint
+and cannot extend them locally.
+
+For Studio development, create a separate `wordpress-dev` MCP connection with
+a private Studio-only configuration and a new OAuth authorization. Keep the
+normal `wordpress` connection, configuration, and Keychain identity intact. A
+candidate is identified by its reviewed source commit and verified entrypoint
+and lockfile hashes, not by its displayed package version.
+
+To test a new bridge candidate, stop only `wordpress-dev`, create a fresh
+immutable local copy from the reviewed commit, record its hashes, update only
+the development connection, and restart it before retesting. To test a new
+Mycelium candidate, take a recoverable Studio backup and change only the Studio
+plugin candidate after server review. Promotion to the normal connection,
+merge, package, and release each need separate authority and evidence.
 
 ## Shared token and discovery contract
 
