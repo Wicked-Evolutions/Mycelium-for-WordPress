@@ -78,3 +78,22 @@ artifacts for seven. Private-Free branch-protection APIs remain unavailable to
 this setup, so a successful CI gate reports workflow evidence but does not
 establish platform-enforced merge blocking. These facts do not authorize paid
 billing, a release, deployment, or a change to repository security policy.
+
+## Composer build-tool pin
+
+Hosted log review identified Composer 2.9.2's token-handling advisory
+`GHSA-f9f8-rm49-7jv2`; the setup action's authentication mitigation is not a
+substitute for updating the executable. The package workflow uses Composer
+2.10.3, selected because it includes later Composer security fixes beyond the
+first 2.9.8 token patch while preserving the existing `--prefer-dist` install
+and strict audit behavior. Its package builder is pinned to the official
+multi-architecture index digest
+`composer@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac`.
+The reviewed AMD64 child digest is
+`bdd249749908be12facc9dec72e19704371bb893f96dff3e024ec89528a5a08d`; the
+ARM64 child is
+`6b0fbf488bd5f441362f6e9a67daf63f55f9fba8e5670e7292408150669d6171`.
+`bin/build-plugin-zip.sh` enforces the same exact Composer version, so a
+mismatched builder fails before packaging. Dependency locks, product runtime,
+credentials, audit thresholds, and authentication behavior remain outside this
+maintenance update.

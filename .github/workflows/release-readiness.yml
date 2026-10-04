@@ -19,7 +19,7 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
-          tools: composer:2.9.2
+          tools: composer:2.10.3
       - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
         with:
           version: 10.32.1
@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      BUILDER_IMAGE: composer@sha256:c4f6b39889c396b86fd3603c047bb73929f05fcaa887e78f172d366e0891062b
+      BUILDER_IMAGE: composer@sha256:af98f42dfff7c68ba8d53c2164fd9fde1087b7d449514baa38c418b1f6bc4bac
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,7 +60,7 @@ jobs:
         with:
           php-version: '8.2'
           coverage: none
-          tools: composer:2.9.2
+          tools: composer:2.10.3
       - name: Build package twice in the pinned builder
         run: |
           docker run --rm --entrypoint bash --user "$(id -u):$(id -g)" -e HOME=/tmp -e COMPOSER_HOME=/tmp/composer -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/workspace -v "$PWD:/workspace" -w /workspace "$BUILDER_IMAGE" bin/build-plugin-zip.sh build/mycelium-a.zip
