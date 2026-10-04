@@ -58,3 +58,22 @@ reference](https://docs.github.com/en/billing/concepts/product-billing/github-ac
 governs any future private-repository usage. A current private-Free API 403 is
 not evidence that no branch protection exists, so the workflow does not claim
 that a missing hosted check will block or permit a merge.
+
+## Hosted runtime pin maintenance
+
+The first hosted run warned that the prior GitHub-owned action revisions use a
+deprecated Node 20 runtime. The workflows pin their reviewed Node 24-compatible
+revisions by full commit SHA: `actions/checkout` v7.0.1
+(`3d3c42e5aac5ba805825da76410c181273ba90b1`), `actions/setup-node` v7.0.0
+(`820762786026740c76f36085b0efc47a31fe5020`), `actions/setup-python` v7.0.0
+(`5fda3b95a4ea91299a34e894583c3862153e4b97`), and `actions/upload-artifact`
+v7.0.1 (`043fb46d1a93c77aae656e7c1c64a875d1fc6a0a`). Update a pin only after
+reviewing the official action metadata and preserving the existing workflow
+inputs, permissions, graph, cache settings and artifact behavior.
+
+Actions is enabled with the existing organization Free-plan zero-dollar stop
+and alerts preserved. Repository logs retain for 30 days and workflow package
+artifacts for seven. Private-Free branch-protection APIs remain unavailable to
+this setup, so a successful CI gate reports workflow evidence but does not
+establish platform-enforced merge blocking. These facts do not authorize paid
+billing, a release, deployment, or a change to repository security policy.
