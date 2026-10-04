@@ -1,9 +1,9 @@
 # OAuth renewal and authorization-expiry policy
 
 **Status:** Approved shared contract. The reviewed paired candidates passed real
-Studio browser, bridge, natural-renewal, and restart acceptance; a desktop
-Codex connection reload and tool call remain separate acceptance evidence. No
-candidate is merged, live-deployed, or released.
+Studio browser, bridge, natural-renewal, restart, and desktop Codex
+`wordpress-dev` connection acceptance. No candidate is merged, live-deployed,
+or released.
 **Scope:** Mycelium issue [#107](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/107), coordinated by [#106](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/106), with Abilities MCP issue [#120](https://github.com/Wicked-Evolutions/abilities-mcp/issues/120).
 **Baseline:** `c8bb35cef6f4fe7e093dc0bfbede9aaa3a344756`.
 **Implementation candidate:** Mycelium [PR #108](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/108), server commit `a8da3891ba344ac9dba0ba224b3595a4c4553200`; Abilities MCP [PR #121](https://github.com/Wicked-Evolutions/abilities-mcp/pull/121), bridge commit `65d1c1e58cacb7463eb0a09e324d79fbb0962450`.
@@ -12,8 +12,8 @@ candidate is merged, live-deployed, or released.
 This document preserves the approved design contract and implementation boundary for the candidate above. It describes the shared server/client behavior that lets Mycelium state the policy and lets the bridge renew safely. It preserves the existing OAuth endpoints, fields, scopes, consent, role narrowing, replay protection, and redaction; it is not a security approval or release authorization.
 
 The local [Studio OAuth acceptance procedure](STUDIO_OAUTH_ACCEPTANCE.md)
-describes the isolated development setup and the distinction between bridge
-evidence and a tool call through a reloaded Codex connection.
+describes the isolated development setup, completed bridge and Codex evidence,
+and their scope boundaries.
 
 ## Approved contract from the pre-implementation gate
 

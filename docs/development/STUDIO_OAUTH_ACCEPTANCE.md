@@ -132,12 +132,12 @@ Keep the following claims distinct:
 | Restart recovery | fresh development bridge/Codex connection and successful MCP call |
 | Existing live setup preserved | unchanged fingerprints for the existing Codex entry and normal bridge config |
 
-The first completed Studio run exercised a real read-only browser consent,
+The first Studio browser-and-bridge phase exercised a real read-only consent,
 explicit-config bridge initialization, the read-only ability discovery call,
 one natural automatic renewal after the short access lifetime became due, and
-a new bridge process reading the renewed credential. It does not prove that
-Codex desktop has loaded `wordpress-dev`; that requires the distinct connection
-reload and tool-call evidence in step 5.
+a new bridge process reading the renewed credential. That phase alone did not
+prove that Codex desktop had loaded `wordpress-dev`; step 5 supplies the
+separate desktop connection evidence.
 
 ## Current Studio acceptance evidence
 
@@ -156,8 +156,25 @@ automatically renewed the credential; the server recorded the renewal at
 and the real UI restored the normal `86400`-second access policy, `7776000`-
 second refresh timeout, and no fixed deadline. Five failed development-only
 registrations were transactionally revoked; the one functional isolated client
-remains. A desktop Codex reload and tool call through `wordpress-dev` remains
-pending and is not implied by this bridge evidence.
+remains.
+
+After the user restarted Codex, the reloaded `wordpress-dev` connection
+successfully completed `mcp_adapter_get_started`: it identified Mycelium
+Development Site at `http://localhost:8882`, WordPress 7.1.2, and 247 enabled
+abilities. `mcp_adapter_discover_abilities` with `compact: true`,
+`annotation: 'readonly'`, and `limit: 5` also succeeded, returning five of 121
+read-only abilities from 247 total. `knowledge_boot` succeeded as a separate
+read-only confirmation; it did not change onboarding scope or authorization.
+No reauthorization was required. The development connection remained pinned to
+Abilities MCP commit `65d1c1e58cacb7463eb0a09e324d79fbb0962450`, with
+entrypoint SHA-256
+`da3330d35cb946430d2b0b59fb641359eff12292125cbda4f959b01662ef7cd7` and
+lockfile SHA-256
+`67271bcabf083d292815e35908e9c35e0c960ce54d3a7b80e3fe465df609d7ba`.
+
+This completes the local Studio acceptance gate. It does not merge, deploy, or
+release either candidate, and it does not alter the normal `wordpress`
+connection or its credentials.
 
 Do not call an unexecuted step passing. Studio uses its current runtime
 database, which must be observed at test time; repository-local generic Studio
