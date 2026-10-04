@@ -246,12 +246,15 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth {
 			$migration_result = AuthorizationServer::maybe_run_migration();
 
 			$this->assertTrue( $migration_result );
-			$this->assertSame( '1.2.0', get_option( 'abilities_oauth_db_version' ) );
+			$this->assertSame( '1.3.0', get_option( 'abilities_oauth_db_version' ) );
 			$this->assertCount( 4, $database->tables );
 			$this->assertSame( 4, $database->db_delta_calls );
 			$this->assertArrayHasKey( 'selected_role', $database->tables['wp_kl_oauth_codes']['columns'] );
 			$this->assertArrayHasKey( 'replay_blob', $database->tables['wp_kl_oauth_refresh_tokens']['columns'] );
 			$this->assertArrayHasKey( 'replay_blob_iv', $database->tables['wp_kl_oauth_refresh_tokens']['columns'] );
+			$this->assertArrayHasKey( 'authorization_expires_at', $database->tables['wp_kl_oauth_codes']['columns'] );
+			$this->assertArrayHasKey( 'authorization_expires_at', $database->tables['wp_kl_oauth_tokens']['columns'] );
+			$this->assertArrayHasKey( 'last_successful_renewal_at', $database->tables['wp_kl_oauth_refresh_tokens']['columns'] );
 			$this->assertStringNotContainsString( "TEXT            NOT NULL DEFAULT ''", implode( "\n", $database->db_delta_queries ) );
 		}
 
@@ -293,7 +296,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth {
 			$database->fail_engine_alter = false;
 			$this->assertTrue( AuthorizationServer::maybe_run_migration() );
 			$this->assertSame( 'InnoDB', $database->tables['wp_kl_oauth_tokens']['engine'] );
-			$this->assertSame( '1.2.0', get_option( 'abilities_oauth_db_version' ) );
+			$this->assertSame( '1.3.0', get_option( 'abilities_oauth_db_version' ) );
 		}
 
 		public function test_current_version_with_damaged_schema_runs_and_retries_migration(): void {

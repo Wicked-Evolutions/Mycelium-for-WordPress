@@ -25,6 +25,8 @@ declare( strict_types=1 );
 namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth;
 
 use PHPUnit\Framework\TestCase;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthGrantExpiredException;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
 use WickedEvolutions\McpAdapter\Auth\OAuth\TokenStore;
 
 final class TokenStoreIssueResponseTest extends TestCase {
@@ -33,11 +35,13 @@ final class TokenStoreIssueResponseTest extends TestCase {
 
 	protected function setUp(): void {
 		$this->original_wpdb = $GLOBALS['wpdb'];
+		$GLOBALS['wp_test_filters'] = array();
 		$this->install_stub_wpdb();
 	}
 
 	protected function tearDown(): void {
 		$GLOBALS['wpdb'] = $this->original_wpdb;
+		$GLOBALS['wp_test_filters'] = array();
 	}
 
 	/**
@@ -133,13 +137,63 @@ final class TokenStoreIssueResponseTest extends TestCase {
 	// Exact key set (no extra surprises)
 	// -------------------------------------------------------------------------
 
-	public function test_issue_response_has_exactly_five_keys(): void {
+	public function test_issue_response_has_additive_refresh_timeout(): void {
 		$pair = TokenStore::issue( 'cl_test', 1, 'abilities:content:read', 'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server' );
 
-		$this->assertCount( 5, $pair, 'Issue response must have exactly 5 keys: access_token, token_type, refresh_token, expires_in, scope' );
+		$this->assertCount( 6, $pair );
 		$this->assertSame(
-			[ 'access_token', 'token_type', 'refresh_token', 'expires_in', 'scope' ],
+			[ 'access_token', 'token_type', 'refresh_token', 'expires_in', 'scope', 'refresh_token_timeout' ],
 			array_keys( $pair )
 		);
+		$this->assertSame( TokenStore::REFRESH_TTL, $pair['refresh_token_timeout'] );
+	}
+
+	public function test_finite_authorization_deadline_caps_and_is_returned(): void {
+		$deadline = gmdate( 'Y-m-d H:i:s', time() + 60 );
+		$pair = TokenStore::issue(
+			'cl_test',
+			1,
+			'abilities:content:read',
+			'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server',
+			TokenStore::ACCESS_TTL,
+			TokenStore::REFRESH_TTL,
+			null,
+			'',
+			$deadline
+		);
+
+		$this->assertArrayHasKey( 'authorization_expires_in', $pair );
+		$this->assertGreaterThan( 0, $pair['authorization_expires_in'] );
+		$this->assertLessThanOrEqual( 60, $pair['authorization_expires_in'] );
+		$this->assertLessThanOrEqual( $pair['authorization_expires_in'], $pair['expires_in'] );
+		$this->assertLessThanOrEqual( $pair['authorization_expires_in'], $pair['refresh_token_timeout'] );
+	}
+
+	public function test_invalid_effective_duration_filter_fails_closed_before_persisting_a_pair(): void {
+		$GLOBALS['wp_test_filters']['abilities_oauth_refresh_ttl'] = static fn( mixed $ttl ): int => 0;
+		$this->expectException( OAuthStorageException::class );
+		$this->expectExceptionMessage( 'token_issue' );
+
+		TokenStore::issue( 'cl_test', 1, 'abilities:content:read', 'https://example.com/wp-json/mcp/abilities-mcp-adapter-default-server' );
+	}
+
+	public function test_issue_never_returns_positive_expiry_metadata_after_deadline_passes_during_storage(): void {
+		$GLOBALS['wpdb'] = new class {
+			public string $prefix = 'wp_';
+			public int $insert_id = 0;
+			public string $last_error = '';
+			public function query( $sql ) { return 1; }
+			public function insert( $table, $data, $format = null ) {
+				++$this->insert_id;
+				if ( 2 === $this->insert_id ) {
+					sleep( 2 );
+				}
+				return 1;
+			}
+		};
+		$deadline = gmdate( 'Y-m-d H:i:s', time() + 1 );
+		$this->expectException( OAuthGrantExpiredException::class );
+
+		TokenStore::issue( 'synthetic-client', 1, 'abilities:content:read', 'https://example.invalid/resource', 86400, 7776000, null, '', $deadline );
 	}
 }

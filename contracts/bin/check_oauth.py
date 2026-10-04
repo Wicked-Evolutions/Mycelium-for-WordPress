@@ -106,6 +106,7 @@ def main():
     META_FIELDS = (
         "response_types_supported", "grant_types_supported",
         "code_challenge_methods_supported", "token_endpoint_auth_methods_supported",
+        "refresh_token_expiration_types_supported",
     )
     f_md = fix.get("advertised_metadata", {})
     c_md = cand.get("advertised_metadata", {})

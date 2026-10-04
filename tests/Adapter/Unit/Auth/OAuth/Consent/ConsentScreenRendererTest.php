@@ -85,6 +85,59 @@ final class ConsentScreenRendererTest extends TestCase {
 		$this->assertStringContainsString( 'action="https://example.com/oauth/authorize"', $html );
 	}
 
+	// ─── CSP callback navigation ───────────────────────────────────────────────
+
+	public function test_csp_permits_only_the_validated_loopback_callback_origin(): void {
+		$csp = $this->csp_for( 'http://127.0.0.1:49152/callback?flow=one' );
+
+		$this->assertSame(
+			"Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self' http://127.0.0.1:49152; frame-ancestors 'none'",
+			$csp
+		);
+		$this->assertStringNotContainsString( 'callback?', $csp );
+		$this->assertStringNotContainsString( 'flow=one', $csp );
+	}
+
+	/** @dataProvider https_callback_provider */
+	public function test_csp_serializes_registered_https_callback_origins( string $uri, string $origin ): void {
+		$this->assertStringContainsString( "form-action 'self' " . $origin . ';', $this->csp_for( $uri ) );
+	}
+
+	public static function https_callback_provider(): array {
+		return array(
+			'non-default port' => array( 'https://callback.example.test:8443/cb?state=opaque', 'https://callback.example.test:8443' ),
+			'explicit default port' => array( 'https://callback.example.test:443/cb', 'https://callback.example.test:443' ),
+		);
+	}
+
+	public function test_csp_serializes_ipv6_loopback_with_brackets(): void {
+		$this->assertStringContainsString( "form-action 'self' http://[::1]:49152;", $this->csp_for( 'http://[::1]:49152/callback' ) );
+	}
+
+	/** @dataProvider unsafe_callback_provider */
+	public function test_csp_rejects_unsafe_callback_sources( string $uri ): void {
+		$this->assertSame(
+			"Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'",
+			$this->csp_for( $uri )
+		);
+	}
+
+	public static function unsafe_callback_provider(): array {
+		return array(
+			'userinfo' => array( 'https://operator@callback.example.test/cb' ),
+			'userinfo with password' => array( 'https://operator:password@callback.example.test/cb' ),
+			'fragment' => array( 'https://callback.example.test/cb#fragment' ),
+			'protocol relative' => array( '//callback.example.test/cb' ),
+			'non-loopback HTTP' => array( 'http://callback.example.test/cb' ),
+			'header whitespace' => array( "https://callback.example.test/cb\r\nform-action *" ),
+			'wildcard host' => array( 'https://*.example.test/cb' ),
+			'semicolon host' => array( 'https://callback.example.test;form-action=*/cb' ),
+			'nested IPv6 brackets' => array( 'http://[[::1]]:49152/callback' ),
+			'port zero' => array( 'http://127.0.0.1:0/callback' ),
+			'port above maximum' => array( 'http://127.0.0.1:65536/callback' ),
+		);
+	}
+
 	public function test_html_round_trips_oauth_flow_parameters_as_hidden_inputs(): void {
 		$html = $this->collapse_ws( ConsentScreenRenderer::build_html( $this->params() ) );
 
@@ -192,6 +245,11 @@ final class ConsentScreenRendererTest extends TestCase {
 	/** Collapse whitespace runs to a single space — lets attribute-order assertions ignore tab/newline alignment. */
 	private function collapse_ws( string $html ): string {
 		return (string) preg_replace( '/\s+/', ' ', $html );
+	}
+
+	private function csp_for( string $redirect_uri ): string {
+		$method = new \ReflectionMethod( ConsentScreenRenderer::class, 'content_security_policy' );
+		return (string) $method->invoke( null, $redirect_uri );
 	}
 
 	// ─── Notice copy reflects the consent reason ────────────────────────────────

@@ -29,7 +29,8 @@ final class DiscoveryEndpoints {
 
 	/**
 	 * Compute the issuer URL from HTTP_HOST (timing-safe, avoids home_url() at init priority 0).
-	 * Validated against OAuthHostAllowlist before this is called.
+	 * A validated non-default port remains part of the issuer because it denotes
+	 * a distinct origin, such as a WordPress Studio development site.
 	 *
 	 * For path-style multisite subsites (e.g. https://example.com/sub2), pass
 	 * $path_prefix = '/sub2' so the issuer matches the subsite's home URL.
@@ -40,9 +41,11 @@ final class DiscoveryEndpoints {
 	 */
 	public static function issuer( ?string $path_prefix = null ): string {
 		$scheme = \oauth_is_https() ? 'https' : 'http';
-		$host   = $_SERVER['HTTP_HOST'] ?? 'unknown';
-		// Strip port for issuer (issuer should not include port per RFC 8414 §2).
-		$host   = explode( ':', $host )[0];
+		$host   = $_SERVER['HTTP_HOST'] ?? '';
+		$host   = OAuthHostAllowlist::canonical_authority( $host, $scheme === 'https' );
+		if ( $host === null ) {
+			throw new \UnexpectedValueException( 'OAuth issuer host was not accepted.' );
+		}
 		$base   = $scheme . '://' . $host;
 		if ( $path_prefix !== null && $path_prefix !== '' && $path_prefix !== '/' ) {
 			return $base . '/' . ltrim( $path_prefix, '/' );
@@ -123,6 +126,7 @@ final class DiscoveryEndpoints {
 			'grant_types_supported'                 => [ 'authorization_code', 'refresh_token' ],
 			'code_challenge_methods_supported'      => [ 'S256' ],
 			'token_endpoint_auth_methods_supported' => [ 'none' ],
+			'refresh_token_expiration_types_supported' => [ 'authorization', 'token_timeout' ],
 			// Intentionally omit: id_token_signing_alg_values_supported, subject_types_supported,
 			// userinfo_endpoint — we serve this for client-discovery compat ONLY. No ID tokens.
 		];

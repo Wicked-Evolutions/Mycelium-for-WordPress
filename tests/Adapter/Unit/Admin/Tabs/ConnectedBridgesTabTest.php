@@ -28,8 +28,10 @@ class ConnectedBridgesTabTest extends TestCase {
 		parent::set_up();
 		$GLOBALS['wp_test_filters']  = array();
 		$GLOBALS['wp_test_options']  = array();
+		$GLOBALS['wp_test_fail_update_option'] = array();
 		$GLOBALS['wp_test_users']    = array();
 		$_GET = array();
+		$_POST = array();
 		// Default: empty client list. Tests can override $wpdb to seed rows.
 		$GLOBALS['wpdb'] = new class {
 			public string $prefix = 'wp_';
@@ -147,6 +149,8 @@ class ConnectedBridgesTabTest extends TestCase {
 		$this->assertStringContainsString( 'wp-mcp-connection-layout has-inspector', $html );
 		$this->assertStringContainsString( 'Requested scopes', $html );
 		$this->assertStringContainsString( 'Latest granted scopes', $html );
+		$this->assertStringContainsString( 'Server-recorded renewal', $html );
+		$this->assertStringContainsString( 'Not yet verified', $html );
 		$this->assertStringContainsString( 'https://example.com/callback', $html );
 		$this->assertStringNotContainsString( 'client_secret', $html );
 	}
@@ -242,6 +246,57 @@ class ConnectedBridgesTabTest extends TestCase {
 			// Redirect is expected on success — caught by the test stub.
 		}
 		$this->assertSame( 1, $revoke_calls() );
+	}
+
+	public function test_handle_action_saves_a_valid_site_renewal_policy(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_seconds' => '600',
+			'refresh_token_timeout_seconds' => '7200',
+			'authorization_deadline_days' => '30',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertSame(
+			array( 'access_ttl_seconds' => 600, 'refresh_token_timeout_seconds' => 7200, 'authorization_deadline_days' => 30 ),
+			$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]
+		);
+		$this->assertStringContainsString( 'Authorization policy saved.', $this->capture_render() );
+	}
+
+	public function test_handle_action_rejects_invalid_policy_without_replacing_saved_values(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ] = array( 'access_ttl_seconds' => 600, 'refresh_token_timeout_seconds' => 7200, 'authorization_deadline_days' => 0 );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_seconds' => '7200',
+			'refresh_token_timeout_seconds' => '7200',
+			'authorization_deadline_days' => '0',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertSame( 600, $GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]['access_ttl_seconds'] );
+		$this->assertStringContainsString( 'The policy was not saved.', $this->capture_render() );
+	}
+
+	public function test_policy_storage_failure_retains_prior_values_and_is_visible(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ] = array( 'access_ttl_seconds' => 600, 'refresh_token_timeout_seconds' => 7200, 'authorization_deadline_days' => 0 );
+		$GLOBALS['wp_test_fail_update_option'][ PolicyStore::OPTION_RENEWAL_POLICY ] = true;
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_seconds' => '600',
+			'refresh_token_timeout_seconds' => '7200',
+			'authorization_deadline_days' => '30',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertSame( 0, $GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]['authorization_deadline_days'] );
+		$this->assertStringContainsString( 'The policy could not be saved.', $this->capture_render() );
 	}
 
 	// ─── Helpers ────────────────────────────────────────────────────────────────

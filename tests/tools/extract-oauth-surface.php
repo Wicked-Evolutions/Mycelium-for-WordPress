@@ -126,6 +126,7 @@ $advertised = array(
 	'grant_types_supported'                 => myc_oauth_meta_array( $disc_src, 'grant_types_supported' ),
 	'code_challenge_methods_supported'      => myc_oauth_meta_array( $disc_src, 'code_challenge_methods_supported' ),
 	'token_endpoint_auth_methods_supported' => myc_oauth_meta_array( $disc_src, 'token_endpoint_auth_methods_supported' ),
+	'refresh_token_expiration_types_supported' => myc_oauth_meta_array( $disc_src, 'refresh_token_expiration_types_supported' ),
 );
 // Endpoint-URL template fields must still be advertised (presence check).
 foreach ( array( 'authorization_endpoint', 'token_endpoint', 'registration_endpoint', 'revocation_endpoint' ) as $field ) {

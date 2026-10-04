@@ -99,6 +99,51 @@ final class TokenEndpointRedirectUriRawTest extends TestCase {
 		);
 	}
 
+	public function test_auth_code_response_is_invalid_grant_when_deadline_passes_during_pair_storage(): void {
+		$verifier = str_repeat( 'v', 43 );
+		$challenge = AuthorizationCodeStore::compute_challenge( $verifier );
+		$code = bin2hex( random_bytes( 16 ) );
+		$deadline = gmdate( 'Y-m-d H:i:s', time() + 1 );
+		$GLOBALS['wpdb'] = new class( hash( 'sha256', $code ), $challenge, $deadline ) {
+			public string $prefix = 'wp_';
+			public string $last_error = '';
+			public int $insert_id = 0;
+			private int $reads = 0;
+			public function __construct( private string $code_hash, private string $challenge, private string $deadline ) {}
+			public function prepare( $query, ...$args ) { return (string) $query; }
+			public function query( $query ) { return 1; }
+			public function get_row( $query ) {
+				++$this->reads;
+				if ( 1 === $this->reads ) {
+					return (object) array( 'client_id' => 'cl_test', 'revoked_at' => null );
+				}
+				return (object) array( 'code_hash' => $this->code_hash, 'client_id' => 'cl_test', 'user_id' => 7, 'redirect_uri' => 'https://client.example/cb', 'scope' => 'abilities:content:read', 'resource' => 'https://example.invalid/resource', 'code_challenge' => $this->challenge, 'expires_at' => gmdate( 'Y-m-d H:i:s', time() + 600 ), 'used' => 0, 'authorization_expires_at' => $this->deadline );
+			}
+			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }
+			public function insert( $table, $data, $format = null ) {
+				++$this->insert_id;
+				if ( 2 === $this->insert_id ) {
+					sleep( 2 );
+				}
+				return 1;
+			}
+		};
+		$request = new \WP_REST_Request();
+		$request->set_param( 'grant_type', 'authorization_code' );
+		$request->set_param( 'code', $code );
+		$request->set_param( 'client_id', 'cl_test' );
+		$request->set_param( 'redirect_uri', 'https://client.example/cb' );
+		$request->set_param( 'code_verifier', $verifier );
+
+		try {
+			TokenEndpoint::handle_post( $request );
+			$this->fail( 'Expected the existing invalid_grant token response.' );
+		} catch ( TokenResponseSentinel $response ) {
+			$this->assertSame( 400, $response->status );
+			$this->assertSame( 'invalid_grant', $response->body['error'] );
+		}
+	}
+
 	/**
 	 * Stub $wpdb that:
 	 *   - Returns a code row matching $code with stored redirect_uri = $expected_raw.
