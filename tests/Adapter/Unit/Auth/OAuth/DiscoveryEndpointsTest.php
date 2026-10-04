@@ -14,16 +14,18 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\DiscoveryEndpoints;
+use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthHostAllowlist;
 
 final class DiscoveryEndpointsTest extends TestCase {
 
 	protected function setUp(): void {
 		// Reset server globals.
 		unset( $_SERVER['HTTP_HOST'], $_SERVER['HTTPS'], $_SERVER['HTTP_X_FORWARDED_PROTO'] );
-		// Ensure trust-forwarded is off by default.
-		if ( defined( 'WP_OAUTH_TRUST_FORWARDED_HOST' ) ) {
-			// Constant already defined — test environment may vary; we'll test what we can.
-		}
+		OAuthHostAllowlist::override( [ 'example.com', 'mysite.example.com', 'secure.example.com', 'localhost', '::1' ] );
+	}
+
+	protected function tearDown(): void {
+		OAuthHostAllowlist::reset();
 	}
 
 	public function test_issuer_uses_http_when_not_ssl(): void {
@@ -34,11 +36,31 @@ final class DiscoveryEndpointsTest extends TestCase {
 		$this->assertStringContainsString( 'example.com', $issuer );
 	}
 
-	public function test_issuer_strips_port(): void {
+	public function test_issuer_preserves_non_default_port(): void {
 		$_SERVER['HTTP_HOST'] = 'example.com:8080';
 		$issuer = DiscoveryEndpoints::issuer();
-		$this->assertStringNotContainsString( ':8080', $issuer );
-		$this->assertStringContainsString( 'example.com', $issuer );
+		$this->assertSame( 'http://example.com:8080', $issuer );
+	}
+
+	public function test_issuer_omits_default_http_port(): void {
+		$_SERVER['HTTP_HOST'] = 'example.com:80';
+		$this->assertSame( 'http://example.com', DiscoveryEndpoints::issuer() );
+	}
+
+	public function test_issuer_preserves_studio_port(): void {
+		$_SERVER['HTTP_HOST'] = 'localhost:8882';
+		$this->assertSame( 'http://localhost:8882', DiscoveryEndpoints::issuer() );
+	}
+
+	public function test_issuer_preserves_bracketed_ipv6_port(): void {
+		$_SERVER['HTTP_HOST'] = '[::1]:8882';
+		$this->assertSame( 'http://[::1]:8882', DiscoveryEndpoints::issuer() );
+	}
+
+	public function test_issuer_rejects_untrusted_authority(): void {
+		$_SERVER['HTTP_HOST'] = 'example.com:443@evil.example';
+		$this->expectException( \UnexpectedValueException::class );
+		DiscoveryEndpoints::issuer();
 	}
 
 	public function test_issuer_uses_https_when_ssl(): void {
