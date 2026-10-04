@@ -1,0 +1,60 @@
+# GitHub Actions verification policy
+
+Issue [#109](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/109)
+uses one event-owning workflow: `ci.yml` runs for pull requests to `main`,
+pushes to `main`, and explicit manual runs. `contracts.yml` and
+`release-readiness.yml` are reusable components and do not subscribe to events.
+This prevents a feature branch push plus its pull request from duplicating the
+same full verification.
+
+The change classifier is intentionally fail-closed. Only additive or modified
+Markdown below `docs/`, plus the root governance file `AGENTS.md`, select
+`prose` mode. New or unknown operational paths, mixed changes, renames,
+deletions, operational Markdown, missing revisions, diff errors, empty diffs,
+first pushes, and manual runs all select `full` mode. The classifier still runs pinned actionlint and its own
+subprocess regression suite in every mode. The stable **CI gate** accepts full
+mode only when every required named job succeeds, and prose mode only when all
+expensive jobs are explicitly skipped; failures, cancellations, missing
+outputs, and unfamiliar statuses fail the gate.
+
+A full run expands to eleven jobs: one classifier/policy job, PHP lint, four
+combined PHP unit-and-adapter matrix jobs, one consolidated emissions job, one
+contract harness job, frontend dependencies, package smoke, and the final CI
+gate. The emission job preserves the seven previous registration sequences as
+separate named steps. The contract harness runs once and retains both its full
+fixture check and red/green proof. Frontend dependency validation and the
+deterministic ZIP/WordPress smoke remain in reusable release readiness, which
+begins only after lint, all PHP matrix work, emissions, and contracts succeed.
+
+The package archive is uploaded for seven days only for a `main` push or a
+manual run. Pull-request packages are still built, verified, and smoke-tested
+without storage. Workflow actions are immutable SHA references with read-only
+contents permissions and checkout disables persisted credentials. The local and
+CI actionlint wrapper downloads a specific upstream archive only after its
+hard-coded SHA-256 matches; changing that pin requires updating all supported
+platform hashes together.
+
+GitHub Actions remains disabled for this private repository at this record's
+creation, so these definitions and local checks do not establish hosted run
+status, duration, billing, or branch-protection configuration. Activating
+Actions or billing, setting required checks, merging, publishing, and releasing
+remain separate founder decisions. Studio OAuth acceptance is a distinct local
+runtime gate and is not replaced by this workflow policy.
+
+The design uses job-level conditions rather than workflow-level path filters so
+the final workflow check is always created and can report skipped expensive
+work honestly. See GitHub's [workflow syntax
+reference](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax)
+and [concurrency guidance](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency): pull-request
+runs share a PR-number group and cancel superseded work, while main and manual
+runs use a unique run identifier because a shared group can replace a pending
+run even when cancellation is false. Immutable action SHAs, read-only token
+permissions, and no secret inheritance follow GitHub's [secure-use
+guidance](https://docs.github.com/en/actions/reference/security/secure-use).
+
+No billing limit, spend control, or branch rule is configured by this change.
+GitHub's [Actions billing
+reference](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+governs any future private-repository usage. A current private-Free API 403 is
+not evidence that no branch protection exists, so the workflow does not claim
+that a missing hosted check will block or permit a merge.

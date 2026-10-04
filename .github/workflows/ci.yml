@@ -1,477 +1,218 @@
 name: CI
 
-# PHP lint + unit tests for the Mycelium kernel. Runs alongside the contracts
-# harness workflow (contracts.yml), which gates the preserved-contract surface.
-
 on:
   push:
+    branches: [main]
   pull_request:
-  workflow_call:
+    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}-{2}', github.event_name, github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  lint:
-    name: PHP Lint (php -l)
+  changes:
+    name: Classify changes and validate workflow policy
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+      result: ${{ steps.classify.outputs.result }}
+      reason: ${{ steps.classify.outputs.reason }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify the complete candidate diff
+        id: classify
+        env:
+          CI_EVENT_NAME: ${{ github.event_name }}
+          CI_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          CI_HEAD_SHA: ${{ github.sha }}
+        run: python3 bin/ci-classify-changes.py
+      - name: Lint GitHub Actions workflows with pinned actionlint
+        run: bin/run-actionlint.sh .github/workflows/ci.yml .github/workflows/contracts.yml .github/workflows/release-readiness.yml
+      - name: Test CI classifier and final gate policy
+        run: tests/tools/test_ci_policy.sh
+      - name: Report non-secret classification
+        env:
+          CI_MODE: ${{ steps.classify.outputs.mode }}
+          CI_REASON: ${{ steps.classify.outputs.reason }}
+        run: |
+          printf 'CI mode: %s\n' "$CI_MODE"
+          printf 'CI reason: %s\n' "$CI_REASON"
 
-      - name: Set up PHP 8.2 (the ratified floor)
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
+  lint:
+    name: PHP lint
+    needs: [changes]
+    if: ${{ always() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'full' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
         with:
           php-version: '8.2'
           coverage: none
-
       - name: Lint every PHP file
-        run: |
-          set -e
-          find . -path ./vendor -prune -o -name '*.php' -print \
-            | while read -r f; do php -l "$f"; done
+        run: find . -path ./vendor -prune -o -name '*.php' -print | while read -r f; do php -l "$f"; done
 
-  unit-tests:
-    name: Unit Tests (PHP ${{ matrix.php }})
+  php-tests:
+    name: Unit and adapter tests (PHP ${{ matrix.php }})
+    needs: [changes]
+    if: ${{ always() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'full' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     strategy:
+      fail-fast: false
       matrix:
         php: ['8.2', '8.3', '8.4', '8.5']
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP ${{ matrix.php }}
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
         with:
           php-version: ${{ matrix.php }}
           coverage: none
-
       - name: Install Composer dependencies
         run: composer install --prefer-dist --no-progress
-
       - name: Run Unit Tests
         run: vendor/bin/phpunit --testsuite Unit
-
       - name: Run Unit Tests in seeded random orders
         run: |
           vendor/bin/phpunit --testsuite Unit --order-by=random --random-order-seed=772011
           vendor/bin/phpunit --testsuite Unit --order-by=random --random-order-seed=20260711
-
-  adapter-tests:
-    name: Adapter Subsystem Tests (PHP ${{ matrix.php }})
-    runs-on: ubuntu-24.04
-    strategy:
-      matrix:
-        php: ['8.2', '8.3', '8.4', '8.5']
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP ${{ matrix.php }}
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: ${{ matrix.php }}
-          coverage: none
-
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-progress
-
-      # The ported Abilities MCP Adapter subsystem tests (Stage 3 — the security
-      # boundary): the OAuth/auth/transport/redaction/scope suites + the full
-      # remainder, 93 files, on the rich stub bootstrap (tests/Adapter/bootstrap.php).
       - name: Run Adapter Subsystem Tests
         run: vendor/bin/phpunit -c phpunit-adapter.xml.dist
 
-  schema-validation:
-    name: Emitted-registration schema validation
+  emissions:
+    name: Consolidated emitted-registration verification
+    needs: [changes]
+    if: ${{ always() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'full' }}
     runs-on: ubuntu-24.04
-    needs: [unit-tests]
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
+        with:
+          persist-credentials: false
+      - uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
         with:
           php-version: '8.2'
           coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: "3.x"
-
-      # Dump the registration arrays the Core\Registrar emits to a candidate
-      # snapshot, then meta-validate every emitted input/output schema with the
-      # same strict draft-2020-12 validator the contracts harness uses. The
-      # harness eats its own dog food: schemas present => validated, including
-      # the no-arg Class A case ({ "type": "object" }, no properties key). The
-      # dump declares _runtime.mode=partial, so check_schemas enforces the
-      # schema floor (issue #1 Finding 1 / C2) against a real emission.
+          python-version: '3.x'
+      - name: Install Composer dependencies
+        run: composer install --prefer-dist --no-progress
       - name: Dump emitted registrations
         run: php tests/tools/dump-registrations.php > /tmp/mycelium-registrations.json
-
       - name: Strict schema meta-validation of emitted shapes
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/mycelium-registrations.json \
-            --fixture contracts/fixtures/afa-abilities.json
-
-      # Registration meta-SHAPE validation over the REAL dump (issue #1 C1).
-      # The dump now carries an ability with compiled/replaces, projected as
-      # per-ability `meta`. check_meta_shape's namespaced-PASS path — governed
-      # keys live ONLY under meta['wicked_evolutions'], never top-level — runs
-      # green in CI against real Registrar-emitted meta, closing C1 before the
-      # first meta-carrying module ports.
+        run: python3 contracts/bin/check_schemas.py /tmp/mycelium-registrations.json --fixture contracts/fixtures/afa-abilities.json
       - name: Registration meta-shape validation of emitted meta
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/mycelium-registrations.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-  core-library-move:
-    name: Core ability library move (Stage 2.1) verification
-    runs-on: ubuntu-24.04
-    needs: [unit-tests]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      # Boot the moved Abilities for AI core library and dump the FULL emitted
-      # registry (177 abilities, 22 categories), then verify it against the
-      # category-scoped subset of the master fixture — derived programmatically,
-      # never hand-edited.
+        run: python3 contracts/bin/check_meta_shape.py /tmp/mycelium-registrations.json --fixture contracts/fixtures/meta-contracts.json
       - name: Dump the full moved-library registry
         run: php tests/tools/dump-core-library.php > /tmp/mycelium-core-library.json
-
       - name: Derive the category-scoped fixture subset
-        run: |
-          python3 tests/tools/derive-scoped-fixture.py -o /tmp/afa-scoped.json
-
-      # Zero-drift scoped diff: every in-scope fixture slug present with matching
-      # category / operation / tier; nothing missing, nothing changed.
-      - name: Scoped ability diff (zero drift in scope)
-        run: |
-          python3 contracts/bin/check_abilities.py /tmp/mycelium-core-library.json \
-            --fixture /tmp/afa-scoped.json
-
-      # Meta-shape over the full registry: compiled/replaces live only under the
-      # namespaced bucket, never top-level (issue #7 F1).
-      - name: Meta-shape over the full registry
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/mycelium-core-library.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-      # Strict draft-2020-12 schema gate over the FULL emitted registrations
-      # (issue #8 acceptance / #7 F3), now BLOCKING with the pinned known-
-      # failures allowlist (issue #9 F1). The dump emits
-      # _meta.schema_allowlist = { "patterns/list-categories": "abilities-for-ai#178" }
-      # — the ONE inherited shipped-source defect (stray config keys pasted
-      # inside its output-schema item-properties). That named, ticketed
-      # exception passes as a NOTICE; ANY other invalid schema (a new or
-      # inherited defect introduced by a later module port) FAILs the build.
-      # This replaces the previous blanket continue-on-error, which would also
-      # have hidden a genuinely new defect (issue #9 F1). See CHANGELOG
-      # "Known issue — patterns/list-categories".
-      - name: Schema gate over full registrations (allowlisted, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/mycelium-core-library.json \
-            --fixture contracts/fixtures/afa-abilities.json
-
-  knowledge-layer-move:
-    name: Knowledge Layer move + C7 additions verification
-    runs-on: ubuntu-24.04
-    needs: [unit-tests]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-progress
-
-      # Boot the moved Knowledge Layer and dump the emitted knowledge-category
-      # registry, including additive Mycelium knowledge/* surfaces such as C7's
-      # knowledge/discover-memory. The frozen 27 alpha slugs are checked by a
-      # derived fixture subset; additive slugs are allowed but their schemas still
-      # pass the strict ZERO-allowlist gate below.
+        run: python3 tests/tools/derive-scoped-fixture.py -o /tmp/afa-scoped.json
+      - name: Core scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/mycelium-core-library.json --fixture /tmp/afa-scoped.json
+      - name: Core meta-shape validation
+        run: python3 contracts/bin/check_meta_shape.py /tmp/mycelium-core-library.json --fixture contracts/fixtures/meta-contracts.json
+      - name: Core schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/mycelium-core-library.json --fixture contracts/fixtures/afa-abilities.json
       - name: Dump the emitted Knowledge Layer registry
         run: php tests/tools/dump-knowledge.php > /tmp/knowledge-emit.json
-
       - name: Derive the knowledge-scoped fixture subset
         run: python3 tests/tools/derive-knowledge-fixture.py -o /tmp/knowledge-scoped.json
-
-      - name: Scoped ability diff (frozen 27 preserved; additions reported)
-        run: |
-          python3 contracts/bin/check_abilities.py /tmp/knowledge-emit.json \
-            --fixture /tmp/knowledge-scoped.json
-
-      - name: Meta-shape over the emitted Knowledge Layer registry
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/knowledge-emit.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-      # ZERO allowlist for knowledge emission: the moved source plus additive
-      # Mycelium-authored knowledge/* surfaces must all emit valid schemas.
-      - name: Schema gate over Knowledge Layer emission (ZERO allowlist, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/knowledge-emit.json \
-            --fixture contracts/fixtures/afa-abilities.json
-
-  fluent-suite-move:
-    name: Fluent suite move (Stage 2.2) verification
-    runs-on: ubuntu-24.04
-    needs: [unit-tests]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      # Scoped fixture diff (zero drift across all 1,097). The scope is derived
-      # programmatically: a static extract of the MOVED Fluent subtree
-      # (extract-registry.py --profile fluent) is the candidate, diffed against
-      # the whole afp-abilities.json — which IS the Fluent contract (1,097 slugs /
-      # 14 categories, 1:1). Static extraction (call-site scan) is used here, not
-      # a runtime dump, because many Fluent abilities are guarded at registration
-      # by live vendor classes; the contract is the source call-sites, and the
-      # fixture itself is a static extraction of the same shape.
-      - name: Extract the moved Fluent subtree (static)
-        run: |
-          python3 contracts/bin/extract-registry.py \
-            --root includes/abilities/fluent --profile fluent \
-            --version stage2.2 -o /tmp/fluent-candidate.json
-
-      - name: Scoped ability diff (zero drift across all 1,097)
-        run: |
-          python3 contracts/bin/check_abilities.py /tmp/fluent-candidate.json \
-            --fixture contracts/fixtures/afp-abilities.json
-
-      # Strict draft-2020-12 schema gate over the FULL emitted Fluent
-      # registrations, BLOCKING with the pinned known-failures allowlist (issue
-      # #9 F1). dump-fluent-suite.php boots the suite (vendor guards stubbed so
-      # the maximum ability set emits its real shipped schemas) and seeds
-      # _meta.schema_allowlist with the 121 INHERITED shipped-source schema
-      # defects (ticketed: abilities-for-fluent-plugins#146 — Wicked-Evolutions/abilities-for-
-      # fluent-plugins). Those pass as NOTICEs; ANY new or non-allowlisted
-      # invalid schema FAILs the build. The abilities ship byte-as-is; the gate
-      # is correct; never blanket-non-blocked, never adapted.
+      - name: Knowledge scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/knowledge-emit.json --fixture /tmp/knowledge-scoped.json
+      - name: Knowledge meta-shape validation
+        run: python3 contracts/bin/check_meta_shape.py /tmp/knowledge-emit.json --fixture contracts/fixtures/meta-contracts.json
+      - name: Knowledge schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/knowledge-emit.json --fixture contracts/fixtures/afa-abilities.json
+      - name: Extract the moved Fluent subtree
+        run: python3 contracts/bin/extract-registry.py --root includes/abilities/fluent --profile fluent --version stage2.2 -o /tmp/fluent-candidate.json
+      - name: Fluent scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/fluent-candidate.json --fixture contracts/fixtures/afp-abilities.json
       - name: Dump the full Fluent emission
         run: php tests/tools/dump-fluent-suite.php > /tmp/fluent-emit.json
-
-      - name: Schema gate over full Fluent emission (allowlisted, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/fluent-emit.json \
-            --fixture contracts/fixtures/afp-abilities.json
-
-  suites-move:
-    name: Third-party vendor suites move (Stage 2.3) verification
-    runs-on: ubuntu-24.04
-    needs: [unit-tests]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      # Boot the moved Astra / Spectra / Presto Player / SureCart suites and dump
-      # the FULL emitted registry (185 abilities). The four suite-detection
-      # symbols (two constants, two classes) + the Presto Pro class + ASTRA_EXT_VER
-      # + post_type_exists are stubbed so the maximum (= full) ability set emits
-      # its real shipped schemas. Vendor guards in the ability files are inside
-      # execute callbacks, not gating registration, so the emission gap is zero
-      # (all 185 emit) — recorded with a positive control in
-      # contracts/fixtures/suites-coverage-gaps.json.
+      - name: Fluent schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/fluent-emit.json --fixture contracts/fixtures/afp-abilities.json
       - name: Dump the full vendor-suites emission
         run: php tests/tools/dump-suites.php > /tmp/suites-emit.json
-
-      # Derive the suite-scoped subset of the master fixture (astra, spectra,
-      # presto-player, surecart, surecart-ecommerce) — programmatically, never
-      # hand-edited — then verify zero drift across all 185 suite slugs.
       - name: Derive the suite-scoped fixture subset
-        run: |
-          python3 tests/tools/derive-suites-fixture.py -o /tmp/suites-scoped.json
-
-      - name: Scoped ability diff (zero drift across all 185 suite slugs)
-        run: |
-          python3 contracts/bin/check_abilities.py /tmp/suites-emit.json \
-            --fixture /tmp/suites-scoped.json
-
-      # Meta-shape over the full suite registry: compiled/replaces live only under
-      # the namespaced bucket, never top-level (issue #7 F1).
-      - name: Meta-shape over the full suite registry
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/suites-emit.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-      # Strict draft-2020-12 schema gate over the FULL emitted suite registrations,
-      # BLOCKING with the pinned known-failures allowlist (issue #9 F1).
-      # dump-suites.php seeds _meta.schema_allowlist with the ONE inherited
-      # shipped-source schema defect — presto-player/update-setting (value.oneOf[4]
-      # is array-typed without `items`; abilities-for-ai#179). It passes
-      # as a NOTICE; ANY new or non-allowlisted invalid schema FAILs the build. The
-      # ability ships byte-as-is; the gate is correct; never blanket-non-blocked,
-      # never adapted.
-      - name: Schema gate over full suite emission (allowlisted, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/suites-emit.json \
-            --fixture contracts/fixtures/afa-abilities.json
-
-  adapter-move:
-    name: Abilities MCP Adapter subsystem move (Stage 3) verification
-    runs-on: ubuntu-24.04
-    needs: [unit-tests, adapter-tests]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
-        with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-progress
-
-      # Register the 12 adapter control-plane abilities (5 mcp-adapter/* meta-tools
-      # + 7 settings/*) through the MOVED subsystem (src/McpAdapter/) and dump the
-      # emitted registry as a candidate snapshot.
+        run: python3 tests/tools/derive-suites-fixture.py -o /tmp/suites-scoped.json
+      - name: Suite scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/suites-emit.json --fixture /tmp/suites-scoped.json
+      - name: Suite meta-shape validation
+        run: python3 contracts/bin/check_meta_shape.py /tmp/suites-emit.json --fixture contracts/fixtures/meta-contracts.json
+      - name: Suite schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/suites-emit.json --fixture contracts/fixtures/afa-abilities.json
       - name: Dump the 12 emitted adapter abilities
         run: php tests/tools/dump-adapter.php > /tmp/adapter-emit.json
-
-      # Zero-drift scoped diff vs adapter-abilities.json (the 12-slug contract; the
-      # mcp-adapter category is not detection-guarded, so all 12 are always required).
-      - name: Scoped ability diff (zero drift across the 12)
-        run: |
-          python3 contracts/bin/check_abilities.py /tmp/adapter-emit.json \
-            --fixture contracts/fixtures/adapter-abilities.json
-
-      # Meta-shape over the 12: any compiled/replaces live only under the namespaced
-      # bucket, never top-level (issue #7 F1).
-      - name: Meta-shape over the 12 emitted abilities
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/adapter-emit.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-      # Strict draft-2020-12 schema gate over the 12 emitted schemas, BLOCKING with
-      # the pinned known-failures allowlist (issue #9 F1). dump-adapter.php seeds
-      # _meta.schema_allowlist with the TWO inherited shipped-source schema defects —
-      # settings/exempt-ability-from-bucket3 and settings/remove-default-bucket3-keyword
-      # (output_schema.properties.options is array-typed without `items`;
-      # abilities-mcp-adapter#147). They pass as NOTICEs; ANY new or non-allowlisted
-      # invalid schema FAILs the build. The abilities ship byte-as-is; the gate is
-      # correct; never blanket-non-blocked, never adapted.
-      - name: Schema gate over the 12 emitted abilities (allowlisted, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/adapter-emit.json \
-            --fixture contracts/fixtures/adapter-abilities.json
-
-      # Static extraction of the OAuth/MCP transport surface FROM the moved
-      # subsystem (reflection on McpResourcePath/InitializeHandler constants +
-      # targeted source parse of AuthorizationServer/DiscoveryEndpoints/HttpTransport),
-      # then check_oauth verifies every preserved-contract item is present: the four
-      # kl_oauth_* tables, the abilities_oauth_db_version 1.2.0 option, the three
-      # /.well-known/* discovery endpoints, the OAuth REST endpoints + the pre-WP
-      # /oauth/authorize, the MCP endpoint + methods, the advertised RFC 8414
-      # metadata, and SUPPORTED_VERSIONS ['2025-06-18','2025-11-25'].
-      - name: Extract the moved OAuth/MCP surface (static)
+      - name: Adapter scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/adapter-emit.json --fixture contracts/fixtures/adapter-abilities.json
+      - name: Adapter meta-shape validation
+        run: python3 contracts/bin/check_meta_shape.py /tmp/adapter-emit.json --fixture contracts/fixtures/meta-contracts.json
+      - name: Adapter schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/adapter-emit.json --fixture contracts/fixtures/adapter-abilities.json
+      - name: Extract the OAuth and MCP surface
         run: php tests/tools/extract-oauth-surface.php > /tmp/adapter-oauth.json
+      - name: OAuth and MCP surface presence
+        run: python3 contracts/bin/check_oauth.py /tmp/adapter-oauth.json --fixture contracts/fixtures/oauth-contracts.json
+      - name: Dump Mycelium-native skills and agents
+        run: php tests/tools/dump-skills-agents.php > /tmp/skills-agents-emit.json
+      - name: Mycelium-native scoped ability diff
+        run: python3 contracts/bin/check_abilities.py /tmp/skills-agents-emit.json --fixture contracts/fixtures/mycelium-abilities.json
+      - name: Mycelium-native schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/skills-agents-emit.json --fixture contracts/fixtures/mycelium-abilities.json
+      - name: Mycelium-native meta-shape validation
+        run: python3 contracts/bin/check_meta_shape.py /tmp/skills-agents-emit.json --fixture contracts/fixtures/meta-contracts.json
 
-      - name: OAuth/MCP surface presence (moved subsystem vs oauth-contracts.json)
-        run: |
-          python3 contracts/bin/check_oauth.py /tmp/adapter-oauth.json \
-            --fixture contracts/fixtures/oauth-contracts.json
+  contracts:
+    name: Preserved contracts
+    needs: [changes]
+    if: ${{ always() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'full' }}
+    uses: ./.github/workflows/contracts.yml
 
-  skills-agents:
-    name: Skills + Agents + Approvals native surface (Stage 6 + 7b) verification
+  release-readiness:
+    name: Frontend dependencies and package smoke
+    needs: [changes, lint, php-tests, emissions, contracts]
+    if: ${{ always() && needs.changes.result == 'success' && needs.changes.outputs.mode == 'full' && needs.lint.result == 'success' && needs.php-tests.result == 'success' && needs.emissions.result == 'success' && needs.contracts.result == 'success' }}
+    uses: ./.github/workflows/release-readiness.yml
+
+  ci-gate:
+    name: CI gate
+    needs: [changes, lint, php-tests, emissions, contracts, release-readiness]
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
-    needs: [unit-tests]
+    timeout-minutes: 10
+    env:
+      CI_MODE: ${{ needs.changes.outputs.mode }}
+      CI_CHANGES_RESULT: ${{ needs.changes.result }}
+      CI_CLASSIFIER_RESULT: ${{ needs.changes.outputs.result }}
+      CI_LINT_RESULT: ${{ needs.lint.result }}
+      CI_PHP_TESTS_RESULT: ${{ needs.php-tests.result }}
+      CI_EMISSIONS_RESULT: ${{ needs.emissions.result }}
+      CI_CONTRACTS_RESULT: ${{ needs.contracts.result }}
+      CI_RELEASE_READINESS_RESULT: ${{ needs.release-readiness.result }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Set up PHP 8.2
-        uses: shivammathur/setup-php@b604ade2a87db23f8871b7182e69ec5e75effb45
         with:
-          php-version: '8.2'
-          coverage: none
-
-      - name: Set up Python
-        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
-        with:
-          python-version: "3.x"
-
-      - name: Install Composer dependencies
-        run: composer install --prefer-dist --no-progress
-
-      # Register the 38 Mycelium-native management/control-plane abilities
-      # through the kernel Core\Registrar and dump the emitted registry as a
-      # candidate snapshot. This is genuinely-new product surface — OUR authored
-      # contracts, separate from the frozen alpha fixtures.
-      - name: Dump the 35 emitted Mycelium-native abilities
-        run: php tests/tools/dump-skills-agents.php > /tmp/skills-agents-emit.json
-
-      # Zero-drift scoped diff vs mycelium-abilities.json (the 35-slug native
-      # contract; these are always-active categories, so all 35 are
-      # unconditionally required).
-      - name: Scoped ability diff (zero drift across the 35)
+          persist-credentials: false
+      - name: Verify complete CI result
         run: |
-          python3 contracts/bin/check_abilities.py /tmp/skills-agents-emit.json \
-            --fixture contracts/fixtures/mycelium-abilities.json
-
-      # Strict draft-2020-12 schema gate over the 35 emitted abilities, BLOCKING.
-      # ZERO allowlist entries are tolerated — this is new code authoring new
-      # contracts; every input/output schema must pass clean (every array property
-      # carries `items`; no-arg abilities would omit `properties`).
-      - name: Schema gate over the 35 emitted abilities (ZERO allowlist, BLOCKING)
-        run: |
-          python3 contracts/bin/check_schemas.py /tmp/skills-agents-emit.json \
-            --fixture contracts/fixtures/mycelium-abilities.json
-
-      # Meta-shape over the 35: any compiled/replaces live only under the
-      # namespaced bucket, never top-level (issue #7 F1). None of the Stage 6/7b
-      # abilities carry those keys, so this skips cleanly — the check still runs to
-      # prove no top-level governed key leaked in.
-      - name: Meta-shape over the 35 emitted abilities
-        run: |
-          python3 contracts/bin/check_meta_shape.py /tmp/skills-agents-emit.json \
-            --fixture contracts/fixtures/meta-contracts.json
-
-      # The whole preserved-contract harness in self-check mode now also covers
-      # mycelium-abilities.json (wired into run-all.py CHECKS).
-      - name: Full harness self-check (includes the new fixture)
-        run: python3 contracts/bin/run-all.py
+          bin/ci-verify-gate.sh "$CI_MODE" "$CI_CHANGES_RESULT" "$CI_CLASSIFIER_RESULT" \
+            "lint=$CI_LINT_RESULT" \
+            "php-tests=$CI_PHP_TESTS_RESULT" \
+            "emissions=$CI_EMISSIONS_RESULT" \
+            "contracts=$CI_CONTRACTS_RESULT" \
+            "release-readiness=$CI_RELEASE_READINESS_RESULT"
