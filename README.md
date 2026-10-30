@@ -20,6 +20,13 @@ To switch:
 
 Mycelium preserves the standalone Knowledge Layer and OAuth table contracts by design, but end-to-end migration evidence for an existing standalone OAuth grant is still a release gate. Do not rely on a token surviving the swap, or promise that no re-authorization will be needed, until that gate is complete. Keep re-authorization available as the recovery path for a bridge connection that does not work after the switch.
 
+The disposable migration gate follows the same order: it verifies the resumed
+Mycelium installation while inactive sibling files are still present, then
+uninstalls and verifies again, and finally proves the backup rollback. Its MCP
+checks require a valid JSON-RPC `initialize` result, not merely an HTTP 200.
+A non-OAuth tables-only run is explicitly partial: every OAuth checkpoint is
+reported as skipped, never as passed.
+
 ## `contracts/` — the preserved-contract harness
 
 `contracts/` is a do-not-break gate. Every future Mycelium build is machine-diffed against fixtures extracted from the three shipped plugins at their alpha versions (Abilities for AI v1.9.5, Abilities for Fluent Plugins v1.2.0, Abilities MCP Adapter v1.4.9). A contract item present in a fixture but missing or altered in a build is a FAIL; items a build *adds* are reported but never fail (growth is allowed, removal/rename is not).

@@ -29,21 +29,76 @@ AFP_ZIP="$(cd "$(dirname "${AFP_ZIP}")" && pwd)/$(basename "${AFP_ZIP}")"
 ADAPTER_ZIP="$(cd "$(dirname "${ADAPTER_ZIP}")" && pwd)/$(basename "${ADAPTER_ZIP}")"
 LEGACY_RESOURCE_ROUTE="${LEGACY_RESOURCE_ROUTE:-abilities-mcp-adapter-default-server}"
 
+# TABLES_ONLY deliberately exercises only non-OAuth schema/data continuity. It
+# must never be combined with BASELINE_ONLY, whose purpose is a complete legacy
+# OAuth/MCP baseline. These two scopes are mutually exclusive rather than a
+# source of misleading "OAuth baseline passed" output.
+if [[ "${TABLES_ONLY:-0}" == "1" && "${BASELINE_ONLY:-0}" == "1" ]]; then
+	echo "TABLES_ONLY=1 cannot be combined with BASELINE_ONLY=1: the latter requires the OAuth/MCP baseline." >&2
+	exit 1
+fi
+
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mycelium-standalone-migration.XXXXXX")"
 PROJECT="mycelium-migration-$(basename "${WORK}" | tr '[:upper:].' '[:lower:]-')"
 umask 077
+SUCCESS_SUMMARY=""
 
 cleanup() {
-	status=$?
+	local status=$?
+	local cleanup_failed=0
+	local resource_ids=""
+	trap - EXIT HUP INT TERM
 	if [[ "${status}" -ne 0 && "${MIGRATION_DEBUG_FAILURE:-0}" == "1" ]]; then
 		echo "--- disposable web log after failure ---" >&2
 		docker compose --project-name "${PROJECT}" --file "${WORK}/compose.yml" logs --no-color web >&2 || true
 	fi
-	docker compose --project-name "${PROJECT}" --file "${WORK}/compose.yml" down --volumes --remove-orphans >/dev/null 2>&1 || true
-	rm -rf "${WORK}"
-	return "${status}"
+	if ! docker compose --project-name "${PROJECT}" --file "${WORK}/compose.yml" down --volumes --remove-orphans >/dev/null 2>&1; then
+		echo "Cleanup failed: docker compose down did not complete for ${PROJECT}." >&2
+		cleanup_failed=1
+	fi
+	for resource_type in container volume network; do
+		case "${resource_type}" in
+			container) resource_command=( docker ps --all --quiet --filter "label=com.docker.compose.project=${PROJECT}" ) ;;
+			volume) resource_command=( docker volume ls --quiet --filter "label=com.docker.compose.project=${PROJECT}" ) ;;
+			network) resource_command=( docker network ls --quiet --filter "label=com.docker.compose.project=${PROJECT}" ) ;;
+		esac
+		if ! resource_ids="$("${resource_command[@]}")"; then
+			echo "Cleanup failed: could not inspect ${resource_type} resources for ${PROJECT}." >&2
+			cleanup_failed=1
+			continue
+		fi
+		if [[ -n "${resource_ids}" ]]; then
+			echo "Cleanup failed: ${resource_type} resources remain for ${PROJECT}: ${resource_ids}" >&2
+			cleanup_failed=1
+		fi
+	done
+	# Credentials and database backups never survive either a successful or failed
+	# run. A failed Docker teardown retains only a non-secret project identifier
+	# so an operator can remove the named resources manually.
+	rm -f "${WORK}/credential.json" "${WORK}/knowledge-state.json" "${WORK}/pre-switch.sql"
+	if ! rm -rf "${WORK}"; then
+		echo "Cleanup failed: could not remove disposable evidence directory." >&2
+		cleanup_failed=1
+	fi
+	if [[ "${cleanup_failed}" -ne 0 ]]; then
+		local identity_file="${WORK}.cleanup-failure.txt"
+		printf 'Disposable Docker project requiring manual cleanup: %s\n' "${PROJECT}" > "${identity_file}" || true
+		chmod 0600 "${identity_file}" 2>/dev/null || true
+		echo "Only non-secret cleanup identity retained at ${identity_file}." >&2
+		if [[ "${status}" -eq 0 ]]; then
+			exit 1
+		fi
+		exit "${status}"
+	fi
+	if [[ "${status}" -eq 0 && -n "${SUCCESS_SUMMARY}" ]]; then
+		echo "${SUCCESS_SUMMARY}"
+	fi
+	exit "${status}"
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 cat > "${WORK}/compose.yml" <<EOF
 services:
@@ -100,6 +155,57 @@ volumes:
   wordpress:
 EOF
 
+# Keep response validation in one small, testable helper. HTTP 200 is not an
+# MCP success: the response must be a matching JSON-RPC initialize result with
+# the essential InitializeResult fields and no JSON-RPC error.
+cat > "${WORK}/mcp-assertions.php" <<'PHP'
+<?php
+function mycelium_migration_initialize_error( $response, string $expected_id, string $phase ): ?string {
+	if ( is_wp_error( $response ) ) {
+		return $phase . ': HTTP request failed: ' . $response->get_error_message();
+	}
+	if ( 200 !== wp_remote_retrieve_response_code( $response ) ) {
+		return $phase . ': expected HTTP 200.';
+	}
+	$decoded = json_decode( (string) wp_remote_retrieve_body( $response ), true );
+	if ( JSON_ERROR_NONE !== json_last_error() || ! is_array( $decoded ) ) {
+		return $phase . ': response was not a JSON object.';
+	}
+	if ( '2.0' !== ( $decoded['jsonrpc'] ?? null ) || $expected_id !== ( $decoded['id'] ?? null ) ) {
+		return $phase . ': response did not match the JSON-RPC request.';
+	}
+	if ( isset( $decoded['error'] ) ) {
+		return $phase . ': JSON-RPC returned an error.';
+	}
+	$result = $decoded['result'] ?? null;
+	if ( ! is_array( $result ) || empty( $result['protocolVersion'] ) || ! is_array( $result['capabilities'] ?? null )
+		|| ! is_array( $result['serverInfo'] ?? null ) || empty( $result['serverInfo']['name'] ) || empty( $result['serverInfo']['version'] ) ) {
+		return $phase . ': response did not contain an InitializeResult.';
+	}
+	return null;
+}
+function mycelium_migration_assert_initialize( $response, string $expected_id, string $phase ): void {
+	$error = mycelium_migration_initialize_error( $response, $expected_id, $phase );
+	if ( null !== $error ) {
+		WP_CLI::error( $error );
+	}
+}
+function mycelium_migration_assertion_self_test(): void {
+	$valid = array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array(
+		'jsonrpc' => '2.0', 'id' => 'self-test', 'result' => array( 'protocolVersion' => '2025-11-25', 'capabilities' => array(), 'serverInfo' => array( 'name' => 'test', 'version' => '1.0' ) ),
+	) ) );
+	if ( null !== mycelium_migration_initialize_error( $valid, 'self-test', 'valid self-test' ) ) {
+		WP_CLI::error( 'MCP response validator rejected a valid InitializeResult.' );
+	}
+	$error = array( 'response' => array( 'code' => 200 ), 'body' => '{"jsonrpc":"2.0","id":"self-test","error":{"code":-32603,"message":"failure"}}' );
+	$malformed = array( 'response' => array( 'code' => 200 ), 'body' => '<html>not MCP</html>' );
+	if ( null === mycelium_migration_initialize_error( $error, 'self-test', 'error self-test' )
+		|| null === mycelium_migration_initialize_error( $malformed, 'self-test', 'malformed self-test' ) ) {
+		WP_CLI::error( 'MCP response validator accepted an HTTP-200 error or malformed response.' );
+	}
+}
+PHP
+
 dc() {
 	docker compose --project-name "${PROJECT}" --file "${WORK}/compose.yml" "$@"
 }
@@ -112,11 +218,24 @@ checkpoint() {
 	echo "PASS [$1/10] $2"
 }
 
+skipped() {
+	echo "SKIP [$1/10] $2"
+}
+
 
 dc up --detach db
+if [[ "${MIGRATION_TEST_FAIL_AFTER_UP:-0}" == "1" ]]; then
+	echo "Intentional failure after disposable resources started (cleanup regression probe)." >&2
+	exit 91
+fi
+if [[ "${MIGRATION_TEST_TERMINATE_AFTER_UP:-0}" == "1" ]]; then
+	echo "Intentional TERM after disposable resources started (cleanup regression probe)." >&2
+	kill -TERM "$$"
+fi
 wp_cli core download --allow-root --version=6.9.4 --force
 wp_cli config create --allow-root --dbname=wordpress --dbuser=wordpress --dbpass=wordpress --dbhost=db --skip-check
 wp_cli core install --allow-root --url=http://mycelium.test --title=Mycelium --admin_user=migration-admin --admin_password=test-password --admin_email=admin@example.test --skip-email
+wp_cli eval --allow-root 'require "/evidence/mcp-assertions.php"; mycelium_migration_assertion_self_test();'
 wp_cli config set WP_ENVIRONMENT_TYPE local --allow-root
 wp_cli rewrite structure '/%postname%/' --allow-root
 # WP-CLI runs in a separate volume-mounted container and cannot write Apache's
@@ -231,9 +350,8 @@ $mcp = wp_remote_post( $resource, array( "timeout" => 20, "headers" => array(
 ), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => "before-swap", "method" => "initialize", "params" => array(
 	"protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ),
 ) ) ) ) );
-if ( is_wp_error( $mcp ) || 200 !== wp_remote_retrieve_response_code( $mcp ) ) {
-	WP_CLI::error( "Standalone bearer token could not initialize MCP (status " . wp_remote_retrieve_response_code( $mcp ) . "): " . substr( (string) wp_remote_retrieve_body( $mcp ), 0, 1000 ) );
-}
+	require "/evidence/mcp-assertions.php";
+	mycelium_migration_assert_initialize( $mcp, "before-swap", "Standalone bearer token" );
 global $wpdb;
 $knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
 if ( ! is_array( $knowledge ) ) { WP_CLI::error( "Missing private Knowledge continuity record." ); }
@@ -251,11 +369,11 @@ chmod( "/evidence/credential.json", 0600 );
 '
 checkpoint 2 "normal standalone login and consent issued a working grant"
 else
-	checkpoint 2 "OAuth grant intentionally excluded from non-OAuth continuity pass"
+	skipped 2 "OAuth grant intentionally excluded from non-OAuth continuity pass"
 fi
 
 if [[ "${BASELINE_ONLY:-0}" == "1" ]]; then
-	echo "PASS [baseline-only] historical standalone OAuth/MCP baseline completed"
+	SUCCESS_SUMMARY="PASS [baseline-only] historical standalone OAuth/MCP baseline completed and disposable resources removed"
 	exit 0
 fi
 
@@ -281,32 +399,83 @@ if ( "1.2.0" !== get_option( "abilities_oauth_db_version" ) ) {
 '
 checkpoint 4 "Mycelium activation while the standalone adapter is active is a clean guarded no-op"
 
-# This is the documented switch. Each command uses WordPress's actual delete
-# path; source inspection established these exact legacy releases have no custom
-# uninstall hook, and the following assertions observe the practical result.
+# First perform the reversible documented switch: deactivate every sibling but
+# leave its files in place. The checks below must pass at this point before the
+# irreversible WordPress uninstall path is allowed to run.
 for plugin in abilities-for-ai abilities-for-fluent-plugins abilities-mcp-adapter; do
-	wp_cli plugin uninstall "${plugin}" --deactivate --allow-root
+	wp_cli plugin deactivate "${plugin}" --allow-root
+	if wp_cli plugin is-active "${plugin}" --allow-root >/dev/null 2>&1; then
+		echo "WordPress did not deactivate ${plugin}." >&2
+		exit 1
+	fi
+	if ! wp_cli plugin is-installed "${plugin}" --allow-root >/dev/null 2>&1; then
+		echo "WordPress unexpectedly removed ${plugin} during deactivation." >&2
+		exit 1
+	fi
+done
+
+if [[ "${TABLES_ONLY:-0}" == "1" ]]; then
+	# shellcheck disable=SC2016
+	wp_cli eval --allow-root '
+	if ( ! ( new \WickedEvolutions\Mycelium\Core\SiblingGuard() )->should_register() ) { WP_CLI::error( "Mycelium did not resume after sibling deactivation." ); }
+	if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) { WP_CLI::error( "Mycelium did not run the expected additive OAuth migration." ); }
+	$knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
+	$document = is_array( $knowledge ) ? \WickedEvolutions\AbilitiesForAI\Knowledge\Document::find( (int) $knowledge["document_id"] ) : null;
+	if ( ! $document || "Standalone migration sentinel" !== $document->title || get_option( $knowledge["sentinel_option"] ) !== $knowledge["sentinel_value"] ) { WP_CLI::error( "Knowledge data or expected option did not survive sibling deactivation." ); }
+	'
+	skipped 5 "OAuth grant checks intentionally excluded; sibling files remain and non-OAuth data continuity passed"
+else
+	# shellcheck disable=SC2016
+	wp_cli eval --allow-root '
+	$record = json_decode( (string) file_get_contents( "/evidence/credential.json" ), true );
+	if ( ! is_array( $record ) ) { WP_CLI::error( "Missing private migration credential record." ); }
+	if ( ! ( new \WickedEvolutions\Mycelium\Core\SiblingGuard() )->should_register() ) { WP_CLI::error( "Mycelium did not resume after sibling deactivation." ); }
+	if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) { WP_CLI::error( "Mycelium did not run its expected OAuth additive migration after sibling deactivation." ); }
+	$knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
+	$document = is_array( $knowledge ) ? \WickedEvolutions\AbilitiesForAI\Knowledge\Document::find( (int) $knowledge["document_id"] ) : null;
+	if ( ! $document || "Standalone migration sentinel" !== $document->title || get_option( $knowledge["sentinel_option"] ) !== $knowledge["sentinel_value"] ) { WP_CLI::error( "Knowledge data or expected option did not survive sibling deactivation." ); }
+	global $wpdb;
+	$client_row = $wpdb->get_var( $wpdb->prepare( "SELECT client_id FROM `{$wpdb->prefix}kl_oauth_clients` WHERE client_id = %s", $record["client_id"] ) );
+	if ( $client_row !== $record["client_id"] ) { WP_CLI::error( "Standalone OAuth client row did not survive sibling deactivation." ); }
+	$initialize = static function( string $token, string $id ) use ( $record ) {
+		return wp_remote_post( $record["resource"], array( "timeout" => 20, "headers" => array( "Authorization" => "Bearer " . $token, "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream" ), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => $id, "method" => "initialize", "params" => array( "protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ) ) ) ) ) );
+	};
+	require "/evidence/mcp-assertions.php";
+	mycelium_migration_assert_initialize( $initialize( $record["access_token"], "same-grant-after-deactivation" ), "same-grant-after-deactivation", "Same standalone bearer after sibling deactivation" );
+	$refresh = wp_remote_post( $record["token_endpoint"], array( "timeout" => 20, "body" => array( "grant_type" => "refresh_token", "refresh_token" => $record["refresh_token"], "client_id" => $record["client_id"] ) ) );
+	$rotated = json_decode( wp_remote_retrieve_body( $refresh ), true );
+	if ( is_wp_error( $refresh ) || 200 !== wp_remote_retrieve_response_code( $refresh ) || empty( $rotated["access_token"] ) || empty( $rotated["refresh_token"] ) || hash_equals( $record["access_token"], (string) $rotated["access_token"] ) || hash_equals( $record["refresh_token"], (string) $rotated["refresh_token"] ) ) { WP_CLI::error( "Standard refresh after sibling deactivation failed." ); }
+	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], "rotated-after-deactivation" ), "rotated-after-deactivation", "Rotated same-grant bearer after sibling deactivation" );
+	$record["post_deactivation_access_token"] = (string) $rotated["access_token"];
+	$record["post_deactivation_refresh_token"] = (string) $rotated["refresh_token"];
+	file_put_contents( "/evidence/credential.json", wp_json_encode( $record, JSON_UNESCAPED_SLASHES ), LOCK_EX );
+	chmod( "/evidence/credential.json", 0600 );
+	'
+	checkpoint 5 "Mycelium resumed while standalone files remain; existing grant and ordinary refresh succeeded"
+fi
+
+# Now exercise WordPress's actual delete path. Source inspection established
+# these exact releases have no custom uninstall hook; checks run again after it.
+for plugin in abilities-for-ai abilities-for-fluent-plugins abilities-mcp-adapter; do
+	wp_cli plugin uninstall "${plugin}" --allow-root
 	if wp_cli plugin is-installed "${plugin}" --allow-root >/dev/null 2>&1; then
 		echo "WordPress did not remove ${plugin}." >&2
 		exit 1
 	fi
 done
-checkpoint 5 "WordPress deactivated and deleted all standalone plugin files"
+checkpoint 6 "WordPress deleted standalone plugin files only after pre-uninstall verification"
 
-# Fresh process: Mycelium now owns the schema/routes. It must validate the old
-# bearer, rotate that very grant at the standard refresh-token endpoint, and
-# read the sentinel created by the legacy Knowledge Layer. No authorize request
-# appears after this point.
+# Verify the same data and, when included, the same grant after deletion too.
+# No authorize request appears after the initial standalone consent flow.
 if [[ "${TABLES_ONLY:-0}" == "1" ]]; then
 	# shellcheck disable=SC2016
 	wp_cli eval --allow-root '
 	if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) { WP_CLI::error( "Mycelium did not run the expected additive OAuth migration." ); }
 	$knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
 	$document = is_array( $knowledge ) ? \WickedEvolutions\AbilitiesForAI\Knowledge\Document::find( (int) $knowledge["document_id"] ) : null;
-	if ( ! $document || "Standalone migration sentinel" !== $document->title || get_option( $knowledge["sentinel_option"] ) !== $knowledge["sentinel_value"] ) { WP_CLI::error( "Knowledge data or expected option did not survive the switch." ); }
+		if ( ! $document || "Standalone migration sentinel" !== $document->title || get_option( $knowledge["sentinel_option"] ) !== $knowledge["sentinel_value"] ) { WP_CLI::error( "Knowledge data or expected option did not survive standalone uninstallation." ); }
 	'
-	checkpoint 6 "shared Knowledge data, expected option, and additive OAuth schema survived the switch"
-	checkpoint 7 "not run: no OAuth grant exists in the non-OAuth continuity pass"
+	skipped 7 "OAuth grant checks intentionally excluded; non-OAuth continuity also passed after uninstallation"
 else
 # shellcheck disable=SC2016
 wp_cli eval --allow-root '
@@ -324,33 +493,28 @@ if ( ! $document || "Standalone migration sentinel" !== $document->title || get_
 global $wpdb;
 $client_row = $wpdb->get_var( $wpdb->prepare( "SELECT client_id FROM `{$wpdb->prefix}kl_oauth_clients` WHERE client_id = %s", $record["client_id"] ) );
 if ( $client_row !== $record["client_id"] ) { WP_CLI::error( "Standalone OAuth client row did not survive the switch." ); }
-$mcp = static function( string $token, string $id ) use ( $record ) {
+	$initialize = static function( string $token, string $id ) use ( $record ) {
 	return wp_remote_post( $record["resource"], array( "timeout" => 20, "headers" => array(
 		"Authorization" => "Bearer " . $token, "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream",
 	), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => $id, "method" => "initialize", "params" => array(
 		"protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ),
 	) ) ) ) );
 };
-$before = $mcp( $record["access_token"], "same-grant-after-switch" );
-if ( is_wp_error( $before ) || 200 !== wp_remote_retrieve_response_code( $before ) ) { WP_CLI::error( "Same standalone bearer failed after switch." ); }
+	require "/evidence/mcp-assertions.php";
+	mycelium_migration_assert_initialize( $initialize( $record["post_deactivation_access_token"], "same-grant-after-uninstall" ), "same-grant-after-uninstall", "Same standalone bearer after uninstallation" );
 $refresh = wp_remote_post( $record["token_endpoint"], array( "timeout" => 20, "body" => array(
-	"grant_type" => "refresh_token", "refresh_token" => $record["refresh_token"], "client_id" => $record["client_id"],
+		"grant_type" => "refresh_token", "refresh_token" => $record["post_deactivation_refresh_token"], "client_id" => $record["client_id"],
 ) ) );
 $rotated = json_decode( wp_remote_retrieve_body( $refresh ), true );
-if ( is_wp_error( $refresh ) || 200 !== wp_remote_retrieve_response_code( $refresh ) || empty( $rotated["access_token"] ) || empty( $rotated["refresh_token"] )
-	|| hash_equals( $record["access_token"], (string) $rotated["access_token"] ) || hash_equals( $record["refresh_token"], (string) $rotated["refresh_token"] ) ) {
-	WP_CLI::error( "Standard refresh of the original standalone grant failed." );
+	if ( is_wp_error( $refresh ) || 200 !== wp_remote_retrieve_response_code( $refresh ) || empty( $rotated["access_token"] ) || empty( $rotated["refresh_token"] )
+		|| hash_equals( $record["post_deactivation_access_token"], (string) $rotated["access_token"] ) || hash_equals( $record["post_deactivation_refresh_token"], (string) $rotated["refresh_token"] ) ) {
+		WP_CLI::error( "Standard refresh after standalone uninstallation failed." );
 }
-$after = $mcp( (string) $rotated["access_token"], "rotated-same-grant" );
-if ( is_wp_error( $after ) || 200 !== wp_remote_retrieve_response_code( $after ) ) { WP_CLI::error( "Rotated same-grant bearer failed after switch." ); }
+	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], "rotated-after-uninstall" ), "rotated-after-uninstall", "Rotated same-grant bearer after uninstallation" );
 $codes_now = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$wpdb->prefix}kl_oauth_codes`" );
 if ( $codes_now !== (int) $record["oauth_counts"]["kl_oauth_codes"] ) { WP_CLI::error( "Unexpected OAuth authorization-code issuance after switch." ); }
-$record["rotated_access_token"] = (string) $rotated["access_token"];
-file_put_contents( "/evidence/credential.json", wp_json_encode( $record, JSON_UNESCAPED_SLASHES ), LOCK_EX );
-chmod( "/evidence/credential.json", 0600 );
 '
-checkpoint 6 "same standalone bearer, shared OAuth rows, and Knowledge sentinel work after switch"
-checkpoint 7 "standard refresh-token rotation succeeded without a new consent flow"
+	checkpoint 7 "same standalone grant, shared OAuth rows, and Knowledge sentinel work after uninstallation"
 fi
 
 # Exercise rollback from the private backup. Plugin files are restored from the
@@ -378,7 +542,8 @@ $response = wp_remote_post( $record["resource"], array( "timeout" => 20, "header
 ), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => "rollback-same-grant", "method" => "initialize", "params" => array(
 	"protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ),
 ) ) ) ) );
-if ( is_wp_error( $response ) || 200 !== wp_remote_retrieve_response_code( $response ) ) { WP_CLI::error( "Rollback did not restore the original standalone bearer path." ); }
+require "/evidence/mcp-assertions.php";
+mycelium_migration_assert_initialize( $response, "rollback-same-grant", "Rollback original standalone bearer" );
 '
 checkpoint 8 "database and exact standalone packages restored the pre-switch bearer path"
 fi
@@ -386,7 +551,7 @@ fi
 rm -f "${WORK}/credential.json" "${WORK}/knowledge-state.json" "${WORK}/pre-switch.sql"
 checkpoint 9 "private test credential and backup removed before disposable cleanup"
 if [[ "${TABLES_ONLY:-0}" == "1" ]]; then
-	echo "PARTIAL PASS: non-OAuth standalone-to-Mycelium continuity gate completed; OAuth grant continuity remains unverified."
+	SUCCESS_SUMMARY="PARTIAL PASS: non-OAuth standalone-to-Mycelium continuity completed; OAuth grant continuity is SKIPPED/unverified; disposable resources removed"
 else
-	checkpoint 10 "standalone-to-Mycelium migration gate completed"
+	SUCCESS_SUMMARY="PASS [10/10] standalone-to-Mycelium migration gate completed and disposable resources removed"
 fi
