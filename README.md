@@ -13,11 +13,19 @@ If any of the three standalone plugins is still active when Mycelium runs, Mycel
 
 To switch:
 
-1. Activate Mycelium. If a standalone sibling is still active, Mycelium stays paused and the admin notice tells you which plugin to remove.
-2. Deactivate and uninstall the named standalone plugin(s) — Abilities for AI, Abilities for Fluent Plugins, and/or Abilities MCP Adapter.
-3. Mycelium resumes registration automatically on the next request; no reconfiguration is required.
+1. Take a full database and plugin-files backup first. Keep a way to restore both before deleting a standalone plugin.
+2. Activate Mycelium. If a standalone sibling is still active, Mycelium stays paused and the admin notice tells you which plugin to deactivate.
+3. Deactivate the named standalone plugin(s), then make a fresh request and verify that Mycelium has resumed registration and that the bridge connection you rely on still works.
+4. Only after that verification, uninstall the named standalone plugin(s) — Abilities for AI, Abilities for Fluent Plugins, and/or Abilities MCP Adapter. If verification fails, restore the backup and keep the standalone installation in place while investigating.
 
-Your existing bridge connections keep working through the swap. The OAuth contracts are preserved by design, so tokens issued to the standalone Abilities MCP Adapter remain valid after you move to Mycelium — AI clients do not need to re-authenticate.
+Mycelium preserves the standalone Knowledge Layer and OAuth table contracts by design, but end-to-end migration evidence for an existing standalone OAuth grant is still a release gate. Do not rely on a token surviving the swap, or promise that no re-authorization will be needed, until that gate is complete. If a bridge connection does not work after the switch, investigate and restore the previous setup as needed; repeat authorization only when the server shows the old grant is unusable.
+
+The disposable migration gate follows the same order: it verifies the resumed
+Mycelium installation while inactive sibling files are still present, then
+uninstalls and verifies again, and finally proves the backup rollback. Its MCP
+checks require a valid JSON-RPC `initialize` result, not merely an HTTP 200.
+A non-OAuth tables-only run is explicitly partial: every OAuth checkpoint is
+reported as skipped, never as passed.
 
 ## `contracts/` — the preserved-contract harness
 
