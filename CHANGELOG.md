@@ -10,6 +10,32 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+## [0.2.0] — Proposed, unpublished
+
+This is release-preparation metadata only. It does not create a tag, package,
+installation, deployment, GitHub release, or public publication.
+
+- The intended combined candidate must integrate the separately reviewed heads:
+  OAuth duration-policy UI [#117](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/117)
+  (`7156744`), frontend dependency audit remediation
+  [#119](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/119)
+  (`58a6b32`), and migration guidance/harness
+  [#121](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/121)
+  (`0a49181`). None is integrated by this metadata-only change.
+- The paired Abilities MCP build is separately preparing proposed version 1.7.0.
+  Its final source, package identity, cross-product verification, and release
+  decision remain separate prerequisites.
+- The first-release same-grant migration gate
+  [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120)
+  is **not passed**. Partial disposable checks established data preservation and
+  rollback behavior, but published standalone Adapter baselines failed MCP
+  initialization before Mycelium was installed; they did not establish original
+  OAuth grant access or refresh continuity. This entry makes no unconditional
+  token-survival or reauthorization-free promise.
+- Full combined source, test, package, staging/Studio, checksum, and independent
+  release-readiness evidence must be recorded against the selected candidate
+  before any founder-authorized merge, tag, installation, or publication.
+
 ### Admin foundation — 0.2.0-dev.7 founder test build
 
 - Added shared top navigation and isolated unrelated WordPress notices on
