@@ -416,12 +416,12 @@ final class ConnectedBridgesTab {
 			<?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?>
 			<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_SAVE_POLICY ); ?>">
 			<h2><?php esc_html_e( 'Authorization policy', 'mcp-adapter' ); ?></h2>
-			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Access credentials renew automatically. These defaults affect new or rotated credentials; existing authorization deadlines do not change. A developer policy filter may impose a different effective lifetime.', 'mcp-adapter' ); ?></p>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Set how long a newly issued or rotated access token works. This site-wide default does not change tokens already issued; open a connection to see its actual token expiry. Renewal and the optional reauthorization deadline are separate controls. A developer policy filter may impose a different effective lifetime.', 'mcp-adapter' ); ?></p>
 			<?php self::render_policy_notice(); ?>
-			<p><label><?php esc_html_e( 'Access credential lifetime', 'mcp-adapter' ); ?><br><input type="number" list="mcp-access-lifetime-presets" min="300" max="7776000" name="access_ttl_seconds" value="<?php echo esc_attr( (string) $policy['access_ttl_seconds'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Seconds. Common choices: 1 hour, 24 hours, or 7 days; enter a custom value from 5 minutes to 90 days.', 'mcp-adapter' ); ?></span></p>
-			<datalist id="mcp-access-lifetime-presets"><option value="3600" label="<?php esc_attr_e( '1 hour', 'mcp-adapter' ); ?>"></option><option value="86400" label="<?php esc_attr_e( '24 hours', 'mcp-adapter' ); ?>"></option><option value="604800" label="<?php esc_attr_e( '7 days', 'mcp-adapter' ); ?>"></option></datalist>
-			<p><label><?php esc_html_e( 'Renew automatically until (seconds)', 'mcp-adapter' ); ?><br><input type="number" list="mcp-refresh-timeout-presets" min="3600" max="63072000" name="refresh_token_timeout_seconds" value="<?php echo esc_attr( (string) $policy['refresh_token_timeout_seconds'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Enter seconds: this is the time without a successful renewal before the refresh credential expires. Common choices: 30, 90, or 365 days.', 'mcp-adapter' ); ?></span></p>
-			<datalist id="mcp-refresh-timeout-presets"><option value="2592000" label="<?php esc_attr_e( '30 days', 'mcp-adapter' ); ?>"></option><option value="7776000" label="<?php esc_attr_e( '90 days', 'mcp-adapter' ); ?>"></option><option value="31536000" label="<?php esc_attr_e( '365 days', 'mcp-adapter' ); ?>"></option></datalist>
+			<?php self::render_duration_input( 'access_ttl', $policy['access_ttl_seconds'], __( 'Access token lifetime', 'mcp-adapter' ), PolicyStore::MIN_ACCESS_TTL, PolicyStore::MAX_ACCESS_TTL ); ?>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Choose hours or days for ordinary use. Choose Custom seconds only when you need an exact value. The supported range is 5 minutes to 90 days.', 'mcp-adapter' ); ?></p>
+			<?php self::render_duration_input( 'refresh_token_timeout', $policy['refresh_token_timeout_seconds'], __( 'Renew automatically for', 'mcp-adapter' ), PolicyStore::MIN_REFRESH_TIMEOUT, PolicyStore::MAX_REFRESH_TIMEOUT ); ?>
+			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'This is how long the refresh credential remains usable without a successful renewal. Keep it at least five minutes longer than the access token lifetime. For a 90-day access token, choose more than 90 days here.', 'mcp-adapter' ); ?></p>
 			<p><label><?php esc_html_e( 'Ask me to authorize again after days (0 means never)', 'mcp-adapter' ); ?><br><input type="number" min="0" max="730" name="authorization_deadline_days" value="<?php echo esc_attr( (string) $policy['authorization_deadline_days'] ); ?>"></label><br><span class="wp-mcp-adapter-hint"><?php esc_html_e( 'This is an optional fixed deadline for a new authorization, not a rolling renewal window. Use 7, 30, 90, or another whole number from 1 to 730.', 'mcp-adapter' ); ?></span></p>
 			<p><button type="submit" class="button button-primary"><?php esc_html_e( 'Save authorization policy', 'mcp-adapter' ); ?></button></p>
 		</form>
@@ -429,16 +429,18 @@ final class ConnectedBridgesTab {
 	}
 
 	private static function save_renewal_policy(): void {
-		$fields = array( 'access_ttl_seconds', 'refresh_token_timeout_seconds', 'authorization_deadline_days' );
-		$values = array();
-		foreach ( $fields as $field ) {
-			$raw = isset( $_POST[ $field ] ) ? sanitize_text_field( wp_unslash( (string) $_POST[ $field ] ) ) : '';
-			if ( ! ctype_digit( $raw ) ) {
-				self::$policy_notice = 'invalid';
-				return;
-			}
-			$values[ $field ] = (int) $raw;
+		$access_ttl = self::posted_duration_seconds( 'access_ttl', 'access_ttl_seconds', PolicyStore::MAX_ACCESS_TTL );
+		$refresh_timeout = self::posted_duration_seconds( 'refresh_token_timeout', 'refresh_token_timeout_seconds', PolicyStore::MAX_REFRESH_TIMEOUT );
+		$deadline_raw = self::posted_string( 'authorization_deadline_days' );
+		if ( null === $access_ttl || null === $refresh_timeout || null === $deadline_raw || ! ctype_digit( $deadline_raw ) ) {
+			self::$policy_notice = 'invalid';
+			return;
 		}
+		$values = array(
+			'access_ttl_seconds' => $access_ttl,
+			'refresh_token_timeout_seconds' => $refresh_timeout,
+			'authorization_deadline_days' => (int) $deadline_raw,
+		);
 		if (
 			$values['access_ttl_seconds'] < PolicyStore::MIN_ACCESS_TTL || $values['access_ttl_seconds'] > PolicyStore::MAX_ACCESS_TTL ||
 			$values['refresh_token_timeout_seconds'] < PolicyStore::MIN_REFRESH_TIMEOUT || $values['refresh_token_timeout_seconds'] > PolicyStore::MAX_REFRESH_TIMEOUT ||
@@ -454,6 +456,109 @@ final class ConnectedBridgesTab {
 			return;
 		}
 		self::$policy_notice = 'storage_failure';
+	}
+
+	/** Render a human-scale duration control while retaining an exact-seconds option. */
+	private static function render_duration_input( string $name, int $seconds, string $label, int $min_seconds, int $max_seconds ): void {
+		$duration = self::duration_value_and_unit( $seconds );
+		?>
+		<p>
+			<label for="<?php echo esc_attr( $name . '_value' ); ?>"><?php echo esc_html( $label ); ?></label><br>
+			<input id="<?php echo esc_attr( $name . '_value' ); ?>" type="number" min="1" name="<?php echo esc_attr( $name . '_value' ); ?>" value="<?php echo esc_attr( (string) $duration['value'] ); ?>">
+			<label class="screen-reader-text" for="<?php echo esc_attr( $name . '_unit' ); ?>"><?php echo esc_html( sprintf( __( '%s unit', 'mcp-adapter' ), $label ) ); ?></label>
+			<select id="<?php echo esc_attr( $name . '_unit' ); ?>" name="<?php echo esc_attr( $name . '_unit' ); ?>">
+				<option value="hours"<?php selected( 'hours', $duration['unit'] ); ?>><?php esc_html_e( 'hours', 'mcp-adapter' ); ?></option>
+				<option value="days"<?php selected( 'days', $duration['unit'] ); ?>><?php esc_html_e( 'days', 'mcp-adapter' ); ?></option>
+				<option value="seconds"<?php selected( 'seconds', $duration['unit'] ); ?>><?php esc_html_e( 'Custom seconds', 'mcp-adapter' ); ?></option>
+			</select>
+			<span class="wp-mcp-adapter-hint"><?php echo esc_html( sprintf( __( 'Allowed range: %1$s to %2$s.', 'mcp-adapter' ), self::human_duration( $min_seconds ), self::human_duration( $max_seconds ) ) ); ?></span>
+		</p>
+		<?php
+	}
+
+	/**
+	 * Select the clearest exact representation of a stored duration.
+	 *
+	 * @return array{value:int,unit:string}
+	 */
+	private static function duration_value_and_unit( int $seconds ): array {
+		if ( 0 === $seconds % DAY_IN_SECONDS ) {
+			return array( 'value' => (int) ( $seconds / DAY_IN_SECONDS ), 'unit' => 'days' );
+		}
+		if ( 0 === $seconds % HOUR_IN_SECONDS ) {
+			return array( 'value' => (int) ( $seconds / HOUR_IN_SECONDS ), 'unit' => 'hours' );
+		}
+		return array( 'value' => $seconds, 'unit' => 'seconds' );
+	}
+
+	/** Format the fixed policy bounds in the same human scale shown by the form. */
+	private static function human_duration( int $seconds ): string {
+		if ( 0 === $seconds % DAY_IN_SECONDS ) {
+			$days = (int) ( $seconds / DAY_IN_SECONDS );
+			return sprintf( _n( '%d day', '%d days', $days, 'mcp-adapter' ), $days );
+		}
+		if ( 0 === $seconds % HOUR_IN_SECONDS ) {
+			$hours = (int) ( $seconds / HOUR_IN_SECONDS );
+			return sprintf( _n( '%d hour', '%d hours', $hours, 'mcp-adapter' ), $hours );
+		}
+		$minutes = (int) ( $seconds / 60 );
+		return sprintf( _n( '%d minute', '%d minutes', $minutes, 'mcp-adapter' ), $minutes );
+	}
+
+	/**
+	 * Read a duration control, accepting the former raw-seconds POST fields for
+	 * compatibility with existing integrations and saved browser form state.
+	 */
+	private static function posted_duration_seconds( string $name, string $legacy_field, int $max_seconds ): ?int {
+		$value_field = $name . '_value';
+		$unit_field = $name . '_unit';
+		if ( isset( $_POST[ $value_field ], $_POST[ $unit_field ] ) ) {
+			$value = self::posted_string( $value_field );
+			$unit = self::posted_string( $unit_field );
+			if ( null === $value || null === $unit ) {
+				return null;
+			}
+			$unit = sanitize_key( $unit );
+			if ( ! ctype_digit( $value ) || ! in_array( $unit, array( 'seconds', 'hours', 'days' ), true ) ) {
+				return null;
+			}
+			$multiplier = 'days' === $unit ? DAY_IN_SECONDS : ( 'hours' === $unit ? HOUR_IN_SECONDS : 1 );
+			return self::bounded_duration_seconds( $value, $multiplier, $max_seconds );
+		}
+
+		$legacy = self::posted_string( $legacy_field );
+		if ( null === $legacy ) {
+			return null;
+		}
+		return self::bounded_duration_seconds( $legacy, 1, $max_seconds );
+	}
+
+	/** Read one scalar POST field without coercing malformed array input. */
+	private static function posted_string( string $field ): ?string {
+		if ( ! isset( $_POST[ $field ] ) ) {
+			return '';
+		}
+		$value = $_POST[ $field ];
+		if ( ! is_string( $value ) ) {
+			return null;
+		}
+		return sanitize_text_field( wp_unslash( $value ) );
+	}
+
+	/** Convert a validated decimal duration only after it is proven to fit the policy limit. */
+	private static function bounded_duration_seconds( string $value, int $multiplier, int $max_seconds ): ?int {
+		if ( ! ctype_digit( $value ) ) {
+			return null;
+		}
+		$value = ltrim( $value, '0' );
+		if ( '' === $value ) {
+			return null;
+		}
+		$limit = (string) intdiv( $max_seconds, $multiplier );
+		if ( strlen( $value ) > strlen( $limit ) || ( strlen( $value ) === strlen( $limit ) && strcmp( $value, $limit ) > 0 ) ) {
+			return null;
+		}
+		return (int) $value * $multiplier;
 	}
 
 	/** Render non-secret policy save feedback while retaining the saved values on failure. */
