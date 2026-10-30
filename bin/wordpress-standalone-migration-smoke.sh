@@ -417,7 +417,7 @@ done
 if [[ "${TABLES_ONLY:-0}" == "1" ]]; then
 	# shellcheck disable=SC2016
 	wp_cli eval --allow-root '
-	if ( ! ( new \WickedEvolutions\Mycelium\Core\SiblingGuard() )->should_register() ) { WP_CLI::error( "Mycelium did not resume after sibling deactivation." ); }
+	if ( ! function_exists( "wp_get_ability" ) || ! wp_get_ability( "mcp-adapter/get-started" ) ) { WP_CLI::error( "Mycelium did not resume its owned MCP ability after sibling deactivation." ); }
 	if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) { WP_CLI::error( "Mycelium did not run the expected additive OAuth migration." ); }
 	$knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
 	$document = is_array( $knowledge ) ? \WickedEvolutions\AbilitiesForAI\Knowledge\Document::find( (int) $knowledge["document_id"] ) : null;
@@ -429,7 +429,7 @@ else
 	wp_cli eval --allow-root '
 	$record = json_decode( (string) file_get_contents( "/evidence/credential.json" ), true );
 	if ( ! is_array( $record ) ) { WP_CLI::error( "Missing private migration credential record." ); }
-	if ( ! ( new \WickedEvolutions\Mycelium\Core\SiblingGuard() )->should_register() ) { WP_CLI::error( "Mycelium did not resume after sibling deactivation." ); }
+	if ( ! function_exists( "wp_get_ability" ) || ! wp_get_ability( "mcp-adapter/get-started" ) ) { WP_CLI::error( "Mycelium did not resume its owned MCP ability after sibling deactivation." ); }
 	if ( "1.3.0" !== get_option( "abilities_oauth_db_version" ) ) { WP_CLI::error( "Mycelium did not run its expected OAuth additive migration after sibling deactivation." ); }
 	$knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
 	$document = is_array( $knowledge ) ? \WickedEvolutions\AbilitiesForAI\Knowledge\Document::find( (int) $knowledge["document_id"] ) : null;
