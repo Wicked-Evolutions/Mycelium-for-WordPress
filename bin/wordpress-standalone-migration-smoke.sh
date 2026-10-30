@@ -160,7 +160,7 @@ EOF
 # the essential InitializeResult fields and no JSON-RPC error.
 cat > "${WORK}/mcp-assertions.php" <<'PHP'
 <?php
-function mycelium_migration_initialize_error( $response, string $expected_id, string $phase ): ?string {
+function mycelium_migration_initialize_error( $response, string|int $expected_id, string $phase ): ?string {
 	if ( is_wp_error( $response ) ) {
 		return $phase . ': HTTP request failed: ' . $response->get_error_message();
 	}
@@ -184,7 +184,7 @@ function mycelium_migration_initialize_error( $response, string $expected_id, st
 	}
 	return null;
 }
-function mycelium_migration_assert_initialize( $response, string $expected_id, string $phase ): void {
+function mycelium_migration_assert_initialize( $response, string|int $expected_id, string $phase ): void {
 	$error = mycelium_migration_initialize_error( $response, $expected_id, $phase );
 	if ( null !== $error ) {
 		WP_CLI::error( $error );
@@ -192,16 +192,24 @@ function mycelium_migration_assert_initialize( $response, string $expected_id, s
 }
 function mycelium_migration_assertion_self_test(): void {
 	$valid = array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array(
-		'jsonrpc' => '2.0', 'id' => 'self-test', 'result' => array( 'protocolVersion' => '2025-11-25', 'capabilities' => array(), 'serverInfo' => array( 'name' => 'test', 'version' => '1.0' ) ),
+		'jsonrpc' => '2.0', 'id' => 101, 'result' => array( 'protocolVersion' => '2025-11-25', 'capabilities' => array(), 'serverInfo' => array( 'name' => 'test', 'version' => '1.0' ) ),
 	) ) );
-	if ( null !== mycelium_migration_initialize_error( $valid, 'self-test', 'valid self-test' ) ) {
-		WP_CLI::error( 'MCP response validator rejected a valid InitializeResult.' );
+	if ( null !== mycelium_migration_initialize_error( $valid, 101, 'valid numeric self-test' ) ) {
+		WP_CLI::error( 'MCP response validator rejected a valid numeric InitializeResult.' );
 	}
+	$mismatched_integer = array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array(
+		'jsonrpc' => '2.0', 'id' => 102, 'result' => array( 'protocolVersion' => '2025-11-25', 'capabilities' => array(), 'serverInfo' => array( 'name' => 'test', 'version' => '1.0' ) ),
+	) ) );
+	$stringified_integer = array( 'response' => array( 'code' => 200 ), 'body' => wp_json_encode( array(
+		'jsonrpc' => '2.0', 'id' => '101', 'result' => array( 'protocolVersion' => '2025-11-25', 'capabilities' => array(), 'serverInfo' => array( 'name' => 'test', 'version' => '1.0' ) ),
+	) ) );
 	$error = array( 'response' => array( 'code' => 200 ), 'body' => '{"jsonrpc":"2.0","id":"self-test","error":{"code":-32603,"message":"failure"}}' );
 	$malformed = array( 'response' => array( 'code' => 200 ), 'body' => '<html>not MCP</html>' );
-	if ( null === mycelium_migration_initialize_error( $error, 'self-test', 'error self-test' )
+	if ( null === mycelium_migration_initialize_error( $mismatched_integer, 101, 'mismatched integer self-test' )
+		|| null === mycelium_migration_initialize_error( $stringified_integer, 101, 'stringified integer self-test' )
+		|| null === mycelium_migration_initialize_error( $error, 'self-test', 'error self-test' )
 		|| null === mycelium_migration_initialize_error( $malformed, 'self-test', 'malformed self-test' ) ) {
-		WP_CLI::error( 'MCP response validator accepted an HTTP-200 error or malformed response.' );
+		WP_CLI::error( 'MCP response validator accepted a mismatched ID, HTTP-200 error, or malformed response.' );
 	}
 }
 PHP
@@ -347,11 +355,11 @@ if ( is_wp_error( $exchange ) || 200 !== wp_remote_retrieve_response_code( $exch
 }
 $mcp = wp_remote_post( $resource, array( "timeout" => 20, "headers" => array(
 	"Authorization" => "Bearer " . $tokens["access_token"], "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream",
-), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => "before-swap", "method" => "initialize", "params" => array(
+), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => 101, "method" => "initialize", "params" => array(
 	"protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ),
 ) ) ) ) );
 	require "/evidence/mcp-assertions.php";
-	mycelium_migration_assert_initialize( $mcp, "before-swap", "Standalone bearer token" );
+	mycelium_migration_assert_initialize( $mcp, 101, "Standalone bearer token" );
 global $wpdb;
 $knowledge = json_decode( (string) file_get_contents( "/evidence/knowledge-state.json" ), true );
 if ( ! is_array( $knowledge ) ) { WP_CLI::error( "Missing private Knowledge continuity record." ); }
@@ -437,15 +445,15 @@ else
 	global $wpdb;
 	$client_row = $wpdb->get_var( $wpdb->prepare( "SELECT client_id FROM `{$wpdb->prefix}kl_oauth_clients` WHERE client_id = %s", $record["client_id"] ) );
 	if ( $client_row !== $record["client_id"] ) { WP_CLI::error( "Standalone OAuth client row did not survive sibling deactivation." ); }
-	$initialize = static function( string $token, string $id ) use ( $record ) {
+	$initialize = static function( string $token, int $id ) use ( $record ) {
 		return wp_remote_post( $record["resource"], array( "timeout" => 20, "headers" => array( "Authorization" => "Bearer " . $token, "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream" ), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => $id, "method" => "initialize", "params" => array( "protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ) ) ) ) ) );
 	};
 	require "/evidence/mcp-assertions.php";
-	mycelium_migration_assert_initialize( $initialize( $record["access_token"], "same-grant-after-deactivation" ), "same-grant-after-deactivation", "Same standalone bearer after sibling deactivation" );
+	mycelium_migration_assert_initialize( $initialize( $record["access_token"], 201 ), 201, "Same standalone bearer after sibling deactivation" );
 	$refresh = wp_remote_post( $record["token_endpoint"], array( "timeout" => 20, "body" => array( "grant_type" => "refresh_token", "refresh_token" => $record["refresh_token"], "client_id" => $record["client_id"] ) ) );
 	$rotated = json_decode( wp_remote_retrieve_body( $refresh ), true );
 	if ( is_wp_error( $refresh ) || 200 !== wp_remote_retrieve_response_code( $refresh ) || empty( $rotated["access_token"] ) || empty( $rotated["refresh_token"] ) || hash_equals( $record["access_token"], (string) $rotated["access_token"] ) || hash_equals( $record["refresh_token"], (string) $rotated["refresh_token"] ) ) { WP_CLI::error( "Standard refresh after sibling deactivation failed." ); }
-	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], "rotated-after-deactivation" ), "rotated-after-deactivation", "Rotated same-grant bearer after sibling deactivation" );
+	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], 202 ), 202, "Rotated same-grant bearer after sibling deactivation" );
 	$record["post_deactivation_access_token"] = (string) $rotated["access_token"];
 	$record["post_deactivation_refresh_token"] = (string) $rotated["refresh_token"];
 	file_put_contents( "/evidence/credential.json", wp_json_encode( $record, JSON_UNESCAPED_SLASHES ), LOCK_EX );
@@ -493,7 +501,7 @@ if ( ! $document || "Standalone migration sentinel" !== $document->title || get_
 global $wpdb;
 $client_row = $wpdb->get_var( $wpdb->prepare( "SELECT client_id FROM `{$wpdb->prefix}kl_oauth_clients` WHERE client_id = %s", $record["client_id"] ) );
 if ( $client_row !== $record["client_id"] ) { WP_CLI::error( "Standalone OAuth client row did not survive the switch." ); }
-	$initialize = static function( string $token, string $id ) use ( $record ) {
+	$initialize = static function( string $token, int $id ) use ( $record ) {
 	return wp_remote_post( $record["resource"], array( "timeout" => 20, "headers" => array(
 		"Authorization" => "Bearer " . $token, "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream",
 	), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => $id, "method" => "initialize", "params" => array(
@@ -501,7 +509,7 @@ if ( $client_row !== $record["client_id"] ) { WP_CLI::error( "Standalone OAuth c
 	) ) ) ) );
 };
 	require "/evidence/mcp-assertions.php";
-	mycelium_migration_assert_initialize( $initialize( $record["post_deactivation_access_token"], "same-grant-after-uninstall" ), "same-grant-after-uninstall", "Same standalone bearer after uninstallation" );
+	mycelium_migration_assert_initialize( $initialize( $record["post_deactivation_access_token"], 301 ), 301, "Same standalone bearer after uninstallation" );
 $refresh = wp_remote_post( $record["token_endpoint"], array( "timeout" => 20, "body" => array(
 		"grant_type" => "refresh_token", "refresh_token" => $record["post_deactivation_refresh_token"], "client_id" => $record["client_id"],
 ) ) );
@@ -510,7 +518,7 @@ $rotated = json_decode( wp_remote_retrieve_body( $refresh ), true );
 		|| hash_equals( $record["post_deactivation_access_token"], (string) $rotated["access_token"] ) || hash_equals( $record["post_deactivation_refresh_token"], (string) $rotated["refresh_token"] ) ) {
 		WP_CLI::error( "Standard refresh after standalone uninstallation failed." );
 }
-	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], "rotated-after-uninstall" ), "rotated-after-uninstall", "Rotated same-grant bearer after uninstallation" );
+	mycelium_migration_assert_initialize( $initialize( (string) $rotated["access_token"], 302 ), 302, "Rotated same-grant bearer after uninstallation" );
 $codes_now = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$wpdb->prefix}kl_oauth_codes`" );
 if ( $codes_now !== (int) $record["oauth_counts"]["kl_oauth_codes"] ) { WP_CLI::error( "Unexpected OAuth authorization-code issuance after switch." ); }
 '
@@ -539,11 +547,11 @@ else
 $record = json_decode( (string) file_get_contents( "/evidence/credential.json" ), true );
 $response = wp_remote_post( $record["resource"], array( "timeout" => 20, "headers" => array(
 	"Authorization" => "Bearer " . $record["access_token"], "Content-Type" => "application/json", "Accept" => "application/json, text/event-stream",
-), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => "rollback-same-grant", "method" => "initialize", "params" => array(
+), "body" => wp_json_encode( array( "jsonrpc" => "2.0", "id" => 401, "method" => "initialize", "params" => array(
 	"protocolVersion" => "2025-11-25", "capabilities" => new stdClass(), "clientInfo" => array( "name" => "migration-smoke", "version" => "1.0" ),
 ) ) ) ) );
 require "/evidence/mcp-assertions.php";
-mycelium_migration_assert_initialize( $response, "rollback-same-grant", "Rollback original standalone bearer" );
+mycelium_migration_assert_initialize( $response, 401, "Rollback original standalone bearer" );
 '
 checkpoint 8 "database and exact standalone packages restored the pre-switch bearer path"
 fi
