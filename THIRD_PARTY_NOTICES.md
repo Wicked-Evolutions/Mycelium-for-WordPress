@@ -3,7 +3,7 @@
 Mycelium includes compiled frontend code from the production packages listed below.
 This file is generated from `kl-admin/pnpm-lock.yaml`; do not edit it manually.
 
-## @babel/helper-string-parser@7.29.7 (MIT), @babel/helper-validator-identifier@7.29.7 (MIT), @babel/types@7.29.7 (MIT)
+## @babel/helper-string-parser@7.29.11 (MIT), @babel/helper-validator-identifier@7.29.7 (MIT), @babel/types@7.29.11 (MIT)
 
 ```text
 MIT License
@@ -30,7 +30,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## @babel/parser@7.29.7 (MIT)
+## @babel/parser@7.29.12 (MIT)
 
 ```text
 Copyright (C) 2012-2014 by various contributors (see AUTHORS)
@@ -192,7 +192,7 @@ MIT License
     SOFTWARE
 ```
 
-## @vue/compiler-core@3.5.39 (MIT), @vue/compiler-dom@3.5.39 (MIT), @vue/compiler-sfc@3.5.39 (MIT), @vue/compiler-ssr@3.5.39 (MIT), @vue/reactivity@3.5.39 (MIT), @vue/runtime-core@3.5.39 (MIT), @vue/runtime-dom@3.5.39 (MIT), @vue/server-renderer@3.5.39 (MIT), @vue/shared@3.5.39 (MIT), vue@3.5.39 (MIT)
+## @vue/compiler-core@3.5.44 (MIT), @vue/compiler-dom@3.5.44 (MIT), @vue/compiler-sfc@3.5.44 (MIT), @vue/compiler-ssr@3.5.44 (MIT), @vue/reactivity@3.5.44 (MIT), @vue/runtime-core@3.5.44 (MIT), @vue/runtime-dom@3.5.44 (MIT), @vue/server-renderer@3.5.44 (MIT), @vue/shared@3.5.44 (MIT), vue@3.5.44 (MIT)
 
 ```text
 The MIT License (MIT)
@@ -504,7 +504,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## nanoid@3.3.19 (MIT)
+## nanoid@3.3.20 (MIT)
 
 ```text
 The MIT License (MIT)
@@ -610,7 +610,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## postcss@8.5.28 (MIT)
+## postcss@8.5.32 (MIT)
 
 ```text
 The MIT License (MIT)
@@ -635,7 +635,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-## source-map-js@1.2.1 (BSD-3-Clause)
+## source-map-js@1.2.2 (BSD-3-Clause)
 
 ```text
 Copyright (c) 2009-2011, Mozilla Foundation and contributors
