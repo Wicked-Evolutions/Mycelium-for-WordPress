@@ -10,6 +10,20 @@ is pre-release (0.x) and versions are not yet tagged.
 
 ## [Unreleased]
 
+## [0.2.0] — Proposed, unpublished
+
+- Makes authorization lifetime controls easier to set and clarifies where to
+  inspect a connection's actual issued expiry.
+- Updates the admin dependency set and generated assets to remediate audited
+  frontend dependency findings.
+- Provides safer standalone-plugin migration guidance: back up first, verify the
+  switched site before uninstalling, and use rollback/investigation if
+  verification fails.
+- **Known limitation:** the same original OAuth grant has not yet been verified
+  through a standalone-plugin-to-Mycelium migration. Do not rely on an
+  unconditional token-survival or reauthorization-free promise; follow the
+  backup and rollback guidance tracked in [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120).
+
 ### Admin foundation — 0.2.0-dev.7 founder test build
 
 - Added shared top navigation and isolated unrelated WordPress notices on

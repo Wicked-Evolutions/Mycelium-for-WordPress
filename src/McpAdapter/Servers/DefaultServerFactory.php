@@ -89,7 +89,7 @@ class DefaultServerFactory {
 			'server_route'           => 'abilities-mcp-adapter-default-server',
 			'server_name'            => 'MCP Adapter Default Server',
 			'server_description'     => '{"server":"abilities-mcp","boot_sequence":{"first_tool":"mcp-adapter/get-started","then":"follow next_action in response"}}',
-			'server_version'         => defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : '0.2.0-dev.6',
+			'server_version'         => defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : '0.2.0',
 			'mcp_transports'         => array( HttpTransport::class ),
 			'error_handler'          => ErrorLogMcpErrorHandler::class,
 			'observability_handler'  => NullMcpObservabilityHandler::class,
