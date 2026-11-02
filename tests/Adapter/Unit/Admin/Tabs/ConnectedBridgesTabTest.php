@@ -253,17 +253,148 @@ class ConnectedBridgesTabTest extends TestCase {
 		$_POST = array(
 			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
 			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
-			'access_ttl_seconds' => '600',
-			'refresh_token_timeout_seconds' => '7200',
+			'access_ttl_value' => '1',
+			'access_ttl_unit' => 'hours',
+			'refresh_token_timeout_value' => '2',
+			'refresh_token_timeout_unit' => 'hours',
 			'authorization_deadline_days' => '30',
 		);
 
 		ConnectedBridgesTab::handle_action();
 		$this->assertSame(
-			array( 'access_ttl_seconds' => 600, 'refresh_token_timeout_seconds' => 7200, 'authorization_deadline_days' => 30 ),
+			array( 'access_ttl_seconds' => 3600, 'refresh_token_timeout_seconds' => 7200, 'authorization_deadline_days' => 30 ),
 			$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]
 		);
 		$this->assertStringContainsString( 'Authorization policy saved.', $this->capture_render() );
+	}
+
+	public function test_handle_action_saves_a_ninety_day_access_policy_from_day_controls(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_value' => '90',
+			'access_ttl_unit' => 'days',
+			'refresh_token_timeout_value' => '365',
+			'refresh_token_timeout_unit' => 'days',
+			'authorization_deadline_days' => '0',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertSame(
+			array( 'access_ttl_seconds' => 7776000, 'refresh_token_timeout_seconds' => 31536000, 'authorization_deadline_days' => 0 ),
+			$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]
+		);
+		$this->assertStringContainsString( 'Authorization policy saved.', $this->capture_render() );
+	}
+
+	public function test_policy_duration_controls_round_trip_exact_custom_seconds(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_value' => '601',
+			'access_ttl_unit' => 'seconds',
+			'refresh_token_timeout_value' => '7201',
+			'refresh_token_timeout_unit' => 'seconds',
+			'authorization_deadline_days' => '0',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertSame(
+			array( 'access_ttl_seconds' => 601, 'refresh_token_timeout_seconds' => 7201, 'authorization_deadline_days' => 0 ),
+			$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ]
+		);
+		$html = $this->capture_render();
+		$this->assertStringContainsString( 'name="access_ttl_value" value="601"', $html );
+		$this->assertStringContainsString( 'name="refresh_token_timeout_value" value="7201"', $html );
+		$this->assertSame( 2, substr_count( $html, 'value="seconds" selected' ) );
+	}
+
+	public function test_policy_duration_controls_render_whole_days_for_common_durations(): void {
+		$GLOBALS['wp_test_options'][ PolicyStore::OPTION_RENEWAL_POLICY ] = array( 'access_ttl_seconds' => 7776000, 'refresh_token_timeout_seconds' => 31536000, 'authorization_deadline_days' => 0 );
+
+		$html = $this->capture_render();
+		$this->assertStringContainsString( 'name="access_ttl_value" value="90"', $html );
+		$this->assertStringContainsString( 'name="refresh_token_timeout_value" value="365"', $html );
+		$this->assertSame( 2, substr_count( $html, 'value="days" selected' ) );
+		$this->assertStringContainsString( 'for="access_ttl_unit"', $html );
+		$this->assertStringContainsString( 'id="refresh_token_timeout_unit"', $html );
+		$this->assertStringContainsString( 'does not change tokens already issued', $html );
+		$this->assertStringContainsString( 'actual token expiry', $html );
+	}
+
+	public function test_policy_save_requires_capability_and_nonce(): void {
+		$GLOBALS['wp_test_caps'] = array();
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_value' => '90',
+			'access_ttl_unit' => 'days',
+			'refresh_token_timeout_value' => '365',
+			'refresh_token_timeout_unit' => 'days',
+			'authorization_deadline_days' => '0',
+		);
+		ConnectedBridgesTab::handle_action();
+		$this->assertArrayNotHasKey( PolicyStore::OPTION_RENEWAL_POLICY, $GLOBALS['wp_test_options'] );
+
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$_POST[ ConnectedBridgesTab::NONCE_FIELD ] = 'wrong-nonce';
+		ConnectedBridgesTab::handle_action();
+		$this->assertArrayNotHasKey( PolicyStore::OPTION_RENEWAL_POLICY, $GLOBALS['wp_test_options'] );
+	}
+
+	public function test_policy_save_rejects_an_oversized_duration_before_numeric_conversion(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_value' => str_repeat( '9', 1000 ),
+			'access_ttl_unit' => 'days',
+			'refresh_token_timeout_value' => '365',
+			'refresh_token_timeout_unit' => 'days',
+			'authorization_deadline_days' => '0',
+		);
+
+		ConnectedBridgesTab::handle_action();
+		$this->assertArrayNotHasKey( PolicyStore::OPTION_RENEWAL_POLICY, $GLOBALS['wp_test_options'] );
+		$this->assertStringContainsString( 'The policy was not saved.', $this->capture_render() );
+	}
+
+	public function test_policy_save_rejects_array_valued_post_fields_without_casting(): void {
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true );
+		$valid = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_value' => '90',
+			'access_ttl_unit' => 'days',
+			'refresh_token_timeout_value' => '365',
+			'refresh_token_timeout_unit' => 'days',
+			'authorization_deadline_days' => '0',
+		);
+
+		foreach ( array( 'access_ttl_value', 'access_ttl_unit', 'refresh_token_timeout_value', 'refresh_token_timeout_unit', 'authorization_deadline_days' ) as $field ) {
+			$GLOBALS['wp_test_options'] = array();
+			$_POST = $valid;
+			$_POST[ $field ] = array( 'malformed' );
+			ConnectedBridgesTab::handle_action();
+			$this->assertArrayNotHasKey( PolicyStore::OPTION_RENEWAL_POLICY, $GLOBALS['wp_test_options'], $field . ' must fail closed.' );
+		}
+
+		$legacy = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_POLICY,
+			ConnectedBridgesTab::NONCE_FIELD => 'test-nonce',
+			'access_ttl_seconds' => '7776000',
+			'refresh_token_timeout_seconds' => '31536000',
+			'authorization_deadline_days' => '0',
+		);
+		foreach ( array( 'access_ttl_seconds', 'refresh_token_timeout_seconds' ) as $field ) {
+			$GLOBALS['wp_test_options'] = array();
+			$_POST = $legacy;
+			$_POST[ $field ] = array( 'malformed' );
+			ConnectedBridgesTab::handle_action();
+			$this->assertArrayNotHasKey( PolicyStore::OPTION_RENEWAL_POLICY, $GLOBALS['wp_test_options'], $field . ' must fail closed.' );
+		}
 	}
 
 	public function test_handle_action_rejects_invalid_policy_without_replacing_saved_values(): void {

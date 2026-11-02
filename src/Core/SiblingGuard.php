@@ -16,9 +16,9 @@
  *   - Abilities for Fluent Plugins  FLUENT_ABILITIES_VERSION
  *   - Abilities MCP Adapter       ABILITIES_MCP_ADAPTER_VERSION
  *
- * This is deliberately a small class + notice, not a subsystem. Bridge auth
- * flows are unchanged by design — the preserved OAuth contracts mean existing
- * tokens keep working after the swap.
+ * This is deliberately a small class + notice, not a subsystem. Bridge
+ * authentication flows are outside this guard; operators must verify abilities
+ * and connections before uninstalling a standalone plugin.
  *
  * @package WickedEvolutions\Mycelium\Core
  */
@@ -114,9 +114,11 @@ class SiblingGuard {
 		return sprintf(
 			/* translators: %s: comma-separated list of active sibling plugin names. */
 			'Mycelium has paused its ability registration because %s is still active. '
-			. 'Mycelium consolidates that plugin, so running both would register the same '
-			. 'abilities twice. Deactivate and uninstall it, then Mycelium activates '
-			. 'automatically — your existing bridge connections and tokens keep working.',
+			. 'These plugins are now part of Mycelium, so running both would register the same '
+			. 'abilities twice. Back up your site, deactivate the listed plugins, then verify '
+			. "Mycelium's abilities and connections. If verification succeeds, uninstall the "
+			. 'listed plugins. If verification fails, restore your previous setup or backup and '
+			. 'investigate.',
 			$list
 		);
 	}

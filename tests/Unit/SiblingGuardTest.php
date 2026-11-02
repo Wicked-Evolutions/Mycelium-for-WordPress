@@ -93,7 +93,15 @@ class SiblingGuardTest extends TestCase {
 		$this->assertTrue( $guard->has_active_sibling() );
 		$this->assertFalse( $guard->should_register() );
 		$this->assertSame( array( 'Abilities MCP Adapter' ), $guard->active_siblings() );
-		$this->assertStringContainsString( 'Abilities MCP Adapter', $guard->notice_text() );
+
+		$text = $guard->notice_text();
+		$this->assertStringContainsString( 'Abilities MCP Adapter', $text );
+		$this->assertStringContainsString( 'Back up your site', $text );
+		$this->assertStringContainsString( 'deactivate the listed plugins', $text );
+		$this->assertStringContainsString( "verify Mycelium's abilities and connections", $text );
+		$this->assertStringContainsString( 'uninstall the listed plugins', $text );
+		$this->assertStringContainsString( 'restore your previous setup or backup and investigate', $text );
+		$this->assertStringNotContainsString( 'connections and tokens keep working', $text );
 	}
 
 	/**

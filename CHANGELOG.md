@@ -5,10 +5,28 @@ Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into
 one product; entries note the migration semantics a consumer of the alpha
 plugins must know.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/); this project
-is pre-release (0.x) and versions are not yet tagged.
+The format follows [Keep a Changelog](https://keepachangelog.com/). This first
+tagged 0.x release remains pre-stable.
 
 ## [Unreleased]
+
+## [0.2.0] — 2026-11-02
+
+- Makes authorization lifetime controls easier to set and clarifies where to
+  inspect a connection's actual issued expiry.
+- Updates the admin dependency set and generated assets to remediate audited
+  frontend dependency findings.
+- Provides safer standalone-plugin migration guidance: back up first, verify the
+  switched site before uninstalling, and use rollback/investigation if
+  verification fails.
+- **Migration evidence:** the exact standalone combination of Abilities for AI
+  1.9.5, Abilities for Fluent Plugins 1.2.0, and Abilities MCP Adapter 1.4.9
+  was switched to Mycelium 0.2.0 using the same original OAuth grant. Ordinary
+  renewal, Knowledge and OAuth continuity, uninstall-after-verification, and
+  rollback passed. This is not an unconditional token-survival or
+  reauthorization-free promise for every installation; follow the backup and
+  rollback guidance. Direct comparison of duplicate registrations and route
+  callback multiplicity remains tracked in [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120).
 
 ### Admin foundation — 0.2.0-dev.7 founder test build
 
