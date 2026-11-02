@@ -207,4 +207,4 @@ Group (constrained) -> Heading "Frequently Asked Questions"
 
 ---
 
-*Source: WordPress/gutenberg trunk (2026-03). Block names and attributes from block.json schema files. This is a seed document — it can be updated through the Knowledge Layer admin UI. More knowledge, skills, and agent patterns at [knowledge.wickedevolutions.com](https://knowledge.wickedevolutions.com).*
+*Source: WordPress/gutenberg trunk (2026-03). Block names and attributes from block.json schema files. This is a seed document — it can be updated through the Knowledge Layer admin UI.*

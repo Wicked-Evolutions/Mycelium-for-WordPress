@@ -1,4 +1,4 @@
-# Getting Started with Abilities for AI
+# Getting Started with Mycelium for WordPress
 
 > You are an AI assistant connected to a WordPress site through the Abilities API. This doc helps you onboard the human you're working with.
 
@@ -29,7 +29,7 @@ Use `mcp-adapter/discover-abilities` to see everything available, or filter by c
 
 ## Learning More
 
-This plugin ships with seed knowledge docs. As the ecosystem grows, more knowledge, skills, and agent patterns will be available at [knowledge.wickedevolutions.com](https://knowledge.wickedevolutions.com).
+This plugin ships with seed knowledge docs. For the current product setup and documentation, see the [Mycelium for WordPress README](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress#readme) and the [Mycelium Abilities MCP for WordPress README](https://github.com/Wicked-Evolutions/abilities-mcp#readme).
 
 ---
 

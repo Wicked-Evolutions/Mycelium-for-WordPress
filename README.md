@@ -1,71 +1,87 @@
-# Mycelium
+# Mycelium for WordPress
 
-Mycelium by Wicked Evolutions is the AI Operation Layer for WordPress: the second-generation consolidation of three shipped plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter — into one product. It exposes WordPress operations to AI clients through the WordPress Abilities API and the Model Context Protocol.
+Mycelium for WordPress is the AI Operation Layer for WordPress. It makes a WordPress site's registered abilities available to AI clients through the WordPress Abilities API and Model Context Protocol (MCP).
 
-For the current development baseline, active acceptance state, Studio continuation
-rules, and dispositions of dated plans, begin with [Current development state](docs/development/CURRENT_STATE.md).
+Use it with **Mycelium Abilities MCP for WordPress**, the local bridge that connects your AI client to your site. Mycelium controls what the site exposes; the bridge makes those abilities available to your AI client.
 
-## Switching from the standalone plugins
+Mycelium is a new product in private development and is being prepared for a public launch. Repository and release access are currently limited.
 
-Mycelium replaces three standalone plugins — Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter. It is its own release; you uninstall the old plugins rather than upgrade them in place.
+## What you can use it for
 
-If any of the three standalone plugins is still active when Mycelium runs, Mycelium pauses its own ability and category registration — running both would register the same ability names twice (a runtime registry collision). This pause is a clean no-op, never a fatal and never a partial registration, and Mycelium shows a persistent admin notice naming exactly which plugin(s) to deactivate.
+Use Mycelium to:
 
-To switch:
+- **Understand your site:** inspect content, media, taxonomies, revisions, site health and configuration.
+- **Work with content:** prepare and manage posts, pages, media and other supported content.
+- **Manage WordPress:** inspect and make authorized changes to users, plugins, themes, settings, scheduled tasks and files.
+- **Work across supported integrations:** use abilities for supported Fluent products and other plugins or themes when they are installed and active.
+- **Maintain reusable knowledge:** work with documents, agents and skills that provide context for ongoing AI-assisted work.
 
-1. Take a full database and plugin-files backup first. Keep a way to restore both before deleting a standalone plugin.
-2. Activate Mycelium. If a standalone sibling is still active, Mycelium stays paused and the admin notice tells you which plugin to deactivate.
-3. Deactivate the named standalone plugin(s), then make a fresh request and verify that Mycelium has resumed registration and that the bridge connection you rely on still works.
-4. Only after that verification, uninstall the named standalone plugin(s) — Abilities for AI, Abilities for Fluent Plugins, and/or Abilities MCP Adapter. If verification fails, restore the backup and keep the standalone installation in place while investigating.
+Available abilities depend on the site's configuration, the connected user's WordPress capabilities, Mycelium permissions and OAuth scopes.
 
-Mycelium preserves the standalone Knowledge Layer and OAuth table contracts by design. A disposable migration test has verified the exact combination of Abilities for AI 1.9.5, Abilities for Fluent Plugins 1.2.0, and Abilities MCP Adapter 1.4.9 switching to Mycelium 0.2.0: the same original OAuth grant, ordinary renewal, Knowledge and OAuth data, uninstall-after-verification, and backup rollback all worked. This is evidence for that tested combination, not a promise that every older installation or credential will survive. If a bridge connection does not work after the switch, investigate and restore the previous setup as needed; repeat authorization only when the server shows the old grant is unusable.
+Mycelium-managed agent runs can apply additional controls, including approvals, consent, budgets, transcripts and jobs.
 
-The disposable migration gate follows the same order: it verifies the resumed
-Mycelium installation while inactive sibling files are still present, then
-uninstalls and verifies again, and finally proves the backup rollback. Its MCP
-checks require a valid JSON-RPC `initialize` result, not merely an HTTP 200.
-A non-OAuth tables-only run is explicitly partial: every OAuth checkpoint is
-reported as skipped, never as passed.
+## Two parts of one solution
 
-Warnings for four inherited duplicate tool names recurred in the old standalone
-baseline, guard, and rollback phases; none were observed in the Mycelium-only
-phases. Direct comparison of duplicate registration attempts and REST route
-callback multiplicity was not completed; [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120)
-remains open for that unmeasured verification follow-up. This does not change the backup,
-verification, and rollback steps above.
+| Product | Runs where | What it does |
+| --- | --- | --- |
+| **Mycelium for WordPress** | Your WordPress site | Provides abilities, permissions, Knowledge and the site's OAuth/MCP interface. |
+| **[Mycelium Abilities MCP for WordPress](https://github.com/Wicked-Evolutions/abilities-mcp)** | Your AI-client environment | Connects the AI client to one or more WordPress sites and routes calls to their available abilities. |
 
-## `contracts/` — the preserved-contract harness
+The bridge does not add permissions. Direct MCP calls remain subject to WordPress capabilities, Mycelium permissions and OAuth scopes. Mycelium-managed agent runs can apply additional agent scope, approval and consent controls.
 
-`contracts/` is a do-not-break gate. Every future Mycelium build is machine-diffed against fixtures extracted from the three shipped plugins at their alpha versions (Abilities for AI v1.9.5, Abilities for Fluent Plugins v1.2.0, Abilities MCP Adapter v1.4.9). A contract item present in a fixture but missing or altered in a build is a FAIL; items a build *adds* are reported but never fail (growth is allowed, removal/rename is not).
+## Requirements
 
-- `contracts/fixtures/` — the eight preserved-contract fixtures (the do-not-break lists): ability slug inventories per plugin (`afa-abilities.json`, `afp-abilities.json`, `adapter-abilities.json`), the category registry, the adapter OAuth/MCP surface, compat global functions and class aliases, fired hooks and option keys, and the Knowledge Layer tables and routes.
-- `contracts/HARNESS-DESIGN.md` — the design the checks implement.
-- `contracts/bin/` — one runnable check per fixture plus a strict JSON Schema draft-2020-12 meta-validator, the static extraction scanner, and a runner. All are Python 3, stdlib only (no pip dependencies). Each check reads a *candidate snapshot* of the same shape as the fixtures, so the same check runs against a static extraction of a future build and against a runtime `discover-abilities` dump.
+- WordPress 6.9 or later
+- PHP 8.2 or later
 
-A check exits `0` on PASS and `1` on FAIL with a diff report naming exactly what is missing, changed, or added.
+## Install and connect
 
-## Running a check locally
+1. Download the installable Mycelium ZIP from this repository's [Releases](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/releases) page. Use the attached plugin ZIP rather than GitHub's automatically generated source archive.
+2. In WordPress, go to **Plugins → Add New → Upload Plugin**, upload the ZIP and activate it.
+3. Open **Mycelium** in WordPress Admin. Review the available abilities, permissions and data-protection settings.
+4. Follow the [Mycelium Abilities MCP for WordPress setup guide](https://github.com/Wicked-Evolutions/abilities-mcp) to connect your AI client. Use a WordPress account with the capabilities needed for your work.
+5. Complete the OAuth consent flow. To configure authorization duration, go to **Mycelium → AI Connections → Authorization policy**.
 
-Self-check the whole harness (every check, fixture-vs-fixture — all must PASS):
+### Choose how long access should last
 
-```
+The authorization policy belongs to your WordPress site. You can configure:
+
+- The access-token lifetime.
+- The automatic renewal window.
+- An optional fixed deadline for fresh authorization.
+
+Existing credentials retain their issued expiry information. Policy changes apply when credentials are issued or renewed.
+
+Access-token expiry alone does not require another browser authorization while a valid automatic renewal path remains.
+
+## Moving from older standalone plugins
+
+If you previously installed Abilities for AI, Abilities for Fluent Plugins or Abilities MCP Adapter, follow the separate [migration guide](MIGRATION.md). It covers backup, switching, verification and rollback.
+
+## Development and verification
+
+Compatibility contracts are maintained in `contracts/`. See the [contract guide](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/blob/main/contracts/README.md) for fixtures and targeted extraction checks.
+
+For a development checkout, the usual checks are:
+
+```sh
+vendor/bin/phpunit --testsuite Unit
+vendor/bin/phpunit -c phpunit-adapter.xml.dist
+
 python3 contracts/bin/run-all.py
+python3 contracts/tests/redgreen.py
+
+pnpm --dir kl-admin test
+pnpm --dir kl-admin notices:verify
+pnpm --dir kl-admin verify:build
+
+bin/build-plugin-zip.sh build/mycelium.zip
+bin/verify-plugin-zip.sh build/mycelium.zip
+bin/wordpress-package-smoke.sh build/mycelium.zip
 ```
 
-Run one check against a candidate snapshot (a static extraction or a runtime dump, same shape as the fixture):
+Build packages from a clean, committed source checkout. These commands create and verify a plugin ZIP; publication is a separate step.
 
-```
-python3 contracts/bin/check_abilities.py path/to/candidate.json --fixture contracts/fixtures/afa-abilities.json
-```
+## License
 
-Generate a candidate ability snapshot from a plugin source tree:
-
-```
-python3 contracts/bin/extract-registry.py --root path/to/build -o candidate-abilities.json
-```
-
-Run the full suite against a directory of candidate snapshots:
-
-```
-python3 contracts/bin/run-all.py --candidates path/to/snapshots
-```
+GPL-2.0-or-later. See [LICENSE](LICENSE).
