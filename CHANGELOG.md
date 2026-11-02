@@ -5,10 +5,20 @@ Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into
 one product; entries note the migration semantics a consumer of the alpha
 plugins must know.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/). This first
-tagged 0.x release remains pre-stable.
+The format follows [Keep a Changelog](https://keepachangelog.com/). The 0.x
+releases remain pre-stable.
 
 ## [Unreleased]
+
+## [0.2.1] — 2026-11-02
+
+- Adds product documentation for the paired Mycelium for WordPress and
+  Mycelium Abilities MCP for WordPress setup, including the site-controlled
+  OAuth authorization policy.
+- Keeps standalone-plugin migration instructions in the separately packaged
+  `MIGRATION.md` guide and links to that guide from the product README.
+- Clarifies release-package and development-verification help links. No runtime
+  behavior changes are included in this release.
 
 ## [0.2.0] — 2026-11-02
 
