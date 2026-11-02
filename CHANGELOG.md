@@ -19,10 +19,14 @@ is pre-release (0.x) and versions are not yet tagged.
 - Provides safer standalone-plugin migration guidance: back up first, verify the
   switched site before uninstalling, and use rollback/investigation if
   verification fails.
-- **Known limitation:** the same original OAuth grant has not yet been verified
-  through a standalone-plugin-to-Mycelium migration. Do not rely on an
-  unconditional token-survival or reauthorization-free promise; follow the
-  backup and rollback guidance tracked in [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120).
+- **Migration evidence:** the exact standalone combination of Abilities for AI
+  1.9.5, Abilities for Fluent Plugins 1.2.0, and Abilities MCP Adapter 1.4.9
+  was switched to Mycelium 0.2.0 using the same original OAuth grant. Ordinary
+  renewal, Knowledge and OAuth continuity, uninstall-after-verification, and
+  rollback passed. This is not an unconditional token-survival or
+  reauthorization-free promise for every installation; follow the backup and
+  rollback guidance. Direct comparison of duplicate registrations and route
+  callback multiplicity remains tracked in [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120).
 
 ### Admin foundation — 0.2.0-dev.7 founder test build
 
