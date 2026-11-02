@@ -31,7 +31,7 @@ Warnings for four inherited duplicate tool names recurred in the old standalone
 baseline, guard, and rollback phases; none were observed in the Mycelium-only
 phases. Direct comparison of duplicate registration attempts and REST route
 callback multiplicity was not completed; [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120)
-remains open for that scope decision. This does not change the backup,
+remains open for that unmeasured verification follow-up. This does not change the backup,
 verification, and rollback steps above.
 
 ## `contracts/` — the preserved-contract harness

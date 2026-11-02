@@ -5,12 +5,12 @@ Abilities for AI, Abilities for Fluent Plugins, and Abilities MCP Adapter into
 one product; entries note the migration semantics a consumer of the alpha
 plugins must know.
 
-The format follows [Keep a Changelog](https://keepachangelog.com/); this project
-is pre-release (0.x) and versions are not yet tagged.
+The format follows [Keep a Changelog](https://keepachangelog.com/). This first
+tagged 0.x release remains pre-stable.
 
 ## [Unreleased]
 
-## [0.2.0] — Proposed, unpublished
+## [0.2.0] — 2026-11-02
 
 - Makes authorization lifetime controls easier to set and clarifies where to
   inspect a connection's actual issued expiry.
