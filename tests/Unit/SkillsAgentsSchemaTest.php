@@ -119,40 +119,45 @@ class SkillsAgentsSchemaTest extends TestCase {
 		}
 
 		$root      = $this->repo_root();
-		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-' ) . '.json';
+		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-' );
+		$this->assertIsString( $candidate );
 
-		$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
-		file_put_contents( $candidate, (string) $dump );
+		try {
+			$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
+			file_put_contents( $candidate, (string) $dump );
 
-		$cmd = sprintf(
-			'python3 %s %s --fixture %s 2>&1',
-			escapeshellarg( $root . '/contracts/bin/check_schemas.py' ),
-			escapeshellarg( $candidate ),
-			escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
-		);
-		$output = array();
-		$rc     = 0;
-		exec( $cmd, $output, $rc );
+			$cmd = sprintf(
+				'python3 %s %s --fixture %s 2>&1',
+				escapeshellarg( $root . '/contracts/bin/check_schemas.py' ),
+				escapeshellarg( $candidate ),
+				escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
+			);
+			$output = array();
+			$rc     = 0;
+			exec( $cmd, $output, $rc );
 
-		@unlink( $candidate );
-
-		$joined = implode( "\n", $output );
-		$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
-		$this->assertStringContainsString( 'RESULT: PASS', $joined );
-		// ZERO allowlist entries — new code gets none.
-		$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
-		// 53 schemas across 35 abilities: 28 native input_schemas (8 skills + 6
-		// agents + 4 approvals + 6 jobs + 4 chat) + 11 read output_schemas (Slot
-		// 15 enrichment) + 4 B1 settings schemas (2 abilities x input AND output,
-		// born enriched) = 43 (arithmetic pre-verified by the external reviewer's
-		// scratch-merge of the full train), PLUS the Stage B2 stitch's 3 more
-		// settings/* abilities (get-models, set-default-model, set-agent-model),
-		// each ALSO born enriched with full input AND output schemas: +3 inputs
-		// +3 outputs = +6. 43 + 6 = 49. Stage C7 adds abilities/search and
-		// abilities/call, both born enriched with input AND output schemas: +4.
-		// 49 + 4 = 53. Issue #62 adds three settings abilities, each born with
-		// input and output schemas: +6 = 59 schemas across 38 abilities.
-		$this->assertStringContainsString( 'schemas found: 59', $joined );
+			$joined = implode( "\n", $output );
+			$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
+			$this->assertStringContainsString( 'RESULT: PASS', $joined );
+			// ZERO allowlist entries — new code gets none.
+			$this->assertStringContainsString( 'allowlist: 0 entries', $joined );
+			// 53 schemas across 35 abilities: 28 native input_schemas (8 skills + 6
+			// agents + 4 approvals + 6 jobs + 4 chat) + 11 read output_schemas (Slot
+			// 15 enrichment) + 4 B1 settings schemas (2 abilities x input AND output,
+			// born enriched) = 43 (arithmetic pre-verified by the external reviewer's
+			// scratch-merge of the full train), PLUS the Stage B2 stitch's 3 more
+			// settings/* abilities (get-models, set-default-model, set-agent-model),
+			// each ALSO born enriched with full input AND output schemas: +3 inputs
+			// +3 outputs = +6. 43 + 6 = 49. Stage C7 adds abilities/search and
+			// abilities/call, both born enriched with input AND output schemas: +4.
+			// 49 + 4 = 53. Issue #62 adds three settings abilities, each born with
+			// input and output schemas: +6 = 59 schemas across 38 abilities.
+			$this->assertStringContainsString( 'schemas found: 59', $joined );
+		} finally {
+			if ( file_exists( $candidate ) ) {
+				$this->assertTrue( unlink( $candidate ), 'Unable to clean up temporary schema candidate.' );
+			}
+		}
 	}
 
 	public function test_scoped_diff_zero_drift_against_native_fixture() {
@@ -161,23 +166,30 @@ class SkillsAgentsSchemaTest extends TestCase {
 		}
 
 		$root      = $this->repo_root();
-		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-diff-' ) . '.json';
-		$dump      = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
-		file_put_contents( $candidate, (string) $dump );
+		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-sa-diff-' );
+		$this->assertIsString( $candidate );
 
-		$cmd = sprintf(
-			'python3 %s %s --fixture %s 2>&1',
-			escapeshellarg( $root . '/contracts/bin/check_abilities.py' ),
-			escapeshellarg( $candidate ),
-			escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
-		);
-		$output = array();
-		$rc     = 0;
-		exec( $cmd, $output, $rc );
-		@unlink( $candidate );
+		try {
+			$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-skills-agents.php' ) );
+			file_put_contents( $candidate, (string) $dump );
 
-		$joined = implode( "\n", $output );
-		$this->assertSame( 0, $rc, "check_abilities.py FAILED:\n$joined" );
-		$this->assertStringContainsString( 'missing=0 changed=0 added=0', $joined );
+			$cmd = sprintf(
+				'python3 %s %s --fixture %s 2>&1',
+				escapeshellarg( $root . '/contracts/bin/check_abilities.py' ),
+				escapeshellarg( $candidate ),
+				escapeshellarg( $root . '/contracts/fixtures/mycelium-abilities.json' )
+			);
+			$output = array();
+			$rc     = 0;
+			exec( $cmd, $output, $rc );
+
+			$joined = implode( "\n", $output );
+			$this->assertSame( 0, $rc, "check_abilities.py FAILED:\n$joined" );
+			$this->assertStringContainsString( 'missing=0 changed=0 added=0', $joined );
+		} finally {
+			if ( file_exists( $candidate ) ) {
+				$this->assertTrue( unlink( $candidate ), 'Unable to clean up temporary ability candidate.' );
+			}
+		}
 	}
 }

@@ -105,6 +105,28 @@ Do not delete a workspace solely because its committed HEAD is on main; check
 uncommitted/untracked/ignored material, active ownership and retained packages.
 Preserve unique work durably and verify recovery before approved cleanup.
 
+## Sprint closeout and local material
+
+Before work starts, disclose the planned location for temporary task files. Use
+one task-scoped scratch directory outside the repository where practical. On
+closeout, report what was actually written or removed and remove only verified,
+owned scratch material on both success and failure. Exact local paths belong
+only in the private handoff, never external issue or pull-request summaries.
+Tests that use the system temporary directory must remove the exact files they
+create, including after a failed assertion.
+
+State what remains in the task handoff, why it remains, who owns it, and the
+condition for its cleanup. Keep retained packages, patches, or recovery records
+in the existing local retention location with their source identity and hash.
+That local retention record supports recovery but is not an independent backup.
+
+Leave the saved `main` checkout clean and retain only intentional worktrees.
+Before retiring a worktree, verify recoverability, current owner or chat
+status, ignored artifacts, and the absence of a Studio link or active process.
+Do not treat clean Git status or merged ancestry as sufficient evidence. For
+the next task, refresh and check ignored PHP and frontend dependencies against
+their committed lockfiles before relying on local verification.
+
 ## Package and delivery
 
 Use the existing build and verification scripts. They bind the package to a

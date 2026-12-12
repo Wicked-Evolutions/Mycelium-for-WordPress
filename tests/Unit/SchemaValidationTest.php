@@ -57,33 +57,38 @@ class SchemaValidationTest extends TestCase {
 		}
 
 		$root      = $this->repo_root();
-		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-reg-' ) . '.json';
+		$candidate = tempnam( sys_get_temp_dir(), 'mycelium-reg-' );
+		$this->assertIsString( $candidate );
 
-		// Dump emitted registrations -> candidate snapshot.
-		$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-registrations.php' ) );
-		file_put_contents( $candidate, (string) $dump );
+		try {
+			// Dump emitted registrations -> candidate snapshot.
+			$dump = shell_exec( 'php ' . escapeshellarg( $root . '/tests/tools/dump-registrations.php' ) );
+			file_put_contents( $candidate, (string) $dump );
 
-		// Run the real contracts validator over the emitted shapes.
-		$cmd = sprintf(
-			'python3 %s %s --fixture %s 2>&1',
-			escapeshellarg( $root . '/contracts/bin/check_schemas.py' ),
-			escapeshellarg( $candidate ),
-			escapeshellarg( $root . '/contracts/fixtures/afa-abilities.json' )
-		);
-		$output = array();
-		$rc     = 0;
-		exec( $cmd, $output, $rc );
+			// Run the real contracts validator over the emitted shapes.
+			$cmd = sprintf(
+				'python3 %s %s --fixture %s 2>&1',
+				escapeshellarg( $root . '/contracts/bin/check_schemas.py' ),
+				escapeshellarg( $candidate ),
+				escapeshellarg( $root . '/contracts/fixtures/afa-abilities.json' )
+			);
+			$output = array();
+			$rc     = 0;
+			exec( $cmd, $output, $rc );
 
-		@unlink( $candidate );
-
-		$joined = implode( "\n", $output );
-		$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
-		$this->assertStringContainsString( 'RESULT: PASS', $joined );
-		// The representative dump carries at least 5 schemas. Capture the exact
-		// count (1+ digits, so the assertion stays correct past 9) and assert the
-		// floor — a regression that drops emitted schemas fails here.
-		$this->assertMatchesRegularExpression( '/schemas found: \d+/', $joined );
-		preg_match( '/schemas found: (\d+)/', $joined, $m );
-		$this->assertGreaterThanOrEqual( 5, (int) ( $m[1] ?? 0 ), 'Dump tool must emit at least 5 schemas.' );
+			$joined = implode( "\n", $output );
+			$this->assertSame( 0, $rc, "check_schemas.py FAILED:\n$joined" );
+			$this->assertStringContainsString( 'RESULT: PASS', $joined );
+			// The representative dump carries at least 5 schemas. Capture the exact
+			// count (1+ digits, so the assertion stays correct past 9) and assert the
+			// floor — a regression that drops emitted schemas fails here.
+			$this->assertMatchesRegularExpression( '/schemas found: \d+/', $joined );
+			preg_match( '/schemas found: (\d+)/', $joined, $m );
+			$this->assertGreaterThanOrEqual( 5, (int) ( $m[1] ?? 0 ), 'Dump tool must emit at least 5 schemas.' );
+		} finally {
+			if ( file_exists( $candidate ) ) {
+				$this->assertTrue( unlink( $candidate ), 'Unable to clean up temporary schema candidate.' );
+			}
+		}
 	}
 }

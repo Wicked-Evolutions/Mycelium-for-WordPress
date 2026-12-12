@@ -33,6 +33,10 @@ final class CodexWorkerTest extends TestCase {
 		mkdir( $this->bin, 0777, true );
 		exec( 'git init --quiet ' . escapeshellarg( $this->worktree ), $output, $status );
 		$this->assertSame( 0, $status );
+		if ( ! is_dir( $this->worktree . '/.git/info' ) ) {
+			mkdir( $this->worktree . '/.git/info', 0777, true );
+		}
+		file_put_contents( $this->worktree . '/.git/info/exclude', ".codex/\n" );
 
 		$this->write_agent( 'test.toml', $this->valid_agent() );
 		$this->write_fake_codex();
@@ -104,12 +108,64 @@ final class CodexWorkerTest extends TestCase {
 			'test.toml',
 			str_replace( 'sandbox_mode = "read-only"', 'sandbox_mode = "workspace-write"', $this->valid_agent() )
 		);
+		$this->write_dirty_fixture();
 		$result = $this->run_worker(
 			array( '--agent', 'test_researcher', '--workdir', $this->worktree, '--prompt', 'Do work.' )
 		);
 
 		$this->assertSame( 2, $result['status'] );
 		$this->assertStringContainsString( 'Refusing workspace-write in a dirty worktree', $result['stderr'] );
+		$this->assertFileDoesNotExist( $this->capture );
+	}
+
+	public function test_agent_derived_workspace_write_allows_clean_worktree_after_status_check(): void {
+		$this->write_agent(
+			'test.toml',
+			str_replace( 'sandbox_mode = "read-only"', 'sandbox_mode = "workspace-write"', $this->valid_agent() )
+		);
+		$result = $this->run_worker(
+			array( '--agent', 'test_researcher', '--workdir', $this->worktree, '--prompt', 'Do work.' )
+		);
+
+		$this->assertSame( 0, $result['status'], $result['stderr'] );
+		$this->assertFileExists( $this->capture );
+	}
+
+	public function test_agent_derived_workspace_write_allows_known_dirty_worktree_with_override(): void {
+		$this->write_agent(
+			'test.toml',
+			str_replace( 'sandbox_mode = "read-only"', 'sandbox_mode = "workspace-write"', $this->valid_agent() )
+		);
+		$this->write_dirty_fixture();
+
+		$result = $this->run_worker(
+			array( '--agent', 'test_researcher', '--allow-dirty', '--workdir', $this->worktree, '--prompt', 'Do work.' )
+		);
+
+		$this->assertSame( 0, $result['status'], $result['stderr'] );
+		$this->assertFileExists( $this->capture );
+	}
+
+	public function test_agent_derived_workspace_write_refuses_status_inspection_failure_with_or_without_override(): void {
+		$this->write_agent(
+			'test.toml',
+			str_replace( 'sandbox_mode = "read-only"', 'sandbox_mode = "workspace-write"', $this->valid_agent() )
+		);
+		$this->write_failing_git();
+
+		foreach ( array( array(), array( '--allow-dirty' ) ) as $override ) {
+			$result = $this->run_worker(
+				array_merge(
+					array( '--agent', 'test_researcher' ),
+					$override,
+					array( '--workdir', $this->worktree, '--prompt', 'Do work.' )
+				)
+			);
+
+			$this->assertSame( 2, $result['status'] );
+			$this->assertStringContainsString( 'Unable to inspect the worktree status', $result['stderr'] );
+			$this->assertFileDoesNotExist( $this->capture );
+		}
 	}
 
 	public function test_non_chatgpt_authentication_is_rejected(): void {
@@ -159,24 +215,44 @@ BASH;
 		chmod( $this->bin . '/codex', 0755 );
 	}
 
+	private function write_dirty_fixture(): void {
+		file_put_contents( $this->worktree . '/owned-change.txt', 'owned fixture change' );
+	}
+
+	private function write_failing_git(): void {
+		$script = <<<'BASH'
+#!/usr/bin/env bash
+exit 73
+BASH;
+		file_put_contents( $this->bin . '/git', $script );
+		chmod( $this->bin . '/git', 0755 );
+	}
+
 	/**
 	 * @param string[] $arguments Worker arguments.
 	 * @return array{status:int,stdout:string,stderr:string}
 	 */
 	private function run_worker( array $arguments, string $auth_output = 'Logged in using ChatGPT' ): array {
-		$command = array_merge( array( 'bash', $this->worker_path() ), $arguments );
+		$command = array_merge(
+			array(
+				'env',
+				'OPENAI_API_KEY=must-not-reach-child',
+				'CAPTURE_FILE=' . $this->capture,
+				'AUTH_OUTPUT=' . $auth_output,
+				'PATH=' . $this->bin . PATH_SEPARATOR . getenv( 'PATH' ),
+			),
+			array( 'bash', $this->worker_path() ),
+			$arguments
+		);
 		$spec    = array(
 			0 => array( 'pipe', 'r' ),
 			1 => array( 'pipe', 'w' ),
 			2 => array( 'pipe', 'w' ),
 		);
-		$env     = getenv();
-		$env['OPENAI_API_KEY'] = 'must-not-reach-child';
-		$env['CAPTURE_FILE']    = $this->capture;
-		$env['AUTH_OUTPUT']     = $auth_output;
-		$env['PATH']            = $this->bin . PATH_SEPARATOR . $env['PATH'];
-
-		$process = proc_open( $command, $spec, $pipes, null, $env );
+		// Inherit the actual process environment so empty GIT_CONFIG_VALUE_* entries
+		// remain paired with their configured keys. The explicit env command adds
+		// only this fixture's controls.
+		$process = proc_open( $command, $spec, $pipes );
 		$this->assertIsResource( $process );
 		fclose( $pipes[0] );
 		$stdout = stream_get_contents( $pipes[1] );
