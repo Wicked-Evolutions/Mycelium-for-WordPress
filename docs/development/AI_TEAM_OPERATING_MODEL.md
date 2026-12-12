@@ -58,6 +58,22 @@ question. Use the existing task and GitHub records for coordination. Do not
 add an orchestration framework, role hierarchy, persistent coordination
 schema, or automatic model router.
 
+### Execution ownership
+
+During team-based development sprints, the Principal Development Orchestrator
+coordinates, delegates, reviews, obtains required approvals and verifies
+completion. All operational execution is delegated to the appropriate team
+member.
+
+The Scoped Implementer owns the complete lifecycle of its assignment, including
+workspace creation, implementation, authorized Git operations, delivery and
+cleanup. Where multiple implementers contribute, the Orchestrator designates an
+implementer responsible for integration and final delivery.
+
+The Orchestrator may close an assignment only after verifying that its workspace
+has been removed or that a justified exception has been documented with an owner
+and a cleanup condition.
+
 ## Role invocation
 
 Use [`.codex/config.toml`](../../.codex/config.toml) for the principal's
