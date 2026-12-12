@@ -1,164 +1,261 @@
 # AI Team Operating Model for Mycelium for WordPress
 
-This document is published verbatim from the explicitly labelled
-`AI_TEAM_OPERATING_MODEL.md` payload in the canonical operating-model note. It
-is the repository runbook for candidate release `mycelium-wordpress-ai-team-0.1.0`.
-The payload states intended repository policy; target mappings and observed
-runtime effects remain separately evidenced facts.
+The canonical operating-model note in the Obsidian AI Team folder carries the
+explicitly labelled `AI_TEAM_OPERATING_MODEL.md` payload for candidate
+`mycelium-wordpress-ai-team-0.1.0`. This runbook describes repository policy.
+Use [AGENTS.md](../../AGENTS.md) to start and
+[Workspace and delivery](WORKSPACE_AND_DELIVERY.md) for checkout and handoff
+procedures.
 
-## Topology and authority
+## Authority and evidence
 
-The main session is the Principal Development Orchestrator. It owns integration and remains accountable for every delegated result, but it does not code, including small fixes. Select only the roles needed and assignment-specific model/effort. For the current work, J prefers Principal GPT-6 Astra Light/low, repository exploration GPT-6 Luna, and independent adversarial review GPT-6 Astra High. These are current routing preferences, not permanent universal defaults or proof of an effective runtime. The five specialist target roles are:
+| Claim | Authority |
+|---|---|
+| Founder intent or material decision | J's current statement, then the current ratified Decision Ledger entry |
+| Canonical team or role meaning | J's current statement, then the ratified WordPress AI Team notes |
+| Active development scope | Current GitHub issue or PR and current ratified plan or J instruction |
+| Implemented behavior | Current code, tests, runtime, packages, releases, and GitHub history |
+| Preserved compatibility | Current contract fixtures and checks plus any ratified forward-migration decision |
+| Official WordPress behavior | Current official WordPress source and documentation |
+| Effective AI role and model | Observed runtime evidence |
+| Development history | Primary transcripts and GitHub history, then provenance-rich Obsidian records |
 
-| Target name | Canonical role ID | Target mapping |
+J directs product strategy and resolves material choices. The team owns evidence
+gathering, proposals, delegation, development documentation, verification, and
+review within the authorized scope. Read historical evidence for its date and
+baseline. Verify its applicability to the current checkout and active task.
+Verify Mycelium's implementation independently of what WordPress documents.
+
+## Roles and assignments
+
+| Role | Stable canonical ID | Responsibility |
 |---|---|---|
-| `mycelium_wp_product_researcher` | `mycelium-wordpress.ai-role.product-knowledge-researcher` | `gpt-5.6-luna`, medium, read-only |
-| `mycelium_wp_repository_explorer` | `mycelium-wordpress.ai-role.repository-runtime-explorer` | `gpt-5.6-luna`, medium, read-only |
-| `mycelium_wp_implementer` | `mycelium-wordpress.ai-role.scoped-implementer` | `gpt-5.6-terra`, high, workspace-write |
-| `mycelium_wp_test_engineer` | `mycelium-wordpress.ai-role.verification-test-engineer` | `gpt-5.6-terra`, high, workspace-write |
-| `mycelium_wp_adversarial_reviewer` | `mycelium-wordpress.ai-role.independent-adversarial-reviewer` | `gpt-6-astra`, high, read-only, separate context |
+| Principal Development Orchestrator | `mycelium-wordpress.ai-role.principal-development-orchestrator` | Own founder-intent synthesis, scope, architecture, delegation, integration, evidence quality, review gates, repository and Obsidian coherence, and final accuracy |
+| `mycelium_wp_product_researcher` | `mycelium-wordpress.ai-role.product-knowledge-researcher` | Read-only product, WordPress, Fluent, and source synthesis |
+| `mycelium_wp_repository_explorer` | `mycelium-wordpress.ai-role.repository-runtime-explorer` | Read-only source, runtime, contract, and dependency tracing |
+| `mycelium_wp_implementer` | `mycelium-wordpress.ai-role.scoped-implementer` | Implement assigned product code, scripts, configuration, or repository documentation changes |
+| `mycelium_wp_test_engineer` | `mycelium-wordpress.ai-role.verification-test-engineer` | Design regressions, implement assigned tests, and verify CI, packages, or live behavior |
+| `mycelium_wp_adversarial_reviewer` | `mycelium-wordpress.ai-role.independent-adversarial-reviewer` | Review alignment, correctness, security, and compatibility independently in a separate context, without edits |
 
-The target name, model, reasoning effort, sandbox, filesystem path, Codex
-version, and invocation mechanism do not define canonical role meaning. File
-presence proves only configured intent. Record these evidence states separately:
-configured, installed, available, invoked, effective, degraded, substituted,
-merged, and released.
+The main session is the principal. Delegate all repository implementation,
+including small code fixes, test changes, scripts, configuration, and repository
+documentation. The principal may write reviews and handoffs and reviews every
+worker result against primary evidence.
+Routine low-risk work defaults to one scoped implementer and principal review.
+Use research or exploration for specific unanswered questions. Add a separate
+test engineer when regression design or verification is substantial. Parallelize
+independent read-only work when helpful.
 
-Explicit model/effort selections in an existing task may override project
-defaults. Verify the effective selection when starting a new task; do not claim
-that editing these files changes a running session. The role IDs and canonical
-candidate release remain unchanged by this model mapping update.
+Give each worker the active issue, acceptance criteria, relevant paths and
+evidence, authority, allowed changes, expected output, checks, and stop
+conditions. Confirm ownership and checkout state before writing. Workspace-write
+roles stop on unexpected dirtiness, ownership overlap, scope expansion, or an
+architectural contradiction. Preserve other people's changes. Assign shared
+integration files to one owner. Concurrent writers require disjoint files and
+isolated worktrees. Limit the admin sprint to two concurrent implementation
+lanes. Open an additional research or review lane only for a specific unresolved
+question. Use the existing task and GitHub records for coordination. Do not
+add an orchestration framework, role hierarchy, persistent coordination
+schema, or automatic model router.
 
-### Proportionate use
+## Role invocation
 
-The six roles are available specialisms, not a checklist of agents to launch. The principal selects only the necessary lanes and delegates every code change, including small corrections. Routine low-risk work may use one scoped implementer plus principal review. Add a test engineer only for substantial test design or verification. Two implementation lanes are enough for this admin sprint and must have disjoint files and isolated worktrees; shared shell/router/API files have one owner.
+Use [`.codex/config.toml`](../../.codex/config.toml) for the principal's
+configured defaults and [`.codex/agents/`](../../.codex/agents/) for specialist
+instructions and target settings. Select model and effort within what the
+interface supports. Explicit choices may override defaults in an existing
+task. Verify the effective selection in the actual run. Model, effort,
+sandbox, filesystem path, runtime version, and invocation mechanism are
+replaceable settings. Stable role IDs and the canonical candidate version
+carry the team's identity.
 
-Independent specialist review is required for security, permissions, persisted data, preserved compatibility, and material architecture. Material architecture receives proportionate independent pre-implementation alignment and post-implementation correctness/safety review. Current model preferences guide a supported assignment but do not turn configuration into runtime proof. The existing adapter does not support combining agent selection and model override; preserve it unless a separately scoped mapping-only correction is approved.
+1. Prefer native exact custom role selection when the supported interface
+   exposes it and the invocation verifies the selected role. A role file,
+   task label, model list, or worker self-report alone establishes no native
+   selection or availability. For a native custom agent, the role file's model
+   and reasoning effort take precedence over corresponding spawn selections.
+   Native agents inherit the parent sandbox and approval policy. A read-only
+   instruction or role-file sandbox setting does not independently enforce
+   isolation. Use an appropriately constrained execution environment when a
+   technical control is required. See the [subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+2. On the CLI, use
+   [`scripts/codex-worker.sh`](../../scripts/codex-worker.sh)
+   with `--agent <TOML name>` when exact native selection is unavailable.
+   The adapter places the TOML role instructions before the delimited parent
+   assignment in the ordinary user prompt. It uses the role's configured model
+   and reasoning, and passes its configured sandbox separately to the CLI. The
+   adapter rejects unknown and duplicate roles
+   and prevents per-call model, reasoning, and sandbox overrides in role mode.
+   It verifies ChatGPT authentication, clears ambient `OPENAI_API_KEY` from the
+   child, and refuses workspace-write on a dirty worktree unless deliberately
+   overridden after ownership review. By default it ignores user configuration.
+   Its stderr records the prompt-prefixed mechanism and settings at launch
+   independently of the worker's final message. Treat this as launch evidence.
+3. In Work, when a permitted substitute is needed, delegate the assignment to
+   a separate worker with the stable role ID and explicit instructions to
+   apply the named role text. Have the worker read that role file in full or
+   supply its text with the scope, permissions, deliverables, and stop
+   conditions. Record the Work substitution and the settings the interface
+   verifies. Treat the role text as ordinary task instructions and enforce
+   ownership using the actual workspace permissions and isolation. A request
+   for read-only behavior establishes a scope restriction. Claims about a
+   read-only sandbox require platform evidence. A review substitute must retain
+   independent context and be qualified for the review.
 
-Prefer short handoffs containing paths, acceptance criteria and checks over
-replaying the whole product history. Do not add a new orchestration framework,
-role hierarchy, persistent coordination schema, or automatic model router.
+Record configured, installed, available, invoked, effective, degraded, and
+substituted states separately as relevant. A bounded canary is required only
+before relying on a required lane that is newly selected or previously failed.
+Keep the probe to the required capability and reuse successful evidence in
+the same task. If the observed sandbox blocks nested CLI execution, record
+that limit and reuse validated Work availability for the same task when a
+substitution is authorized. On failure of a supported mechanism, retry once
+with the same intended role and mechanism. If it fails again, disclose the unavailable lane and its
+consequence. Use an equivalent or stronger substitute only when authority
+permits, independence is preserved, and the substitution is recorded. Stop
+before a binding gate when no adequate substitute is available or the
+required enforcement cannot be verified.
 
-J retains founder authority. The team does not resolve material product strategy,
-merge, tag, publish a ZIP, stage/deploy, create a GitHub release, alter
-production/customer data, or represent development work as released software
-without separate explicit authority. Repository merge and software release are
-different gates.
+## Generic-first architecture
 
-## Prompt-prefixed adapter
+For reusable capabilities, distinguish the general mechanism, the Mycelium
+for WordPress instance, any Codex, WordPress, GitHub, MCP, or other target
+transformation, temporary model/provider/version/path/installation facts,
+and observed runtime effects.
 
-Use native exact custom-role selection only when the supported Codex runtime
-exposes and verifies it. Do not infer native selection from a TOML filename,
-task label, model choice, or an agent's self-report.
+Before adding a persistent schema, dependency, CI requirement, cross-product
+assumption, lifecycle, or maintenance obligation, present the problem, J's
+explicit request, inferred requirements, simplest adequate mechanism, generic
+and local boundary, maintenance consequences, alternatives, non-capabilities,
+and stop and reversal conditions. Material architecture requires independent
+alignment and proportionality review before implementation and independent
+correctness and safety review afterward.
 
-When native selection is unavailable, the worker adapter is a prompt-prefixed
-adaptation, not native developer-instruction execution. Before launching Codex,
-the wrapper emits deterministic evidence to standard error identifying the
-non-native mechanism, role, model, reasoning, sandbox, and launching state. This
-disclosure is outside model control and is separate from any model final-message
-output file. The adapter composes the role instructions before a clearly
-delimited parent assignment; rejects unknown or duplicate role names and silent
-model, reasoning, or sandbox overrides; verifies ChatGPT authentication; removes
-ambient `OPENAI_API_KEY` from the child; and refuses workspace-write on a dirty
-worktree unless a deliberate reviewed override is supplied. Describe unavailable
-or substituted roles as unavailable, degraded, or substituted, never effective
-by assumption.
+## Review gates
 
-## Worktrees and delegated scope
+The principal reviews every candidate, including each behavioral PR. A
+qualified nonauthor specialist must review security, permissions, persisted
+data, APIs, contracts, preserved compatibility, and material architecture.
+Apply adversarial analysis to these changes, including every change touching
+`src/Loop/TurnEngine.php`, identity switching, approval semantics,
+meta-dispatch, or gate ordering. The reviewer works in a separate context and
+does not edit the candidate. Give the reviewer the complete candidate, issue
+criteria, relevant surrounding source and tests, frozen contracts, and available
+package or runtime evidence. Record the verdict and resolve or surface any
+remaining findings before advancing through the applicable gate.
 
-Follow [Workspace and delivery](WORKSPACE_AND_DELIVERY.md). Start with the
-read-only workspace check and identify new versus continuing work; preserve
-active ownership and inspect the minimum relevant issue/PR and sources. Define
-the goal, acceptance criteria, authority, assigned paths, risks and verification
-before a writer starts. Choose model/effort for the assignment within supported
-invocation settings; configuration alone does not establish the effective run.
+## Product invariants
 
-Prefer Codex-managed worktrees for new independent tasks. Verify the live
-remote baseline before selecting it; resume existing development on its
-identified branch. Concurrent writers use separate worktrees and disjoint
-ownership. Do not migrate an active task's checkout or delete retained packages
-merely to make the saved project folder clean.
+- Reuse existing patterns and official WordPress APIs. Align Mycelium-native
+  names with WordPress namespace direction and leave generic core-candidate
+  namespaces available to core.
+- Treat `contracts/fixtures/` as additive-only unless J ratifies a forward
+  migration. Preserve inherited slugs, categories, operation types, tiers,
+  schemas, hooks/options, compatibility globals, Knowledge Layer tables/routes,
+  and OAuth/MCP surfaces.
+- Registered abilities govern both UI and MCP. WordPress capabilities establish
+  base authority. Mycelium permissions, OAuth scopes, agent scope, approval
+  policy, vendor permission, and consent can only narrow it. Preserve
+  `scope -> approval -> execute`.
+- Treat `src/McpAdapter/` as a security boundary. Protect tokens, scopes,
+  consent, rate limits, replay behavior, session ownership, transport,
+  origin/CORS, discovery, identity propagation, and redaction.
+- Load Fluent modules conditionally. Preserve vendor preconditions,
+  object-level authorization, credential redaction, category and ability
+  registration order, and clean absence.
+- Fail closed for frontend/customer operations. Keep authenticated customer
+  identity distinct from AI sender or service identity. Preserve provably
+  read-only customer scope, bounded budgets, and object-level isolation. Bar
+  arbitrary cross-customer access. Require explicit consent for
+  privacy-sensitive memory or transcript operations.
+- Require explicit authority and proportionate safeguards for destructive,
+  financial, credential, identity, and production operations. Keep secrets
+  and private customer data out of model context, transcripts, logs, MCP
+  responses, and test artifacts.
+- Return typed, diagnosable errors. Never silently widen scope, weaken
+  capability checks, or select a model. Never weaken assertions, hide contract
+  drift, or report an unavailable check as passing.
 
-No role overwrites or reverts another person's changes. Workspace-write roles
-stop on unexpected dirtiness or ownership overlap. The implementer changes only
-assigned behavior; the test engineer changes only assigned tests or verification
-surfaces; the reviewer never edits during an independent pass.
+## Verification
 
-## Review and availability gates
+Run the smallest relevant check first, then every applicable full gate.
+Behavioral slices run the suites they affect. Run all applicable integration,
+contract, and package gates on the combined product candidate. Repeat them
+after a relevant change, failure, or unresolved concern.
 
-Use an independent pre-implementation alignment review for material persistent
-architecture. It checks problem fit, founder intent, generic/local boundary,
-maintenance cost, alternatives, non-capabilities, and stop conditions.
-
-After implementation, the principal reviews every candidate. Routine low-risk work may use scoped implementation plus principal review. For security, permissions, persistence, API or contract changes, preserved compatibility, and material architecture, the required independent specialist pass includes adversarial analysis. Material architecture also receives proportionate independent pre-implementation alignment. A second review lane is needed only when a specific risk remains unresolved; do not duplicate the same review by default. The implementer does not certify its own work, and the principal's own second look is not independent. For security- or contract-sensitive changes, give the reviewer the complete candidate plus surrounding source, tests, frozen contracts, issue criteria, and package/runtime evidence.
-
-Before relying on a newly selected or previously failing advisor or reviewer lane that the active task requires, run one bounded availability canary. Reuse successful availability
-evidence during the task; do not probe again for every routine assignment.
-If it fails, retry once with the same intended role and supported mechanism. On a
-second failure, disclose the unavailable lane and consequence. Substitute only
-with active authority, preserved independence, and a recorded mapping; never
-report the substitute as the configured role. If the lane is a binding gate and
-there is no adequate independent substitute, stop before that gate.
-
-## WordPress invariants and verification
-
-Build with WordPress core and official APIs rather than parallel abstractions.
-Frozen contracts are additive-only unless J ratifies forward migration. WordPress
-capabilities are the base authority; Mycelium permissions, OAuth scopes, agent
-scope, approval policy, vendor permissions, and consent only narrow access.
-Preserve `scope -> approval -> execute`.
-
-Treat MCP/OAuth as a security boundary: protect tokens, consent, scopes,
-redaction, rate limits, replay behavior, transport, and identity propagation.
-Fluent integrations must load conditionally, preserve vendor and object-level
-authorization, redact credentials, and be absent cleanly when a product is
-inactive. Frontend/member operation fails closed with provably read-only scope,
-explicit privacy consent, bounded budgets, and no arbitrary customer lookup.
-Package evidence must be deterministic and commit-attributable.
-
-Run the smallest relevant check first, then all applicable layers. Report exact
-commands, outcomes, pass/fail/skip counts, environment limits, and checks not
-run. A skipped or unavailable live path is not green.
-
-| Layer | Typical verification |
+| Scope | Commands |
 |---|---|
 | Unit | `vendor/bin/phpunit --testsuite Unit` |
 | Adapter and MCP/OAuth | `vendor/bin/phpunit -c phpunit-adapter.xml.dist` |
-| Preserved contracts | `python3 contracts/bin/run-all.py` and `python3 contracts/tests/redgreen.py` |
-| Frontend and dependencies | `bin/validate-composer.sh`, `composer audit --locked`, and applicable `pnpm --dir kl-admin` checks |
-| Package and WordPress smoke | `bin/build-plugin-zip.sh`, `bin/verify-plugin-zip.sh`, and `bin/wordpress-package-smoke.sh` |
-| Live paths | Explicitly authorized disposable/staging verification with recorded environment, calls, results, cleanup, and warnings |
+| Preserved contracts | `python3 contracts/bin/run-all.py`, `python3 contracts/tests/redgreen.py` |
+| Frontend behavior or assets | `pnpm --dir kl-admin test`, `pnpm --dir kl-admin notices:verify`, `pnpm --dir kl-admin verify:build` |
+| Composer dependencies or PHP packaging integrity | `bin/validate-composer.sh`, `composer audit --locked` |
+| Package or release behavior | `bin/build-plugin-zip.sh build/mycelium.zip`, `bin/verify-plugin-zip.sh build/mycelium.zip`, `bin/wordpress-package-smoke.sh build/mycelium.zip` |
+| Documentation or model mappings alone | TOML parsing, diff checks, relevant worker verification, and a bounded probe for a changed required mapping |
 
-Model-mapping/documentation changes need TOML parsing, diff checks, relevant
-worker tests and a bounded probe of a changed required mapping. They do not need
-full PHP, adapter, frontend or package runs when none of those surfaces changed.
-Frontend changes run applicable frontend tests, notices verification and build
-verification. Composer validation/audit belongs to Composer or PHP packaging
-changes. Behavioral slices run their affected suites; the final integrated
-product candidate runs all applicable full gates. Do not repeat passed gates
-without a new relevant change, failure or unresolved concern.
+Workflow definitions cover PHP linting, unit and adapter tests, contracts,
+dependencies, admin assets, and reproducible packages. See [GitHub Actions](GITHUB_ACTIONS.md)
+for policy and history. Verify current Actions enablement and check execution
+with live evidence. Treat absent checks as unavailable evidence and record
+commit-attributable local results where required. Enabling hosted billing
+requires J's authority.
 
-GitHub Actions was disabled under the zero-billing policy when inspected on
-2026-09-18. Workflow files describe intended coverage, not checks that ran.
-Record commit-attributed local evidence; do not enable hosted billing or treat
-an absence of GitHub checks as a pass.
+Record exact commands, outcomes, pass/fail/skip counts, environment limits, and
+checks omitted. Verify live WordPress, provider, MCP, OAuth, Fluent, cron,
+package, and staging behavior on their applicable paths. Unit results evidence
+only the behavior exercised in the unit environment.
 
-Unit evidence does not prove a real WordPress, provider, MCP, OAuth, Fluent,
-cron, package, or staging path. Never weaken assertions, hide contract drift,
-widen authority, or claim an unavailable check passed.
+## Delivery and release
+
+Keep active work in focused issues, branches, PRs, checks, and reviews. Write
+explanatory commits. Keep generated build output, coverage, local databases,
+secrets, and machine-local state out of commits unless a defined release
+process specifically requires a safe artifact. Keep canonical team content
+and provenance-rich decisions, plans, evidence, and history in Obsidian.
+
+Use explicitly scoped staging or disposable sites with backups for live work.
+Record exact commit and build, WordPress/PHP/plugin versions, provider and model,
+ability calls, results, redacted transcripts or other evidence, cleanup, and
+remaining warnings. Build a founder test ZIP from clean source and verify
+determinism, source commit, version, and checksum.
+
+J separately authorizes merge, tag, ZIP distribution, staging, production
+changes, deployment, upstream filing, publication, and software release.
+Track canonical candidate and target distribution, commit, PR, merge, ZIP,
+staging or development installation, version, tag, acceptance, publication,
+and public release as distinct states. A reported installation is evidence
+with stated provenance. Independently verify the installed build before
+claiming a machine-verified match. Confirm acceptance before closing the sprint.
 
 ## Handoff evidence
 
-Run the explicit finish check and distinguish completion from a deliberate
-pause. Record workspace disposition and any recoverable local work. A merged
-PR, development-site installation and published release remain separate facts.
-User-reported installation is evidence with stated provenance; independently
-verify the installed build before claiming a machine-verified match.
+Run `python3 bin/development-status.py --mode finish` before finishing or
+pausing. The command reports workspace facts. Record acceptance and completion
+against the task criteria in the existing task, issue, or PR.
 
-Every handoff records the canonical role ID and target mapping; branch, commit,
-worktree, and dirty-diff state; sources/files inspected or changed; exact checks
-and outcomes; assumptions, risks, substitutions, and checks not run; review type
-and outcome, including an independent specialist verdict when required or
-performed; unresolved findings; and remaining founder authority. Keep canonical
-release, target distribution, PR, merge, package, staging, tag, and software
-release as separate states.
+- Active issue and acceptance criteria, stable role ID, and observed target
+  mapping, including unresolved or substituted lanes.
+- Branch, commit, worktree, dirty-diff state, files changed and why, and sources
+  inspected.
+- Exact checks and outcomes, assumptions, risks, environment limits, skips,
+  and remaining work.
+- Review type, outcome, and unresolved findings. Include the independent
+  specialist verdict when required or performed.
+- Recoverable local work and whether each workspace continues, is paused, is
+  retained for a reason, or is eligible for reviewed retirement.
+- Obsidian record updated when required and authority still required for PR,
+  merge, package, staging, or release.
+
+## Repository map
+
+| Path | Area |
+|---|---|
+| `mycelium.php` | Plugin bootstrap, version, and runtime wiring |
+| `src/Core/` | Module registry, registrar, permissions, and kernel services |
+| `includes/abilities/` | WordPress, Mycelium, suite, and Fluent ability registrations |
+| `src/Loop/` | Provider seam, TurnEngine, approvals, budgets, transcripts, chat, jobs, consent, and visitor posture |
+| `src/McpAdapter/` | MCP, OAuth, scope, transport, redaction, and adapter security |
+| `src/AbilitiesForAI/Knowledge/` | Knowledge Layer and stored agents, skills, and documents |
+| `kl-admin/` | Vue administration application and frontend contracts |
+| `contracts/` | Preserved fixtures, schemas, checks, and evidence |
+| `tests/Unit/`, `tests/Adapter/` | Unit and regression tests, and adapter/OAuth/MCP subsystem tests |
+| `tests/tools/`, `bin/` | Registration and contract dumps, dependencies, packaging, smoke, and development scripts |
