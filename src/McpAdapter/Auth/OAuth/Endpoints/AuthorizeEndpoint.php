@@ -3,7 +3,8 @@
  * /oauth/authorize endpoint — Phase 3.
  *
  * Pre-WP route handler intercepted at init priority 0 by AuthorizationServer.
- * GET handles initial redirect-from-bridge; POST handles consent form submit.
+ * GET handles the initial OAuth request and approved return delivery.
+ * POST handles consent forms and first-party Continue or Cancel decisions.
  *
  * Locked-spec compliance:
  *   - Appendix H.3.6: validate client_id + redirect_uri BEFORE the login
@@ -40,6 +41,8 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\AuthorizeValidationResult;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentDecision;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentDecisionEvaluator;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentScreenRenderer;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentReturn;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentReturnScreen;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PriorGrantLookup;
@@ -95,6 +98,10 @@ final class AuthorizeEndpoint {
 	 * @param string|null $path_prefix Path-style multisite prefix; see dispatch().
 	 */
 	public static function handle_get( array $params, ?string $path_prefix = null ): never {
+		if ( array_key_exists( ConsentReturn::SELECTOR_FIELD, $params ) ) {
+			self::handle_return( $params, $path_prefix, true );
+		}
+
 		$resource_indicator = self::resource_indicator( $path_prefix );
 		$validation         = AuthorizeRequestValidator::validate( $params, $resource_indicator );
 
@@ -167,7 +174,7 @@ final class AuthorizeEndpoint {
 	/**
 	 * Issue a code, log the appropriate boundary event, and 302 to redirect_uri.
 	 *
-	 * @param bool $interactive True when the operator just clicked Authorize on the consent form.
+	 * @param bool $interactive True when interactive consent has reached successful code issuance.
 	 */
 	private static function mint_code_and_redirect(
 		AuthorizeValidationResult $validation,
@@ -279,6 +286,10 @@ final class AuthorizeEndpoint {
 	 * @param string|null $path_prefix Path-style multisite prefix; see dispatch().
 	 */
 	public static function handle_post( array $params, ?string $path_prefix = null ): never {
+		if ( array_key_exists( ConsentReturn::SELECTOR_FIELD, $params ) ) {
+			self::handle_return( $params, $path_prefix, false );
+		}
+
 		// Operator must be logged in to post the consent form.
 		if ( ! is_user_logged_in() ) {
 			self::redirect_to_login( $path_prefix );
@@ -294,11 +305,20 @@ final class AuthorizeEndpoint {
 			);
 		}
 		if ( $validation->is_redirectable_error() ) {
+			// HTTPS forms never leave the site directly. A request that fails
+			// validation before consent cannot authorize an off-site handoff.
+			if ( null === ConsentScreenRenderer::loopback_callback_origin( $validation->redirect_uri ) ) {
+				ConsentReturnScreen::render_status(
+					__( 'Connection request changed', 'mcp-adapter' ),
+					__( 'The submitted request is no longer valid. Start a new connection attempt in your app.', 'mcp-adapter' )
+				);
+			}
 			self::redirect_with_error( $validation->redirect_uri, $validation->error_code, $validation->error_description, $validation->state );
 		}
 
 		$user_id = (int) get_current_user_id();
 		$client  = $validation->client;
+		$loopback = null !== ConsentScreenRenderer::loopback_callback_origin( $validation->redirect_uri );
 
 		$decision_field = (string) ( $params[ ConsentScreenRenderer::DECISION_FIELD ] ?? '' );
 		if ( ! in_array( $decision_field, array( ConsentScreenRenderer::DECISION_AUTHORIZE, ConsentScreenRenderer::DECISION_DENY ), true ) ) {
@@ -344,6 +364,9 @@ final class AuthorizeEndpoint {
 		}
 
 		if ( ConsentScreenRenderer::DECISION_DENY === $decision_field ) {
+			if ( ! $loopback ) {
+				self::begin_return( $validation, $user_id, $decision_field, array(), '', null, $path_prefix );
+			}
 			\oauth_log_boundary( 'boundary.oauth_authorization_denied', array(
 				'client_id' => (string) $client->client_id,
 				'user_id'   => $user_id,
@@ -392,6 +415,11 @@ final class AuthorizeEndpoint {
 			);
 		}
 
+		$deadline = PolicyStore::new_authorization_deadline();
+		if ( ! $loopback ) {
+			self::begin_return( $validation, $user_id, $decision_field, $submitted_scopes, $submitted_role, $deadline, $path_prefix );
+		}
+
 		// All gates passed. Submitted scope set may be narrower than rendered.
 		// We mint with *the submitted set*, not the originally-requested set.
 		// We also persist the *submitted role* (#88): only minted on this
@@ -414,7 +442,159 @@ final class AuthorizeEndpoint {
 			/* interactive */ true,
 			$submitted_scopes,
 			$submitted_role,
-			PolicyStore::new_authorization_deadline()
+			$deadline
+		);
+	}
+
+
+	/** Seal the validated consent for a separate, first-party handoff. */
+	private static function begin_return(
+		AuthorizeValidationResult $validation,
+		int $user_id,
+		string $decision,
+		array $scopes,
+		string $role,
+		?string $deadline,
+		?string $path_prefix
+	): never {
+		$origin = ConsentScreenRenderer::callback_origin( $validation->redirect_uri );
+		$registered_at = $validation->client->registered_at ?? null;
+		if ( null === $origin || ! str_starts_with( $origin, 'https://' ) || ! is_string( $registered_at ) || '' === $registered_at ) {
+			self::return_unavailable();
+		}
+
+		$payload = array(
+			'request' => array(
+				'client_id'             => (string) $validation->client->client_id,
+				'redirect_uri'          => $validation->redirect_uri,
+				'scope'                 => implode( ' ', $validation->requested_scopes ),
+				'state'                 => $validation->state,
+				'code_challenge'        => $validation->code_challenge,
+				'code_challenge_method' => 'S256',
+				'resource'              => $validation->resource,
+				'response_type'         => 'code',
+			),
+			'registered_at' => $registered_at,
+			'registration_uris' => (string) $validation->client->redirect_uris,
+			'decision'      => $decision,
+			'scopes'        => $scopes,
+			'role'          => $role,
+			'deadline'      => $deadline,
+		);
+
+		$action_url = self::return_path( $path_prefix );
+		$selector = ConsentReturn::issue(
+			ConsentReturn::INTENT,
+			$payload,
+			$user_id,
+			DiscoveryEndpoints::issuer( $path_prefix ),
+			$validation->resource
+		);
+
+		if ( null === $selector ) {
+			self::return_unavailable();
+		}
+
+		ConsentReturnScreen::render_intent( $origin, $action_url, $selector, ConsentScreenRenderer::DECISION_DENY === $decision );
+	}
+
+	/** Consume a first-party POST intent or the resulting fresh GET delivery. */
+	private static function handle_return( array $params, ?string $path_prefix, bool $delivery ): never {
+		header( 'Referrer-Policy: no-referrer' );
+		$selector = $params[ ConsentReturn::SELECTOR_FIELD ] ?? null;
+		$action   = $params[ ConsentReturn::ACTION_FIELD ] ?? null;
+		if ( ! ConsentReturn::is_first_party_navigation( $_SERVER, $delivery ? 'GET' : 'POST' )
+			|| ! is_string( $selector )
+			|| count( $params ) !== ( $delivery ? 1 : 2 )
+			|| ( ! $delivery && ! in_array( $action, array( ConsentReturn::ACTION_CONTINUE, ConsentReturn::ACTION_CANCEL ), true ) )
+			|| ! is_user_logged_in() ) {
+			self::return_unavailable();
+		}
+
+		$user_id = (int) get_current_user_id();
+		$issuer  = DiscoveryEndpoints::issuer( $path_prefix );
+		$resource = self::resource_indicator( $path_prefix );
+		$phase   = $delivery ? ConsentReturn::DELIVERY : ConsentReturn::INTENT;
+		$payload = ConsentReturn::redeem( $phase, $selector, $user_id, $issuer, $resource );
+		if ( null === $payload || $payload['expires_at'] <= time() ) {
+			self::return_unavailable();
+		}
+
+		if ( ! $delivery ) {
+			if ( ConsentReturn::ACTION_CANCEL === $action ) {
+				ConsentReturnScreen::render_status(
+					__( 'Connection cancelled', 'mcp-adapter' ),
+					__( 'No new access was granted. You can close this page.', 'mcp-adapter' ),
+					200
+				);
+			}
+
+			$path = self::return_path( $path_prefix );
+			$delivery_selector = ConsentReturn::issue( ConsentReturn::DELIVERY, $payload, $user_id, $issuer, $resource );
+			if ( null === $delivery_selector ) {
+				self::return_unavailable();
+			}
+			ConsentReturnScreen::render_delivery( $path . '?' . ConsentReturn::SELECTOR_FIELD . '=' . $delivery_selector );
+		}
+
+		self::deliver_return( $payload, $user_id, $resource );
+	}
+
+	/** Recheck the sealed snapshot against current authority before returning to the client. */
+	private static function deliver_return( array $payload, int $user_id, string $resource ): never {
+		$validation = AuthorizeRequestValidator::validate( $payload['request'], $resource );
+		if ( ! $validation->is_ok()
+			|| ! hash_equals( $payload['request']['client_id'], (string) $validation->client->client_id )
+			|| ! hash_equals( $payload['registered_at'], (string) ( $validation->client->registered_at ?? '' ) )
+			|| ! hash_equals( $payload['registration_uris'], (string) $validation->client->redirect_uris )
+			|| ! hash_equals( $payload['request']['redirect_uri'], $validation->redirect_uri )
+			|| $payload['expires_at'] <= time() ) {
+			self::return_unavailable();
+		}
+
+		$client_id = (string) $validation->client->client_id;
+		if ( ConsentScreenRenderer::DECISION_DENY === $payload['decision'] ) {
+			\oauth_log_boundary( 'boundary.oauth_authorization_denied', array(
+				'client_id' => $client_id,
+				'user_id'   => $user_id,
+				'reason'    => 'operator_denied',
+			) );
+			self::redirect_with_error( $validation->redirect_uri, 'access_denied', 'The operator declined to grant access.', $validation->state );
+		}
+
+		if ( ConsentScreenRenderer::DECISION_AUTHORIZE !== $payload['decision']
+			|| ! RoleSelector::user_holds_role( $user_id, $payload['role'] )
+			|| array_diff( $payload['scopes'], $validation->requested_scopes ) ) {
+			self::return_unavailable();
+		}
+
+		$deadline = $payload['deadline'];
+		$current_deadline = PolicyStore::new_authorization_deadline();
+		if ( null !== $current_deadline && ( null === $deadline || $current_deadline < $deadline ) ) {
+			$deadline = $current_deadline;
+		}
+		if ( ( null !== $deadline && $deadline <= gmdate( 'Y-m-d H:i:s' ) ) || $payload['expires_at'] <= time() ) {
+			self::return_unavailable();
+		}
+
+		$decision = new ConsentDecision( ConsentDecision::RENDER_FULL, $validation->requested_scopes, $payload['scopes'], array(), array(), '' );
+		self::mint_code_and_redirect( $validation, $decision, $user_id, true, $payload['scopes'], $payload['role'], $deadline );
+	}
+
+	/** Keep handoff navigation on the current origin and retain the path-style subsite. */
+	private static function return_path( ?string $path_prefix ): string {
+		$path = parse_url( self::self_url( $path_prefix ), PHP_URL_PATH );
+		if ( ! is_string( $path ) || ! str_starts_with( $path, '/' ) || str_starts_with( $path, '//' )
+			|| str_contains( $path, '\\' ) || preg_match( '/[\x00-\x20\x7f]/', $path ) ) {
+			self::return_unavailable();
+		}
+		return $path;
+	}
+
+	private static function return_unavailable(): never {
+		ConsentReturnScreen::render_status(
+			__( 'Connection could not continue', 'mcp-adapter' ),
+			__( 'This step may have expired, already been used, or been blocked by the browser. Start a new connection attempt in your app.', 'mcp-adapter' )
 		);
 	}
 

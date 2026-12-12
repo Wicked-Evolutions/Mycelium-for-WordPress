@@ -73,8 +73,9 @@ final class LastConsentLookup {
 	/**
 	 * Record an interactive consent timestamp.
 	 *
-	 * Only call from the POST handler when the operator clicked Authorize.
-	 * Auto-approve MUST NOT call this — that's what H.2.4 explicitly excludes.
+	 * Record only after successful interactive code issuance. That happens
+	 * on the final consent POST for loopback or on delivery after Continue
+	 * for an HTTPS callback. H.2.4 excludes silent reauthorization.
 	 */
 	public static function record( string $client_id, int $user_id, int $now_unix ): void {
 		update_option( self::key( $client_id, $user_id ), $now_unix );

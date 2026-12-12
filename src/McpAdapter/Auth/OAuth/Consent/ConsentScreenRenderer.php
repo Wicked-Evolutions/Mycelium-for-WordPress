@@ -72,10 +72,7 @@ final class ConsentScreenRenderer {
 	 * }
 	 */
 	public static function render( array $params ): never {
-		$csp  = self::content_security_policy(
-			(string) ( $params['redirect_uri'] ?? '' ),
-			(string) ( $params['client_id'] ?? '' )
-		);
+		$csp  = self::content_security_policy( (string) ( $params['redirect_uri'] ?? '' ) );
 		$html = self::build_html( $params );
 
 		status_header( 200 );
@@ -243,81 +240,29 @@ final class ConsentScreenRenderer {
 		return (string) ob_get_clean();
 	}
 
-	/**
-	 * Build the CSP for a consent page.
-	 *
-	 * The authorize endpoint calls render() only after it has validated the
-	 * request's redirect_uri against the registered client. A form POST first
-	 * targets this same origin, then success redirects to that registered
-	 * callback. By default, form-action allows the site and the callback
-	 * origin. A site operator may explicitly allow one additional HTTPS origin
-	 * for that client and registered callback. Never put a raw URI, query,
-	 * state, or wildcard in a header.
-	 */
-	private static function content_security_policy( string $redirect_uri, string $client_id = '' ): string {
+	/** HTTPS consent returns a first-party page. Only native loopback redirects still leave from the POST. */
+	private static function content_security_policy( string $redirect_uri ): string {
 		$directive = "Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'";
-		$origin    = self::redirect_origin_for_csp( $redirect_uri );
+		$origin    = self::loopback_callback_origin( $redirect_uri );
 		if ( null !== $origin ) {
 			$directive .= ' ' . $origin;
-			$extra_origin = self::configured_callback_origin( $client_id, $redirect_uri, $origin );
-			if ( null !== $extra_origin ) {
-				$directive .= ' ' . $extra_origin;
-			}
 		}
 
 		return $directive . "; frame-ancestors 'none'";
 	}
 
-	/**
-	 * Find the one additional origin explicitly trusted for a registered callback.
-	 */
-	private static function configured_callback_origin( string $client_id, string $redirect_uri, string $callback_origin ): ?string {
-		if ( '' === $client_id || ! str_starts_with( $callback_origin, 'https://' ) ) {
+	/** Preserve the native loopback redirect and its exact origin, including its validated port. */
+	public static function loopback_callback_origin( string $redirect_uri ): ?string {
+		$origin = self::callback_origin( $redirect_uri );
+		if ( null === $origin || ! in_array( parse_url( $origin, PHP_URL_HOST ), array( '127.0.0.1', '[::1]' ), true ) ) {
 			return null;
 		}
-		if ( in_array( parse_url( $callback_origin, PHP_URL_HOST ), array( '127.0.0.1', '[::1]' ), true ) ) {
-			return null;
-		}
-
-		/**
-		 * Additional consent form-action origin, keyed by client ID and full registered HTTPS redirect URI.
-		 *
-		 * Supply a trusted site-side map with a bare HTTPS origin at each binding.
-		 * The origin covers every path on that origin. The hook receives no request data.
-		 *
-		 * @param array<string,array<string,string>> $bindings Trusted consent callback origin bindings.
-		 */
-		$bindings        = apply_filters( 'mycelium_oauth_consent_callback_origins', array() );
-		$client_bindings = is_array( $bindings ) ? ( $bindings[ $client_id ] ?? null ) : null;
-		$extra           = is_array( $client_bindings ) ? ( $client_bindings[ $redirect_uri ] ?? null ) : null;
-		if ( ! is_string( $extra ) || 1 !== preg_match( '~\Ahttps://([a-z0-9.-]+)(?::[1-9][0-9]{0,4})?\z~i', $extra, $matches ) ) {
-			return null;
-		}
-
-		// Reject alternative IPv4 spellings that browsers can interpret as IP addresses.
-		$host = $matches[1];
-		if ( str_ends_with( $host, '.' ) || (
-			1 === preg_match( '~(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\z~i', $host )
-			&& ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 )
-		) ) {
-			return null;
-		}
-
-		$origin = self::redirect_origin_for_csp( $extra );
-		if ( null === $origin || preg_replace( '/:443\z/', '', $origin ) === preg_replace( '/:443\z/', '', $callback_origin ) ) {
-			return null;
-		}
-
 		return $origin;
 	}
 
-	/**
-	 * Serialize an already validated redirect URI into one exact CSP origin.
-	 *
-	 * @return string|null Null makes the caller retain the self-only policy.
-	 */
-	private static function redirect_origin_for_csp( string $redirect_uri ): ?string {
-		if ( '' === $redirect_uri || 1 === preg_match( '/[\\x00-\\x20\\x7f]/', $redirect_uri ) ) {
+	/** Serialize a validated redirect URI without exposing its path or query. */
+	public static function callback_origin( string $redirect_uri ): ?string {
+		if ( '' === $redirect_uri || str_contains( $redirect_uri, '\\' ) || 1 === preg_match( '/[\\x00-\\x20\\x7f]/', $redirect_uri ) ) {
 			return null;
 		}
 
@@ -343,7 +288,8 @@ final class ConsentScreenRenderer {
 		} elseif ( filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
 			$host_clean      = $host;
 			$serialized_host = $host;
-		} elseif ( filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME ) ) {
+		} elseif ( filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME )
+			&& 1 !== preg_match( '/(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\.?\z/i', $host ) ) {
 			$host_clean      = $host;
 			$serialized_host = strtolower( $host );
 		} else {

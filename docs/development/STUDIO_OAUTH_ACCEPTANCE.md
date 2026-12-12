@@ -117,67 +117,61 @@ database backup only when restoration of the link is insufficient.
    used after restart. Restore the normal local policy afterwards and verify
    the development configuration and live configuration remain separate.
 
-## Consent when an HTTPS callback redirects to another origin
+## Returning to the client after interactive HTTPS consent
 
-Prefer registering the client's final HTTPS callback directly when the client
-supports it. By default, the consent form's Content Security Policy (CSP)
-allows the site and the exact origin of the registered callback. Some browsers
-block the redirect after a form submission if the callback forwards the browser
-to another origin.
+This flow applies to registered HTTPS callbacks that are outside IPv4 or
+IPv6 loopback. The second page shows the exact registered callback origin
+without its path or query. **Continue** submits the decision within
+WordPress. **Cancel** clears the attempt without issuing a new code. A
+declined request can also be returned to the client by choosing Continue
+on the page that follows **Deny**.
 
-If that forwarding behavior is required, a site operator can configure one
-additional bare HTTPS origin for the exact registered client and complete
-callback URI. Verify ownership of both origins and how the client forwards
-authorization responses. Register the filter in trusted site code before
-WordPress `init` priority 0, for example during plugin load. The example uses
-fictitious values.
+1. Open a fresh connection attempt in the client. Verify the WordPress site,
+   the login, the registered client, and the callback. A display name alone
+   cannot establish a match.
+2. Select only the agreed scopes and role. Submit each consent or role
+   confirmation form once.
+3. On the first-party return page, check the address. Select **Continue**
+   only when it matches the intended client. If the short intermediate page
+   stays visible, follow its same-site **Continue** link. If either page
+   expires or reports a browser block, start again in the client.
+4. Verify token exchange and a harmless read separately. Write denial can
+   be checked offline without sending a production write request. Record
+   only non-sensitive status, origins and scope names.
 
-```php
-add_filter(
-    'mycelium_oauth_consent_callback_origins',
-    static function (): array {
-        return array(
-            '00000000-0000-4000-8000-000000000001' => array(
-                'https://login.example.test/oauth/callback' => 'https://app.example.test',
-            ),
-        );
-    }
-);
-```
+The initial return page remains available for up to two minutes. Continue
+takes a single-use, session-bound POST token and opens a first-party
+delivery page. Its same-site refresh and fallback link share one delivery
+selector. It expires in up to 30 seconds, within the original time limit.
+The server issues the code only after consuming the delivery record and
+rechecking the current WordPress session, site, registered callback, role,
+selected scopes and deadline. The callback receives the original OAuth
+state. Cancel, expired pages, speculative navigation and reused records
+cannot issue another code.
 
-The filter receives only the default map. Specify the registered callback
-exactly, including any query string. The added origin must contain only an
-HTTPS scheme, a hostname or canonical IPv4 address, and an optional port.
-It covers every path at that origin, including form submissions if the browser
-applies the policy to them. The OAuth response still goes to the registered
-callback. Mycelium does not discover, follow or validate the client's
-subsequent redirects. Browser enforcement varies, so verify the callback in
-the browser used for the connection.
+Test both the refresh and fallback link in supported browsers. Both require
+a first-party document navigation and Fetch Metadata headers that proxies
+must preserve. The explicit Continue POST does not depend on
+`Sec-Fetch-User`. Verify that consent POSTs, return pages and delivery
+requests remain uncached. Access logs can contain the opaque delivery
+selector. Configure log redaction for the mcp_oauth_return query field.
+The selector expires within 30 seconds, can be used once, and requires the
+same WordPress login session. Valid loopback callbacks and silent
+reauthorization keep their direct return behavior.
 
-For dynamic registration, start the connection and pause at the unsubmitted
-consent form. In **Mycelium → AI Connections → Clients**, inspect the
-registration and match its **Client ID** and **Redirect URIs** against the
-current attempt in the site's own admin session. Display names can repeat.
-Configure the reviewed binding for those exact values. Reload only the
-initial consent page opened by a GET if no form has been submitted in this
-attempt. A role confirmation page comes from a POST. Never reload that page
-or replay a submitted form. If a form was submitted before the binding was
-configured, start a fresh connection from the client and verify the
-registration again. A new client ID needs its own reviewed binding.
+Handoff records use the WordPress transient backend and database advisory
+locks. A deployment with persistent object caching needs a coherent shared
+cache across workers, including immediate visibility of a successful
+delete. Test concurrent delivery on that topology. A failed lock or
+transient delete prevents the return, and dropping a record requires a
+fresh client attempt.
 
-Authorize only the required scopes and submit each consent form once. If the
-page stays in place after submitting or reports an unavailable form, start a
-fresh attempt from the client. Verify token exchange and a harmless read
-separately. Record only non-sensitive status, origins and scope names.
-
-After testing, remove the binding to restore the default policy on future
-consent pages. Existing credentials and issued codes retain their usual
-lifetimes and revocation rules. **Revoke client** in the Clients screen
-invalidates the entire registration, including all users' access tokens,
-refresh credentials and outstanding authorization codes for that client.
-Use that action only with separate explicit authorization after verifying the
-exact registration is dedicated to the disposable test. A display name or
-the latest token does not establish that. Leave shared registrations in place.
+The return uses the exact registered URI. A client can forward the browser
+after that callback, and WordPress cannot enforce where the client forwards
+it. Verify the callback operator and intended forwarding before consenting.
+The flow does not need a site snippet or an additional allowed origin.
+Revoking a client remains a separate action that invalidates the entire
+registration and its outstanding credentials.
 
 ## Evidence states
 

@@ -269,6 +269,30 @@ if ( ! function_exists( 'sanitize_key' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_get_session_token' ) ) {
+	function wp_get_session_token() {
+		return $GLOBALS['wp_test_session_token'] ?? '';
+	}
+}
+
+if ( ! function_exists( 'wp_validate_auth_cookie' ) ) {
+	function wp_validate_auth_cookie( $cookie = '', $scheme = '' ) {
+		return 'logged_in' === $scheme ? ( $GLOBALS['wp_test_auth_cookie_user'] ?? false ) : false;
+	}
+}
+
+if ( ! function_exists( 'wp_salt' ) ) {
+	function wp_salt( $scheme = 'auth' ) {
+		return 'test-salt-' . $scheme;
+	}
+}
+
+if ( ! function_exists( 'language_attributes' ) ) {
+	function language_attributes() {
+		echo 'lang="en"';
+	}
+}
+
 if ( ! function_exists( 'is_user_logged_in' ) ) {
 	function is_user_logged_in() {
 		return ! empty( $GLOBALS['wp_test_current_user'] );
