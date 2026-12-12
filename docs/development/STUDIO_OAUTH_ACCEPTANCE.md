@@ -127,9 +127,10 @@ to another origin.
 
 If that forwarding behavior is required, a site operator can configure one
 additional bare HTTPS origin for the exact registered client and complete
-callback URI. Add the filter in trusted site code after verifying ownership of
-both origins and how the client forwards authorization responses. The example
-uses fictitious values.
+callback URI. Verify ownership of both origins and how the client forwards
+authorization responses. Register the filter in trusted site code before
+WordPress `init` priority 0, for example during plugin load. The example uses
+fictitious values.
 
 ```php
 add_filter(
@@ -157,17 +158,26 @@ For dynamic registration, start the connection and pause at the unsubmitted
 consent form. In **Mycelium → AI Connections → Clients**, inspect the
 registration and match its **Client ID** and **Redirect URIs** against the
 current attempt in the site's own admin session. Display names can repeat.
-Configure the reviewed binding for those exact values and reload the still
-unsubmitted consent page to render the new policy. A replacement registration
-with a new ID needs its own reviewed binding.
+Configure the reviewed binding for those exact values. Reload only the
+initial consent page opened by a GET if no form has been submitted in this
+attempt. A role confirmation page comes from a POST. Never reload that page
+or replay a submitted form. If a form was submitted before the binding was
+configured, start a fresh connection from the client and verify the
+registration again. A new client ID needs its own reviewed binding.
 
 Authorize only the required scopes and submit each consent form once. If the
 page stays in place after submitting or reports an unavailable form, start a
-fresh attempt from the client and verify its registration again. Verify token
-exchange and a harmless read separately. Record only non-sensitive status,
-origins and scope names. After testing, remove the binding to restore the
-default policy on subsequent consent pages. Revoke a confirmed test-only
-grant using the existing clients screen if it should be retired.
+fresh attempt from the client. Verify token exchange and a harmless read
+separately. Record only non-sensitive status, origins and scope names.
+
+After testing, remove the binding to restore the default policy on future
+consent pages. Existing credentials and issued codes retain their usual
+lifetimes and revocation rules. **Revoke client** in the Clients screen
+invalidates the entire registration, including all users' access tokens,
+refresh credentials and outstanding authorization codes for that client.
+Use that action only with separate explicit authorization after verifying the
+exact registration is dedicated to the disposable test. A display name or
+the latest token does not establish that. Leave shared registrations in place.
 
 ## Evidence states
 
