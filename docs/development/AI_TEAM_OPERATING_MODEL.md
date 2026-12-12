@@ -72,13 +72,19 @@ carry the team's identity.
 1. Prefer native exact custom role selection when the supported interface
    exposes it and the invocation verifies the selected role. A role file,
    task label, model list, or worker self-report alone establishes no native
-   selection or availability.
+   selection or availability. For a native custom agent, the role file's model
+   and reasoning effort take precedence over corresponding spawn selections.
+   Native agents inherit the parent sandbox and approval policy. A read-only
+   instruction or role-file sandbox setting does not independently enforce
+   isolation. Use an appropriately constrained execution environment when a
+   technical control is required. See the [subagent documentation](https://learn.chatgpt.com/docs/agent-configuration/subagents).
 2. On the CLI, use
    [`scripts/codex-worker.sh`](../../scripts/codex-worker.sh)
    with `--agent <TOML name>` when exact native selection is unavailable.
    The adapter places the TOML role instructions before the delimited parent
-   assignment in the ordinary user prompt. It uses the role's configured model,
-   reasoning, and sandbox. The adapter rejects unknown and duplicate roles
+   assignment in the ordinary user prompt. It uses the role's configured model
+   and reasoning, and passes its configured sandbox separately to the CLI. The
+   adapter rejects unknown and duplicate roles
    and prevents per-call model, reasoning, and sandbox overrides in role mode.
    It verifies ChatGPT authentication, clears ambient `OPENAI_API_KEY` from the
    child, and refuses workspace-write on a dirty worktree unless deliberately
