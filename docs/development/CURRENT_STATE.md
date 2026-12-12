@@ -1,11 +1,14 @@
 # Current development state
 
-_Updated 3 October 2026. This is the entry point for continuing development;
-it records current evidence and points to dated records without rewriting their
-history. [Issue #103](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/103)
-tracks this reconciliation._
+Start with the intended checkout. Run `python3 bin/development-status.py --mode resume --fresh` and read the active [GitHub issue or PR](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues). Use the [workspace procedure](WORKSPACE_AND_DELIVERY.md) and [operating model](AI_TEAM_OPERATING_MODEL.md) to establish scope, ownership, and checks.
 
-## What is current
+On 2026-12-12, GitHub `main` matched commit `16fbac72cb53e71436469867000463b87bccf004` for Mycelium 0.2.1. GitHub returned no workflow runs or statuses for that commit. Actions enablement remains unknown. Founder acceptance remains open in [#78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78) and [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95). The inactive observer remains preserved under [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120). [#128](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/128) is a future investigation.
+
+## Historical reconciliation — 3 October 2026
+
+The entries below preserve the snapshot associated with [#103](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/103). Read branch, CI, package, issue, and Studio claims as observations from that date. Verify conditions in the active checkout and task before using any recorded procedure.
+
+### Baseline observed on 3 October
 
 - `main` is clean at `fb391ed5dc9808211a55a1d40c646e1cccbf4cb6` and matches
   the reviewed remote baseline. It is the source reference, not an active
@@ -28,7 +31,7 @@ tracks this reconciliation._
   interpreters. The serving-PHP uncertainty is resolved, but this is not a
   formal WordPress 7.1.2 compatibility claim.
 
-## Package evidence
+### Package evidence at reconciliation
 
 The latest founder test package is `mycelium-0.2.0-dev.11-245d938.zip`, built
 from clean source `245d9388e5977e9f877549f80fd06320c766d805`. Its SHA-256 is
@@ -41,7 +44,7 @@ later [#99 packaging record](https://github.com/Wicked-Evolutions/Mycelium-for-W
 The package is test evidence, not a release, publication, deployment, or
 founder acceptance.
 
-## Workspaces and investigations
+### Workspaces and investigations at reconciliation
 
 | Item | Current disposition | Next action |
 | --- | --- | --- |
@@ -59,7 +62,7 @@ discontinued for Mycelium. Its 18 generated graph/dashboard files were removed
 after exact archival matching; it is not a product feature or development
 dependency.
 
-## Reconciliation status
+### Reconciliation findings
 
 The recovery record is preserved in [#101](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/101).
 Older development files remain useful evidence but are not current directions.
@@ -89,7 +92,7 @@ The following work is planned separately and does not close automatically:
   and require separate reconciliation.
 - Functional Chat and Dashboard expansion are later product phases.
 
-## Continuing safely in Studio
+### Studio procedure recorded at reconciliation
 
 For each task, name one writer and a focused branch from freshly verified main.
 Install or update dependencies only in that active worktree. Before linking a
@@ -107,7 +110,7 @@ from Studio. No Studio relink was performed or verified in this pass; its clean
 main link works. Return a completed task to clean main only through the same
 verified procedure, and retain a backup before any risky database change.
 
-## How to start the next task
+### Task startup procedure recorded at reconciliation
 
 1. Run `python3 bin/development-status.py --mode resume --fresh` in the
    intended checkout and read the active issue, acceptance criteria, and this
