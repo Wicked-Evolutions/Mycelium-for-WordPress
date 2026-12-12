@@ -117,6 +117,58 @@ database backup only when restoration of the link is insufficient.
    used after restart. Restore the normal local policy afterwards and verify
    the development configuration and live configuration remain separate.
 
+## Consent when an HTTPS callback redirects to another origin
+
+Prefer registering the client's final HTTPS callback directly when the client
+supports it. By default, the consent form's Content Security Policy (CSP)
+allows the site and the exact origin of the registered callback. Some browsers
+block the redirect after a form submission if the callback forwards the browser
+to another origin.
+
+If that forwarding behavior is required, a site operator can configure one
+additional bare HTTPS origin for the exact registered client and complete
+callback URI. Add the filter in trusted site code after verifying ownership of
+both origins and how the client forwards authorization responses. The example
+uses fictitious values.
+
+```php
+add_filter(
+    'mycelium_oauth_consent_callback_origins',
+    static function (): array {
+        return array(
+            '00000000-0000-4000-8000-000000000001' => array(
+                'https://login.example.test/oauth/callback' => 'https://app.example.test',
+            ),
+        );
+    }
+);
+```
+
+The filter receives only the default map. Specify the registered callback
+exactly, including any query string. The added origin must contain only an
+HTTPS scheme, a hostname or canonical IPv4 address, and an optional port.
+It covers every path at that origin, including form submissions if the browser
+applies the policy to them. The OAuth response still goes to the registered
+callback. Mycelium does not discover, follow or validate the client's
+subsequent redirects. Browser enforcement varies, so verify the callback in
+the browser used for the connection.
+
+For dynamic registration, start the connection and pause at the unsubmitted
+consent form. In **Mycelium → AI Connections → Clients**, inspect the
+registration and match its **Client ID** and **Redirect URIs** against the
+current attempt in the site's own admin session. Display names can repeat.
+Configure the reviewed binding for those exact values and reload the still
+unsubmitted consent page to render the new policy. A replacement registration
+with a new ID needs its own reviewed binding.
+
+Authorize only the required scopes and submit each consent form once. If the
+page stays in place after submitting or reports an unavailable form, start a
+fresh attempt from the client and verify its registration again. Verify token
+exchange and a harmless read separately. Record only non-sensitive status,
+origins and scope names. After testing, remove the binding to restore the
+default policy on subsequent consent pages. Revoke a confirmed test-only
+grant using the existing clients screen if it should be retired.
+
 ## Evidence states
 
 Keep the following claims distinct:

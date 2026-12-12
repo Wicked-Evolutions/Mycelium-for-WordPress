@@ -26,6 +26,10 @@ use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentScreenRenderer;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RenderedScopeNonce;
 
 final class ConsentScreenRendererTest extends TestCase {
+	private const CALLBACK_ORIGIN_FILTER = 'mycelium_oauth_consent_callback_origins';
+	private const REGISTERED_CALLBACK     = 'https://login.example.test/callback?flow=one%20two';
+	private const CLIENT_ID               = 'fixture-client';
+
 	private bool $had_original_wpdb;
 	private $original_wpdb;
 
@@ -46,6 +50,7 @@ final class ConsentScreenRendererTest extends TestCase {
 		} else {
 			unset( $GLOBALS['wpdb'] );
 		}
+		remove_all_filters( self::CALLBACK_ORIGIN_FILTER );
 		parent::tearDown();
 	}
 
@@ -136,6 +141,93 @@ final class ConsentScreenRendererTest extends TestCase {
 			'port zero' => array( 'http://127.0.0.1:0/callback' ),
 			'port above maximum' => array( 'http://127.0.0.1:65536/callback' ),
 		);
+	}
+
+	public function test_csp_adds_one_origin_for_the_exact_client_and_registered_callback(): void {
+		$unconfigured = $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID );
+		$this->assertStringContainsString( "form-action 'self' https://login.example.test;", $unconfigured );
+		add_filter( self::CALLBACK_ORIGIN_FILTER, function ( ...$args ): array {
+			$this->assertSame( array( array() ), $args, 'The filter must receive only the default map.' );
+			return array(
+				self::CLIENT_ID => array( self::REGISTERED_CALLBACK => 'https://App.Example.test:8443' ),
+				'other-client' => array( self::REGISTERED_CALLBACK => 'https://other.example.test' ),
+			);
+		}, 10, 10 );
+
+		$this->assertSame(
+			str_replace( 'https://login.example.test;', 'https://login.example.test https://app.example.test:8443;', $unconfigured ),
+			$this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID )
+		);
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, '' ) );
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, 'Fixture-Client' ) );
+		$this->assertSame( $unconfigured, $this->csp_for( 'https://login.example.test/other?flow=one%20two', self::CLIENT_ID ) );
+		$this->assertSame( $unconfigured, $this->csp_for( 'https://login.example.test/callback?flow=one+two', self::CLIENT_ID ) );
+		$this->assertSame( $unconfigured, $this->csp_for( 'https://Login.Example.test/callback?flow=one%20two', self::CLIENT_ID ) );
+	}
+
+	/** @dataProvider non_https_or_local_callback_provider */
+	public function test_csp_ignores_bindings_for_existing_loopback_and_invalid_callbacks( string $redirect_uri ): void {
+		$unconfigured = $this->csp_for( $redirect_uri );
+		add_filter( self::CALLBACK_ORIGIN_FILTER, function (): array {
+			$this->fail( 'The origin filter must not run for this callback.' );
+		} );
+
+		$this->assertSame( $unconfigured, $this->csp_for( $redirect_uri, self::CLIENT_ID ) );
+	}
+
+	public static function non_https_or_local_callback_provider(): array {
+		return array(
+			'IPv4 loopback callback' => array( 'http://127.0.0.1:49152/callback' ),
+			'IPv6 loopback callback' => array( 'http://[::1]:49152/callback' ),
+			'HTTPS loopback callback' => array( 'https://127.0.0.1:49152/callback' ),
+			'invalid registered callback origin' => array( 'https://invalid*.example.test/callback' ),
+		);
+	}
+
+	/** @dataProvider unavailable_binding_provider */
+	public function test_csp_rejects_malformed_or_redundant_bindings( mixed $bindings ): void {
+		$unconfigured = $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID );
+		add_filter( self::CALLBACK_ORIGIN_FILTER, static fn() => $bindings );
+
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+	}
+
+	public static function unavailable_binding_provider(): array {
+		$cases = array(
+			'invalid map' => array( 'https://app.example.test' ),
+			'invalid client entry' => array( array( self::CLIENT_ID => 'https://app.example.test' ) ),
+		);
+		$invalid_origins = array(
+			'multiple origins array'  => array( 'https://app.example.test', 'https://other.example.test' ),
+			'multiple origins string' => 'https://app.example.test https://other.example.test',
+			'wildcard'               => 'https://*.example.test',
+			'cleartext'              => 'http://app.example.test',
+			'protocol relative'      => '//app.example.test',
+			'path'                   => 'https://app.example.test/callback',
+			'root path'              => 'https://app.example.test/',
+			'query'                  => 'https://app.example.test?flow=one',
+			'empty query'            => 'https://app.example.test?',
+			'fragment'               => 'https://app.example.test#flow',
+			'userinfo'               => 'https://name@app.example.test',
+			'empty port'             => 'https://app.example.test:',
+			'zero port'              => 'https://app.example.test:0',
+			'out of range port'      => 'https://app.example.test:65536',
+			'non-canonical port'     => 'https://app.example.test:0443',
+			'directive separator'    => 'https://app.example.test;form-action',
+			'line break'             => "https://app.example.test\r\n",
+			'backslash'              => 'https://app.example.test\\path',
+			'invalid hostname'       => 'https://-app.example.test',
+			'trailing hostname dot'  => 'https://app.example.test.',
+			'ambiguous IPv4'         => 'https://127.1',
+			'hex IPv4'               => 'https://0x7f000001',
+			'same origin'            => 'https://login.example.test',
+			'same origin with port'  => 'https://LOGIN.example.test:443',
+		);
+		foreach ( $invalid_origins as $case => $origin ) {
+			$cases[ $case ] = array( array( self::CLIENT_ID => array( self::REGISTERED_CALLBACK => $origin ) ) );
+		}
+
+		return $cases;
 	}
 
 	public function test_html_round_trips_oauth_flow_parameters_as_hidden_inputs(): void {
@@ -242,14 +334,22 @@ final class ConsentScreenRendererTest extends TestCase {
 		$this->assertStringContainsString( 'name="' . ConsentScreenRenderer::DECISION_FIELD . '" value="' . ConsentScreenRenderer::DECISION_DENY . '"', $html );
 	}
 
+	public function test_role_selection_and_confirmation_both_explain_how_to_retry(): void {
+		foreach ( array( null, 'editor' ) as $selected_role ) {
+			$html = ConsentScreenRenderer::build_html( $this->params( array( 'selected_role' => $selected_role ) ) );
+			$this->assertStringContainsString( 'Submit each form only once.', $html );
+			$this->assertStringContainsString( 'start a new connection attempt in your client.', $html );
+		}
+	}
+
 	/** Collapse whitespace runs to a single space — lets attribute-order assertions ignore tab/newline alignment. */
 	private function collapse_ws( string $html ): string {
 		return (string) preg_replace( '/\s+/', ' ', $html );
 	}
 
-	private function csp_for( string $redirect_uri ): string {
+	private function csp_for( string $redirect_uri, string $client_id = '' ): string {
 		$method = new \ReflectionMethod( ConsentScreenRenderer::class, 'content_security_policy' );
-		return (string) $method->invoke( null, $redirect_uri );
+		return (string) $method->invoke( null, $redirect_uri, $client_id );
 	}
 
 	// ─── Notice copy reflects the consent reason ────────────────────────────────

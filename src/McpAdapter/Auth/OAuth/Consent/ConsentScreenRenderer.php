@@ -72,7 +72,10 @@ final class ConsentScreenRenderer {
 	 * }
 	 */
 	public static function render( array $params ): never {
-		$csp  = self::content_security_policy( (string) ( $params['redirect_uri'] ?? '' ) );
+		$csp  = self::content_security_policy(
+			(string) ( $params['redirect_uri'] ?? '' ),
+			(string) ( $params['client_id'] ?? '' )
+		);
 		$html = self::build_html( $params );
 
 		status_header( 200 );
@@ -80,6 +83,7 @@ final class ConsentScreenRenderer {
 		header( 'Cache-Control: no-store, no-cache, max-age=0' );
 		header( 'Pragma: no-cache' );
 		header( 'X-Frame-Options: DENY' );
+		header( 'Referrer-Policy: no-referrer' );
 		header( $csp );
 
 		echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- HTML built by build_html(); all dynamic values escaped at insertion.
@@ -207,6 +211,10 @@ final class ConsentScreenRenderer {
 			<?php self::render_scope_groups( $rendered_scopes, $decision, $previously_at ); ?>
 		</section>
 
+		<p class="wp-mcp-consent-hint">
+			<?php esc_html_e( 'Submit each form only once. If this page does not advance, start a new connection attempt in your client.', 'mcp-adapter' ); ?>
+		</p>
+
 		<section class="wp-mcp-consent-actions">
 			<button type="submit"
 			        name="<?php echo esc_attr( self::DECISION_FIELD ); ?>"
@@ -241,18 +249,66 @@ final class ConsentScreenRenderer {
 	 * The authorize endpoint calls render() only after it has validated the
 	 * request's redirect_uri against the registered client. A form POST first
 	 * targets this same origin, then success redirects to that registered
-	 * callback. Keep form-action self-only by default, but permit exactly the
-	 * callback origin so CSP-aware browsers can follow that post-consent
-	 * redirect. Never place a raw URI, query, state, or wildcard in a header.
+	 * callback. By default, form-action allows the site and the callback
+	 * origin. A site operator may explicitly allow one additional HTTPS origin
+	 * for that client and registered callback. Never put a raw URI, query,
+	 * state, or wildcard in a header.
 	 */
-	private static function content_security_policy( string $redirect_uri ): string {
+	private static function content_security_policy( string $redirect_uri, string $client_id = '' ): string {
 		$directive = "Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'";
 		$origin    = self::redirect_origin_for_csp( $redirect_uri );
 		if ( null !== $origin ) {
 			$directive .= ' ' . $origin;
+			$extra_origin = self::configured_callback_origin( $client_id, $redirect_uri, $origin );
+			if ( null !== $extra_origin ) {
+				$directive .= ' ' . $extra_origin;
+			}
 		}
 
 		return $directive . "; frame-ancestors 'none'";
+	}
+
+	/**
+	 * Find the one additional origin explicitly trusted for a registered callback.
+	 */
+	private static function configured_callback_origin( string $client_id, string $redirect_uri, string $callback_origin ): ?string {
+		if ( '' === $client_id || ! str_starts_with( $callback_origin, 'https://' ) ) {
+			return null;
+		}
+		if ( in_array( parse_url( $callback_origin, PHP_URL_HOST ), array( '127.0.0.1', '[::1]' ), true ) ) {
+			return null;
+		}
+
+		/**
+		 * Additional consent form-action origin, keyed by client ID and full registered HTTPS redirect URI.
+		 *
+		 * Supply a trusted site-side map with a bare HTTPS origin at each binding.
+		 * The origin covers every path on that origin. The hook receives no request data.
+		 *
+		 * @param array<string,array<string,string>> $bindings Trusted consent callback origin bindings.
+		 */
+		$bindings        = apply_filters( 'mycelium_oauth_consent_callback_origins', array() );
+		$client_bindings = is_array( $bindings ) ? ( $bindings[ $client_id ] ?? null ) : null;
+		$extra           = is_array( $client_bindings ) ? ( $client_bindings[ $redirect_uri ] ?? null ) : null;
+		if ( ! is_string( $extra ) || 1 !== preg_match( '~\Ahttps://([a-z0-9.-]+)(?::[1-9][0-9]{0,4})?\z~i', $extra, $matches ) ) {
+			return null;
+		}
+
+		// Reject alternative IPv4 spellings that browsers can interpret as IP addresses.
+		$host = $matches[1];
+		if ( str_ends_with( $host, '.' ) || (
+			1 === preg_match( '~(?:^|\.)(?:[0-9]+|0x[0-9a-f]*)\z~i', $host )
+			&& ! filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 )
+		) ) {
+			return null;
+		}
+
+		$origin = self::redirect_origin_for_csp( $extra );
+		if ( null === $origin || preg_replace( '/:443\z/', '', $origin ) === preg_replace( '/:443\z/', '', $callback_origin ) ) {
+			return null;
+		}
+
+		return $origin;
 	}
 
 	/**
@@ -417,7 +473,7 @@ final class ConsentScreenRenderer {
 	<h1 class="wp-mcp-consent-h1"><?php echo esc_html( $title ); ?></h1>
 	<p class="wp-mcp-consent-error"><?php echo esc_html( $detail ); ?></p>
 	<p class="wp-mcp-consent-footer-text">
-		<?php esc_html_e( 'No authorization has been granted. You can safely close this tab.', 'mcp-adapter' ); ?>
+		<?php esc_html_e( 'You can safely close this tab.', 'mcp-adapter' ); ?>
 	</p>
 </main>
 </body>
