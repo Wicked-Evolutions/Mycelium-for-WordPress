@@ -110,8 +110,14 @@ if [[ "$SANDBOX" != "read-only" && "$SANDBOX" != "workspace-write" ]]; then
   exit 2
 fi
 
-if [[ "$SANDBOX" == "workspace-write" && "$ALLOW_DIRTY" -eq 0 ]]; then
-  if [[ -n "$(git -C "$WORKDIR" status --porcelain)" ]]; then
+if [[ "$SANDBOX" == "workspace-write" ]]; then
+  WORKTREE_STATUS=""
+  if ! WORKTREE_STATUS="$(git -C "$WORKDIR" status --porcelain 2>/dev/null)"; then
+    printf '%s\n' \
+      'Unable to inspect the worktree status. Refusing workspace-write launch.' >&2
+    exit 2
+  fi
+  if [[ -n "$WORKTREE_STATUS" && "$ALLOW_DIRTY" -eq 0 ]]; then
     printf '%s\n' \
       'Refusing workspace-write in a dirty worktree.' \
       'Create a dedicated clean worktree, or pass --allow-dirty only after reviewing ownership.' >&2
