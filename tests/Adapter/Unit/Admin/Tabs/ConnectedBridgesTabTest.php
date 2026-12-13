@@ -499,6 +499,9 @@ class ConnectedBridgesTabTest extends TestCase {
 			ConnectedBridgesTab::handle_action();
 			$this->assertSame( $replacement, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
 			$GLOBALS['wp_test_users'][9]['site_memberships'] = array( 2 );
+			$html = $this->capture_render();
+			$this->assertStringNotContainsString( 'DedicatedConsentMember', $html );
+			$this->assertStringContainsString( 'Remove allowance', $html );
 			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding . '_' . $replacement['id'] );
 			ConnectedBridgesTab::handle_action();
 			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );

@@ -318,9 +318,9 @@ final class ConnectedBridgesTab {
 							?>
 						</p>
 						<?php
-						$login = $allowance['user_id'] === get_current_user_id() || current_user_can( 'list_users' )
-							? self::user_login( $allowance['user_id'] )
-							: '';
+						$can_view_login = ( $allowance['user_id'] === get_current_user_id() || current_user_can( 'list_users' ) )
+							&& is_user_member_of_blog( $allowance['user_id'], get_current_blog_id() );
+						$login = $can_view_login ? self::user_login( $allowance['user_id'] ) : '';
 						if ( '' !== $login ) :
 							?>
 							<p><?php esc_html_e( 'WordPress login for consent', 'mcp-adapter' ); ?> <code><?php echo esc_html( $login ); ?></code></p>
