@@ -22,6 +22,7 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth\Consent;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentDecision;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentCallbackAllowance;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentScreenRenderer;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\RenderedScopeNonce;
 
@@ -29,6 +30,8 @@ final class ConsentScreenRendererTest extends TestCase {
 	private const CALLBACK_ORIGIN_FILTER = 'mycelium_oauth_consent_callback_origins';
 	private const REGISTERED_CALLBACK     = 'https://login.example.test/callback?flow=one%20two';
 	private const CLIENT_ID               = 'fixture-client';
+	private const CALLBACK_ORIGIN         = 'https://login.example.test';
+	private const CONSENT_USER            = 717;
 
 	private bool $had_original_wpdb;
 	private $original_wpdb;
@@ -38,6 +41,8 @@ final class ConsentScreenRendererTest extends TestCase {
 		$this->had_original_wpdb = array_key_exists( 'wpdb', $GLOBALS );
 		$this->original_wpdb     = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_transients'] = array();
+		$GLOBALS['wp_test_current_user'] = self::CONSENT_USER;
+		$GLOBALS['wp_test_users'][ self::CONSENT_USER ] = array( 'user_login' => 'consent_member' );
 		$GLOBALS['wpdb'] = new class {
 			public function prepare( $query, ...$args ): string { return (string) $query; }
 			public function get_var( $query ) { return '1'; }
@@ -50,6 +55,7 @@ final class ConsentScreenRendererTest extends TestCase {
 		} else {
 			unset( $GLOBALS['wpdb'] );
 		}
+		unset( $GLOBALS['wp_test_current_user'], $GLOBALS['wp_test_users'][ self::CONSENT_USER ], $GLOBALS['wp_test_blog_id'] );
 		remove_all_filters( self::CALLBACK_ORIGIN_FILTER );
 		parent::tearDown();
 	}
@@ -143,36 +149,63 @@ final class ConsentScreenRendererTest extends TestCase {
 		);
 	}
 
-	public function test_csp_adds_one_origin_for_the_exact_client_and_registered_callback(): void {
+	public function test_csp_adds_one_origin_for_the_exact_site_user_client_and_registered_callback(): void {
 		$unconfigured = $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID );
 		$this->assertStringContainsString( "form-action 'self' https://login.example.test;", $unconfigured );
-		add_filter( self::CALLBACK_ORIGIN_FILTER, function ( ...$args ): array {
-			$this->assertSame( array( array() ), $args, 'The filter must receive only the default map.' );
-			return array(
-				self::CLIENT_ID => array( self::REGISTERED_CALLBACK => 'https://App.Example.test:8443' ),
-				'other-client' => array( self::REGISTERED_CALLBACK => 'https://other.example.test' ),
-			);
-		}, 10, 10 );
+		$binding = ConsentCallbackAllowance::binding( self::CLIENT_ID, self::REGISTERED_CALLBACK );
+		$this->assertTrue( ConsentCallbackAllowance::save( $binding, self::CALLBACK_ORIGIN, 'https://App.Example.test:8443', self::CONSENT_USER ) );
 
-		$this->assertSame(
-			str_replace( 'https://login.example.test;', 'https://login.example.test https://app.example.test:8443;', $unconfigured ),
-			$this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID )
-		);
+		$configured = str_replace( 'https://login.example.test;', 'https://login.example.test https://app.example.test:8443;', $unconfigured );
+		$this->assertSame( $configured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+		$this->assertSame( $configured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ), 'An allowance survives the role confirmation render.' );
 		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, '' ) );
 		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, 'Fixture-Client' ) );
 		$this->assertSame( $unconfigured, $this->csp_for( 'https://login.example.test/other?flow=one%20two', self::CLIENT_ID ) );
 		$this->assertSame( $unconfigured, $this->csp_for( 'https://login.example.test/callback?flow=one+two', self::CLIENT_ID ) );
 		$this->assertSame( $unconfigured, $this->csp_for( 'https://Login.Example.test/callback?flow=one%20two', self::CLIENT_ID ) );
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID, 718 ) );
+		$GLOBALS['wp_test_current_user'] = 718;
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+		$GLOBALS['wp_test_current_user'] = self::CONSENT_USER;
+		$GLOBALS['wp_test_blog_id'] = 2;
+		$GLOBALS['wp_test_users'][ self::CONSENT_USER ]['site_memberships'] = array( 1, 2 );
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+		$GLOBALS['wp_test_blog_id'] = 1;
+		$GLOBALS['wp_test_users'][ self::CONSENT_USER ]['site_memberships'] = array( 2 );
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+	}
+
+	public function test_csp_does_not_consult_the_unreleased_draft_filter(): void {
+		add_filter( self::CALLBACK_ORIGIN_FILTER, function (): array {
+			$this->fail( 'The draft filter must not contribute extra origins.' );
+		} );
+		$this->assertStringNotContainsString( 'https://app.example.test', $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+	}
+
+	public function test_consent_shows_the_fingerprint_and_only_the_effective_extra_origin(): void {
+		$params = $this->params( array(
+			'client_id'    => self::CLIENT_ID,
+			'redirect_uri' => self::REGISTERED_CALLBACK,
+			'user_id'      => self::CONSENT_USER,
+		) );
+		$binding = ConsentCallbackAllowance::binding( self::CLIENT_ID, self::REGISTERED_CALLBACK );
+		$html = ConsentScreenRenderer::build_html( $params );
+		$this->assertStringContainsString( 'Registration fingerprint', $html );
+		$this->assertStringContainsString( '<code>' . ConsentCallbackAllowance::fingerprint( $binding ) . '</code>', $html );
+		$this->assertStringNotContainsString( $binding, $html );
+		$this->assertStringNotContainsString( 'temporarily allowed', $html );
+		$this->assertTrue( ConsentCallbackAllowance::save( $binding, self::CALLBACK_ORIGIN, 'https://app.example.test', self::CONSENT_USER ) );
+		$html = ConsentScreenRenderer::build_html( $params );
+		$this->assertStringContainsString( 'temporarily allowed this client to continue consent through https://app.example.test', $html );
+		$params['selected_role'] = 'author';
+		$html = ConsentScreenRenderer::build_html( $params );
+		$this->assertStringContainsString( 'temporarily allowed this client to continue consent through https://app.example.test', $html );
 	}
 
 	/** @dataProvider non_https_or_local_callback_provider */
 	public function test_csp_ignores_bindings_for_existing_loopback_and_invalid_callbacks( string $redirect_uri ): void {
-		$unconfigured = $this->csp_for( $redirect_uri );
-		add_filter( self::CALLBACK_ORIGIN_FILTER, function (): array {
-			$this->fail( 'The origin filter must not run for this callback.' );
-		} );
-
-		$this->assertSame( $unconfigured, $this->csp_for( $redirect_uri, self::CLIENT_ID ) );
+		$this->assertNull( ConsentCallbackAllowance::binding( self::CLIENT_ID, $redirect_uri ) );
+		$this->assertSame( $this->csp_for( $redirect_uri ), $this->csp_for( $redirect_uri, self::CLIENT_ID ) );
 	}
 
 	public static function non_https_or_local_callback_provider(): array {
@@ -184,21 +217,16 @@ final class ConsentScreenRendererTest extends TestCase {
 		);
 	}
 
-	/** @dataProvider unavailable_binding_provider */
-	public function test_csp_rejects_malformed_or_redundant_bindings( mixed $bindings ): void {
+	/** @dataProvider invalid_origin_provider */
+	public function test_csp_rejects_malformed_or_redundant_origins( string $origin ): void {
 		$unconfigured = $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID );
-		add_filter( self::CALLBACK_ORIGIN_FILTER, static fn() => $bindings );
-
+		$binding = ConsentCallbackAllowance::binding( self::CLIENT_ID, self::REGISTERED_CALLBACK );
+		$this->assertFalse( ConsentCallbackAllowance::save( $binding, self::CALLBACK_ORIGIN, $origin, self::CONSENT_USER ) );
 		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
 	}
 
-	public static function unavailable_binding_provider(): array {
-		$cases = array(
-			'invalid map' => array( 'https://app.example.test' ),
-			'invalid client entry' => array( array( self::CLIENT_ID => 'https://app.example.test' ) ),
-		);
-		$invalid_origins = array(
-			'multiple origins array'  => array( 'https://app.example.test', 'https://other.example.test' ),
+	public static function invalid_origin_provider(): iterable {
+		$defects = array(
 			'multiple origins string' => 'https://app.example.test https://other.example.test',
 			'wildcard'               => 'https://*.example.test',
 			'cleartext'              => 'http://app.example.test',
@@ -222,12 +250,38 @@ final class ConsentScreenRendererTest extends TestCase {
 			'hex IPv4'               => 'https://0x7f000001',
 			'same origin'            => 'https://login.example.test',
 			'same origin with port'  => 'https://LOGIN.example.test:443',
+			'local address'          => 'https://127.0.0.1',
+			'local hostname'         => 'https://test.localhost',
 		);
-		foreach ( $invalid_origins as $case => $origin ) {
-			$cases[ $case ] = array( array( self::CLIENT_ID => array( self::REGISTERED_CALLBACK => $origin ) ) );
+		foreach ( $defects as $label => $origin ) {
+			yield $label => array( $origin );
 		}
+	}
 
-		return $cases;
+	public function test_csp_defaults_after_expiry_removal_and_malformed_persistence(): void {
+		$unconfigured = $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID );
+		$binding = ConsentCallbackAllowance::binding( self::CLIENT_ID, self::REGISTERED_CALLBACK );
+		$before = time();
+		$this->assertTrue( ConsentCallbackAllowance::save( $binding, self::CALLBACK_ORIGIN, 'https://app.example.test', self::CONSENT_USER ) );
+		$entry = ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN );
+		$this->assertGreaterThanOrEqual( $before + 480, $entry['expires_at'] );
+		$this->assertLessThanOrEqual( time() + 480, $entry['expires_at'] );
+		$this->assertFalse( ConsentCallbackAllowance::save( $binding, self::CALLBACK_ORIGIN, 'https://other.example.test', self::CONSENT_USER ) );
+		$this->assertSame( $entry, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+		$key = array_key_first( $GLOBALS['wp_test_transients'] );
+		foreach ( array(
+			null,
+			array_merge( $entry, array( 'origin' => array( $entry['origin'], 'https://other.example.test' ) ) ),
+			array_merge( $entry, array( 'origin' => 'https://app.example.test/path' ) ),
+			array_merge( $entry, array( 'user_id' => (string) self::CONSENT_USER ) ),
+			array_merge( $entry, array( 'expires_at' => time() + 3600 ) ),
+			array_merge( $entry, array( 'expires_at' => time() ) ),
+		) as $invalid ) {
+			$GLOBALS['wp_test_transients'][ $key ]['value'] = $invalid;
+			$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
+		}
+		$this->assertTrue( ConsentCallbackAllowance::remove( $binding ) );
+		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
 	}
 
 	public function test_html_round_trips_oauth_flow_parameters_as_hidden_inputs(): void {
@@ -347,9 +401,11 @@ final class ConsentScreenRendererTest extends TestCase {
 		return (string) preg_replace( '/\s+/', ' ', $html );
 	}
 
-	private function csp_for( string $redirect_uri, string $client_id = '' ): string {
-		$method = new \ReflectionMethod( ConsentScreenRenderer::class, 'content_security_policy' );
-		return (string) $method->invoke( null, $redirect_uri, $client_id );
+	private function csp_for( string $redirect_uri, string $client_id = '', int $user_id = self::CONSENT_USER ): string {
+		$policy = new \ReflectionMethod( ConsentScreenRenderer::class, 'callback_policy' );
+		$callback = $policy->invoke( null, compact( 'redirect_uri', 'client_id', 'user_id' ) );
+		$csp = new \ReflectionMethod( ConsentScreenRenderer::class, 'content_security_policy' );
+		return (string) $csp->invoke( null, $callback['origin'], $callback['extra_origin'] );
 	}
 
 	// ─── Notice copy reflects the consent reason ────────────────────────────────

@@ -125,59 +125,45 @@ allows the site and the exact origin of the registered callback. Some browsers
 block the redirect after a form submission if the callback forwards the browser
 to another origin.
 
-If that forwarding behavior is required, a site operator can configure one
-additional bare HTTPS origin for the exact registered client and complete
-callback URI. Verify ownership of both origins and how the client forwards
-authorization responses. Register the filter in trusted site code before
-WordPress `init` priority 0, for example during plugin load. The example uses
-fictitious values.
+If that forwarding behavior is required, use the built-in **Temporary consent
+callback** control in **Mycelium → AI Connections → Clients**. A site
+administrator can grant an eight-minute allowance for one extra HTTPS origin,
+one exact registered callback and one existing WordPress site member. For the
+procedure and trust considerations, see the [connection
+guide](../../README.md#connect-a-client-that-forwards-consent-to-another-https-origin).
 
-```php
-add_filter(
-    'mycelium_oauth_consent_callback_origins',
-    static function (): array {
-        return array(
-            '00000000-0000-4000-8000-000000000001' => array(
-                'https://login.example.test/oauth/callback' => 'https://app.example.test',
-            ),
-        );
-    }
-);
-```
+1. Use controlled distinct HTTPS origins for the registered callback, the
+   additional origin and a downstream origin outside the allowance. Verify
+   the default direct path and record browser enforcement for the forwarding
+   paths. The authorization response must always go to the exact registered
+   callback first.
+2. Start a fresh authorization with PKCE S256. Match the registration
+   fingerprint on consent and in Clients. Enter the exact dedicated site login
+   and the verified additional bare origin. Use the existing administrator
+   session in site admin. Verify that Network Admin and accounts without site
+   settings authority cannot change the allowance.
+3. Reload the initial, unsubmitted GET. Verify that consent shows the extra
+   origin and the CSP contains only the site and the expected origin sources.
+   Test a different client, callback and user separately. A role confirmation
+   page comes from a POST. Use a fresh attempt after any submitted form.
+4. Approve once with only the required grants. Confirm token exchange and a
+   harmless read separately from browser navigation. Check denial in a
+   separate fresh consent attempt and confirm that it issues no code. Confirm
+   a submitted form cannot be replayed and verify write denial without
+   invoking a mutating callback.
+5. Remove the allowance and verify the default CSP on a newly rendered
+   page. Repeat the check after natural expiry. Verify an issued credential
+   remains governed by its grants and normal lifetime. Client-wide revocation
+   invalidates the registration, tokens and outstanding codes. Use that
+   separate action only with explicit authorization for the verified client.
 
-The filter receives only the default map. Specify the registered callback
-exactly, including any query string. The added origin must contain only an
-HTTPS scheme, a hostname or canonical IPv4 address, and an optional port.
-It covers every path at that origin, including form submissions if the browser
-applies the policy to them. The OAuth response still goes to the registered
-callback. Mycelium does not discover, follow or validate the client's
-subsequent redirects. Browser enforcement varies, so verify the callback in
-the browser used for the connection.
+Record browser, WordPress, PHP and plugin versions along with non-sensitive
+status, origins and scope names. Keep callback queries, login names, codes,
+nonces, challenges, state, tokens and raw request data out of evidence.
 
-For dynamic registration, start the connection and pause at the unsubmitted
-consent form. In **Mycelium → AI Connections → Clients**, inspect the
-registration and match its **Client ID** and **Redirect URIs** against the
-current attempt in the site's own admin session. Display names can repeat.
-Configure the reviewed binding for those exact values. Reload only the
-initial consent page opened by a GET if no form has been submitted in this
-attempt. A role confirmation page comes from a POST. Never reload that page
-or replay a submitted form. If a form was submitted before the binding was
-configured, start a fresh connection from the client and verify the
-registration again. A new client ID needs its own reviewed binding.
-
-Authorize only the required scopes and submit each consent form once. If the
-page stays in place after submitting or reports an unavailable form, start a
-fresh attempt from the client. Verify token exchange and a harmless read
-separately. Record only non-sensitive status, origins and scope names.
-
-After testing, remove the binding to restore the default policy on future
-consent pages. Existing credentials and issued codes retain their usual
-lifetimes and revocation rules. **Revoke client** in the Clients screen
-invalidates the entire registration, including all users' access tokens,
-refresh credentials and outstanding authorization codes for that client.
-Use that action only with separate explicit authorization after verifying the
-exact registration is dedicated to the disposable test. A display name or
-the latest token does not establish that. Leave shared registrations in place.
+A later client-side connectivity failure occurred after a separate test had
+completed OAuth and a scoped read. Outbound connectivity investigation is
+deferred from this consent change.
 
 ## Evidence states
 

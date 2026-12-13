@@ -54,6 +54,36 @@ Existing credentials retain their issued expiry information. Policy changes appl
 
 Access-token expiry alone does not require another browser authorization while a valid automatic renewal path remains.
 
+### Connect a client that forwards consent to another HTTPS origin
+
+A site administrator can allow one additional HTTPS origin for eight minutes
+when an OAuth client needs to forward the browser after consent. Prefer
+registering the final callback directly when the client supports it.
+
+1. Start the connection as the dedicated WordPress site member and pause on
+   the initial consent page before submitting anything.
+2. In a separate site administrator session, open **Mycelium → AI Connections
+   → Clients**. Select the client's registration and match the **Registration
+   fingerprint** under **Temporary consent callback** to the one on the
+   consent page. Client display names can repeat.
+3. Verify both origins and the client's forwarding behavior. Enter the exact
+   WordPress login for consent and the additional bare HTTPS origin. For a
+   Muse registration at `https://agent.meta.ai` that you have verified forwards
+   to `https://muse.ai`, enter `https://muse.ai`. Confirm the match and select
+   **Allow for 8 minutes**.
+4. Reload only the initial unsubmitted consent page and verify that it shows
+   the additional origin. Review the requested access and submit each consent
+   form once. If a form was already submitted, start a fresh attempt and match
+   its fingerprint before continuing.
+5. Verify the connection with a tool call within the approved access. Select
+   **Remove allowance** when finished. Removal or expiry applies to newly
+   rendered consent pages. Issued credentials retain their normal lifetimes.
+
+The allowance covers every path at the additional origin and can allow direct
+form submission there. Browsers enforce this policy differently. Verify where
+the registered callback sends authorization responses, including any later
+redirects.
+
 ## Moving from older standalone plugins
 
 If you previously installed Abilities for AI, Abilities for Fluent Plugins or Abilities MCP Adapter, follow the separate [migration guide](MIGRATION.md). It covers backup, switching, verification and rollback.

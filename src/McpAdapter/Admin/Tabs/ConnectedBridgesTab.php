@@ -31,6 +31,7 @@ use WickedEvolutions\McpAdapter\Admin\Bridges\BoundaryAuditBuffer;
 use WickedEvolutions\McpAdapter\Admin\Bridges\BridgeRowProjector;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ClientRegistry;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthStorageException;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentCallbackAllowance;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
@@ -42,6 +43,9 @@ final class ConnectedBridgesTab {
 
 	/** Same-request feedback for the small policy form; no credentials or values are retained. */
 	private static string $policy_notice = '';
+
+	/** Same-request feedback for the callback control. */
+	private static string $callback_notice = '';
 
 	/** Filter hook reserved for the H.2.6 Authorization-header diagnostic. */
 	public const DIAGNOSTIC_FILTER = 'mcp_adapter_bridges_authorization_header_status';
@@ -56,6 +60,10 @@ final class ConnectedBridgesTab {
 	/** Action values. */
 	public const ACTION_REVOKE = 'revoke';
 	public const ACTION_SAVE_POLICY = 'save_renewal_policy';
+	public const ACTION_SAVE_CALLBACK = 'save_consent_callback_allowance';
+	public const ACTION_REMOVE_CALLBACK = 'remove_consent_callback_allowance';
+
+	private const CALLBACK_NONCE = 'mcp_bridges_callback_nonce';
 
 	/**
 	 * Render the tab body.
@@ -126,6 +134,7 @@ final class ConnectedBridgesTab {
 		$silent_cap = PolicyStore::consent_max_silent_days();
 		$now        = time();
 		$revoke_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES );
+		$show_fingerprints = ! is_network_admin() && current_user_can( 'manage_options' );
 		?>
 		<table class="widefat striped wp-mcp-adapter-table wp-mcp-bridges-table">
 			<thead>
@@ -149,6 +158,12 @@ final class ConnectedBridgesTab {
 						<a class="wp-mcp-adapter-inspect-link" data-mcp-inspect-client="<?php echo esc_attr( $row['client_id'] ); ?>" href="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'connections_view' => 'clients', 'mcp_client' => $row['client_id'] ) ) ); ?>"><strong><?php echo esc_html( '' !== $row['client_name'] ? $row['client_name'] : __( 'Unnamed client', 'mcp-adapter' ) ); ?></strong></a>
 						<?php if ( '' !== $row['software'] ) : ?>
 							<br><span class="wp-mcp-adapter-hint"><?php echo esc_html( $row['software'] ); ?></span>
+						<?php endif; ?>
+						<?php if ( $show_fingerprints ) : ?>
+							<?php foreach ( array_keys( self::callback_bindings( $client ) ) as $binding ) : ?>
+								<br><span class="screen-reader-text"><?php esc_html_e( 'Registration fingerprint', 'mcp-adapter' ); ?></span>
+								<code><?php echo esc_html( ConsentCallbackAllowance::fingerprint( $binding ) ); ?></code>
+							<?php endforeach; ?>
 						<?php endif; ?>
 					</td>
 					<td>
@@ -226,11 +241,176 @@ final class ConnectedBridgesTab {
 			<?php if ( 'expired' === $row['latest_token_state'] ) : ?><p class="wp-mcp-bridges-warning"><?php esc_html_e( 'Latest access token is expired. This summary cannot determine whether a refresh grant remains usable.', 'mcp-adapter' ); ?></p><?php endif; ?>
 			<h3><?php esc_html_e( 'Redirect URIs', 'mcp-adapter' ); ?></h3>
 			<?php if ( empty( $redirects ) ) : ?><p class="wp-mcp-adapter-hint">&mdash;</p><?php else : ?><ul class="wp-mcp-client-uri-list"><?php foreach ( $redirects as $uri ) : ?><li><code><?php echo esc_html( is_string( $uri ) ? $uri : '' ); ?></code></li><?php endforeach; ?></ul><?php endif; ?>
+			<?php self::render_callback_allowance( $client ); ?>
 			<h3><?php esc_html_e( 'Requested scopes', 'mcp-adapter' ); ?></h3><div class="wp-mcp-client-scopes"><?php if ( empty( $row['requested_scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['requested_scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></div>
 			<h3><?php esc_html_e( 'Latest granted scopes', 'mcp-adapter' ); ?></h3><p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Shown from one latest non-revoked token only; it is not a complete grant inventory.', 'mcp-adapter' ); ?></p><div class="wp-mcp-client-scopes"><?php if ( empty( $row['scopes'] ) ) : ?>&mdash;<?php else : foreach ( $row['scopes'] as $scope ) : self::render_scope( $scope ); endforeach; endif; ?></div>
 			<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Scopes never bypass MCP access, Mycelium policy, approvals, or WordPress permissions.', 'mcp-adapter' ); ?></p>
 			<?php if ( ! is_network_admin() ) : ?><form method="post" action="<?php echo esc_url( AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES ) ); ?>" class="wp-mcp-client-revoke"><?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?><input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( self::ACTION_REVOKE ); ?>"><input type="hidden" name="client_id" value="<?php echo esc_attr( $row['client_id'] ); ?>"><button type="submit" class="button button-secondary" onclick="return confirm('<?php echo esc_js( __( 'Revoke this client? Its registration, access tokens, refresh tokens, and authorization codes will be invalidated immediately.', 'mcp-adapter' ) ); ?>');"><?php esc_html_e( 'Revoke client', 'mcp-adapter' ); ?></button></form><?php endif; ?>
 		</aside>
+		<?php
+	}
+
+	/**
+	 * Return supported callbacks from a registry row, keyed by their exact site-bound digest.
+	 *
+	 * @return array<string,string> Full binding digest => registered callback origin.
+	 */
+	private static function callback_bindings( object $client ): array {
+		$redirects = json_decode( (string) ( $client->redirect_uris ?? '' ), true );
+		$bindings = array();
+		foreach ( is_array( $redirects ) && array_is_list( $redirects ) ? $redirects : array() as $uri ) {
+			if ( ! is_string( $uri ) ) {
+				continue;
+			}
+			$binding = ConsentCallbackAllowance::binding( (string) $client->client_id, $uri );
+			if ( null !== $binding ) {
+				$bindings[ $binding ] = ConsentCallbackAllowance::eligible_callback_origin( $uri );
+			}
+		}
+
+		return $bindings;
+	}
+
+	private static function render_callback_allowance( object $client ): void {
+		if ( is_network_admin() || ! current_user_can( 'manage_options' ) ) {
+			return;
+		}
+
+		$bindings = self::callback_bindings( $client );
+		if ( empty( $bindings ) ) {
+			return;
+		}
+
+		$client_id = (string) $client->client_id;
+		$form_url = AdapterAdminPage::tab_url( AdapterAdminPage::TAB_BRIDGES, array( 'connections_view' => 'clients', 'mcp_client' => $client_id ) );
+		?>
+		<h3><?php esc_html_e( 'Temporary consent callback', 'mcp-adapter' ); ?></h3>
+		<?php self::render_callback_notice(); ?>
+		<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Match the registration fingerprint on the open consent page. An allowance applies to this exact callback and one WordPress account for eight minutes.', 'mcp-adapter' ); ?></p>
+		<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Reload only the initial consent page before submitting anything. After any submission, including a role selection, start a fresh attempt and match the fingerprint again.', 'mcp-adapter' ); ?></p>
+		<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Removal and expiry apply to newly rendered consent pages. Issued credentials keep their normal lifetimes.', 'mcp-adapter' ); ?></p>
+		<?php foreach ( $bindings as $binding => $origin ) :
+			$allowance = ConsentCallbackAllowance::active( $binding, $origin );
+			$action = null === $allowance ? self::ACTION_SAVE_CALLBACK : self::ACTION_REMOVE_CALLBACK;
+			?>
+			<details class="wp-mcp-consent-callback-settings"<?php if ( 1 === count( $bindings ) || null !== $allowance ) : ?> open<?php endif; ?>>
+				<summary>
+					<?php esc_html_e( 'Registration fingerprint', 'mcp-adapter' ); ?>
+					<code><?php echo esc_html( ConsentCallbackAllowance::fingerprint( $binding ) ); ?></code>
+				</summary>
+				<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Registered callback origin', 'mcp-adapter' ); ?> <code><?php echo esc_html( $origin ); ?></code></p>
+				<form method="post" action="<?php echo esc_url( $form_url ); ?>">
+					<?php wp_nonce_field( $action . '_' . $binding, self::CALLBACK_NONCE, false ); ?>
+					<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( $action ); ?>">
+					<input type="hidden" name="client_id" value="<?php echo esc_attr( $client_id ); ?>">
+					<input type="hidden" name="callback_binding" value="<?php echo esc_attr( $binding ); ?>">
+					<?php if ( null !== $allowance ) : ?>
+						<p>
+							<?php
+							echo esc_html( sprintf(
+								/* translators: 1: additional HTTPS origin, 2: date and time in the site timezone */
+								__( 'Allows %1$s until %2$s (site time).', 'mcp-adapter' ),
+								$allowance['origin'],
+								wp_date( 'Y-m-d H:i:s', $allowance['expires_at'] )
+							) );
+							?>
+						</p>
+						<?php if ( $allowance['user_id'] === get_current_user_id() || current_user_can( 'list_users' ) ) : ?>
+							<p><?php esc_html_e( 'WordPress login for consent', 'mcp-adapter' ); ?> <code><?php echo esc_html( self::user_login( $allowance['user_id'] ) ); ?></code></p>
+						<?php endif; ?>
+						<button type="submit" class="button button-secondary"><?php esc_html_e( 'Remove allowance', 'mcp-adapter' ); ?></button>
+					<?php else : ?>
+						<p class="wp-mcp-adapter-hint">
+							<?php esc_html_e( 'The added origin permits every path there and can allow direct form submission. Browser enforcement varies. Verify both origins and confirm the registered callback forwards only to trusted destinations.', 'mcp-adapter' ); ?>
+						</p>
+						<p>
+							<label class="wp-mcp-consent-callback-field">
+								<?php esc_html_e( 'WordPress login for consent', 'mcp-adapter' ); ?>
+								<input type="text" name="callback_login" class="regular-text" required autocomplete="off" autocapitalize="off" spellcheck="false">
+							</label>
+							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Enter the exact login of the site member who will consent.', 'mcp-adapter' ); ?></span>
+						</p>
+						<p>
+							<label class="wp-mcp-consent-callback-field">
+								<?php esc_html_e( 'Additional HTTPS origin', 'mcp-adapter' ); ?>
+								<input type="url" name="callback_origin" class="regular-text" required placeholder="https://app.example.com" autocomplete="off" spellcheck="false">
+							</label>
+							<span class="wp-mcp-adapter-hint"><?php esc_html_e( 'Enter the HTTPS scheme and hostname with an optional port.', 'mcp-adapter' ); ?></span>
+						</p>
+						<p><label><input type="checkbox" name="callback_confirmed" value="1" required> <?php esc_html_e( 'I verified both origins, trust the forwarding behavior, and matched this fingerprint to the consent page.', 'mcp-adapter' ); ?></label></p>
+						<button type="submit" class="button button-secondary"><?php esc_html_e( 'Allow for 8 minutes', 'mcp-adapter' ); ?></button>
+					<?php endif; ?>
+				</form>
+			</details>
+		<?php endforeach; ?>
+		<?php
+	}
+
+	/** Authorize and match the submitted digest against the current active registry row. */
+	private static function handle_callback_action( string $action ): void {
+		$client_id = self::posted_string( 'client_id', false );
+		$binding   = self::posted_string( 'callback_binding', false );
+		$nonce     = self::posted_string( self::CALLBACK_NONCE, false );
+		self::$callback_notice = 'failed';
+
+		if ( null === $client_id || '' === $client_id || null === $binding || 1 !== preg_match( '/\A[a-f0-9]{64}\z/', $binding )
+			|| null === $nonce || ! wp_verify_nonce( $nonce, $action . '_' . $binding )
+		) {
+			return;
+		}
+
+		try {
+			$client = ClientRegistry::find( $client_id );
+		} catch ( OAuthStorageException ) {
+			return;
+		}
+		if ( null === $client || ! hash_equals( (string) $client->client_id, $client_id ) ) {
+			return;
+		}
+		$origin = self::callback_bindings( $client )[ $binding ] ?? null;
+		if ( null === $origin ) {
+			return;
+		}
+
+		if ( self::ACTION_REMOVE_CALLBACK === $action ) {
+			if ( ConsentCallbackAllowance::remove( $binding ) ) {
+				self::$callback_notice = 'removed';
+			}
+			return;
+		}
+
+		$extra_origin = self::posted_string( 'callback_origin', false );
+		$login = self::posted_string( 'callback_login', false );
+		if ( null === $extra_origin || null === $login || '' === $login || '1' !== self::posted_string( 'callback_confirmed', false ) ) {
+			return;
+		}
+
+		$current_user = get_userdata( get_current_user_id() );
+		$user = $current_user && hash_equals( (string) $current_user->user_login, $login )
+			? $current_user
+			: ( current_user_can( 'list_users' ) ? get_user_by( 'login', $login ) : false );
+
+		if ( $user && hash_equals( (string) $user->user_login, $login )
+			&& ConsentCallbackAllowance::save( $binding, $origin, $extra_origin, (int) $user->ID )
+		) {
+			self::$callback_notice = 'saved';
+		}
+	}
+
+	private static function render_callback_notice(): void {
+		$notice = self::$callback_notice;
+		self::$callback_notice = '';
+		if ( '' === $notice ) {
+			return;
+		}
+
+		$message = match ( $notice ) {
+			'saved'   => __( 'Temporary callback allowance saved.', 'mcp-adapter' ),
+			'removed' => __( 'Temporary callback allowance removed.', 'mcp-adapter' ),
+			default   => __( 'Could not change the allowance. Verify the registration, login and origin, then try again.', 'mcp-adapter' ),
+		};
+		?>
+		<p class="<?php echo esc_attr( 'failed' === $notice ? 'wp-mcp-bridges-warning' : 'wp-mcp-adapter-hint' ); ?>" role="status"><?php echo esc_html( $message ); ?></p>
 		<?php
 	}
 
@@ -350,7 +530,13 @@ final class ConnectedBridgesTab {
 			return;
 		}
 
-		$action = isset( $_POST[ self::ACTION_FIELD ] ) ? sanitize_key( wp_unslash( (string) $_POST[ self::ACTION_FIELD ] ) ) : '';
+		$action = self::posted_string( self::ACTION_FIELD, false );
+		if ( in_array( $action, array( self::ACTION_SAVE_CALLBACK, self::ACTION_REMOVE_CALLBACK ), true ) ) {
+			self::handle_callback_action( $action );
+			return;
+		}
+
+		$action = sanitize_key( $action ?? '' );
 		if ( '' === $action ) {
 			return;
 		}
@@ -534,7 +720,7 @@ final class ConnectedBridgesTab {
 	}
 
 	/** Read one scalar POST field without coercing malformed array input. */
-	private static function posted_string( string $field ): ?string {
+	private static function posted_string( string $field, bool $sanitize = true ): ?string {
 		if ( ! isset( $_POST[ $field ] ) ) {
 			return '';
 		}
@@ -542,7 +728,7 @@ final class ConnectedBridgesTab {
 		if ( ! is_string( $value ) ) {
 			return null;
 		}
-		return sanitize_text_field( wp_unslash( $value ) );
+		return $sanitize ? sanitize_text_field( wp_unslash( $value ) ) : wp_unslash( $value );
 	}
 
 	/** Convert a validated decimal duration only after it is proven to fit the policy limit. */
