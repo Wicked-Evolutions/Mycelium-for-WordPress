@@ -72,14 +72,16 @@ final class ConsentScreenRenderer {
 	 * }
 	 */
 	public static function render( array $params ): never {
-		$csp  = self::content_security_policy( (string) ( $params['redirect_uri'] ?? '' ) );
-		$html = self::build_html( $params );
+		$callback = self::callback_policy( $params );
+		$csp  = self::content_security_policy( $callback['origin'], $callback['extra_origin'] );
+		$html = self::build_html( $params, $callback );
 
 		status_header( 200 );
 		header( 'Content-Type: text/html; charset=utf-8' );
 		header( 'Cache-Control: no-store, no-cache, max-age=0' );
 		header( 'Pragma: no-cache' );
 		header( 'X-Frame-Options: DENY' );
+		header( 'Referrer-Policy: no-referrer' );
 		header( $csp );
 
 		echo $html; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- HTML built by build_html(); all dynamic values escaped at insertion.
@@ -93,7 +95,8 @@ final class ConsentScreenRenderer {
 	 * tests can assert structure, escape correctness, and nonce embedding
 	 * without the `exit` of the production render path.
 	 */
-	public static function build_html( array $params ): string {
+	public static function build_html( array $params, ?array $callback = null ): string {
+		$callback ??= self::callback_policy( $params );
 		$client_id      = (string) ( $params['client_id'] ?? '' );
 		$client_name    = (string) ( $params['client_name'] ?? __( 'Unnamed bridge', 'mcp-adapter' ) );
 		$redirect_uri   = (string) ( $params['redirect_uri'] ?? '' );
@@ -157,6 +160,25 @@ final class ConsentScreenRenderer {
 			<?php endif; ?>
 		</p>
 	</header>
+	<?php if ( null !== $callback['binding'] && null !== $callback['origin'] ) : ?>
+		<p class="wp-mcp-consent-site">
+			<?php esc_html_e( 'Registration fingerprint', 'mcp-adapter' ); ?>
+			<code><?php echo esc_html( ConsentCallbackAllowance::fingerprint( $callback['binding'] ) ); ?></code><br>
+			<?php esc_html_e( 'Registered callback origin', 'mcp-adapter' ); ?>
+			<code><?php echo esc_html( $callback['origin'] ); ?></code>
+		</p>
+	<?php endif; ?>
+	<?php if ( null !== $callback['extra_origin'] ) : ?>
+		<p class="wp-mcp-consent-notice">
+			<?php
+			echo esc_html( sprintf(
+				/* translators: %s: additional HTTPS origin */
+				__( 'A site administrator temporarily allowed this client to continue consent through %s.', 'mcp-adapter' ),
+				$callback['extra_origin']
+			) );
+			?>
+		</p>
+	<?php endif; ?>
 
 	<?php if ( 'silent_cap_exceeded' === $reason ) : ?>
 		<p class="wp-mcp-consent-notice wp-mcp-consent-notice--reauth">
@@ -207,6 +229,10 @@ final class ConsentScreenRenderer {
 			<?php self::render_scope_groups( $rendered_scopes, $decision, $previously_at ); ?>
 		</section>
 
+		<p class="wp-mcp-consent-hint">
+			<?php esc_html_e( 'Submit each form only once. If this page does not advance, start a new connection attempt in your client.', 'mcp-adapter' ); ?>
+		</p>
+
 		<section class="wp-mcp-consent-actions">
 			<button type="submit"
 			        name="<?php echo esc_attr( self::DECISION_FIELD ); ?>"
@@ -235,76 +261,32 @@ final class ConsentScreenRenderer {
 		return (string) ob_get_clean();
 	}
 
-	/**
-	 * Build the CSP for a consent page.
-	 *
-	 * The authorize endpoint calls render() only after it has validated the
-	 * request's redirect_uri against the registered client. A form POST first
-	 * targets this same origin, then success redirects to that registered
-	 * callback. Keep form-action self-only by default, but permit exactly the
-	 * callback origin so CSP-aware browsers can follow that post-consent
-	 * redirect. Never place a raw URI, query, state, or wildcard in a header.
-	 */
-	private static function content_security_policy( string $redirect_uri ): string {
+	/** @return array{origin:?string,binding:?string,extra_origin:?string} */
+	private static function callback_policy( array $params ): array {
+		$redirect_uri = (string) ( $params['redirect_uri'] ?? '' );
+		$origin       = ConsentCallbackAllowance::origin_for_csp( $redirect_uri );
+		$binding      = ConsentCallbackAllowance::binding( (string) ( $params['client_id'] ?? '' ), $redirect_uri );
+
+		return array(
+			'origin'       => $origin,
+			'binding'      => $binding,
+			'extra_origin' => null !== $origin && null !== $binding
+				? ConsentCallbackAllowance::origin_for_user( $binding, $origin, (int) ( $params['user_id'] ?? 0 ) )
+				: null,
+		);
+	}
+
+	/** Serialize origin sources only. The authorization response still goes to the registered callback. */
+	private static function content_security_policy( ?string $origin, ?string $extra_origin ): string {
 		$directive = "Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'";
-		$origin    = self::redirect_origin_for_csp( $redirect_uri );
 		if ( null !== $origin ) {
 			$directive .= ' ' . $origin;
+			if ( null !== $extra_origin ) {
+				$directive .= ' ' . $extra_origin;
+			}
 		}
 
 		return $directive . "; frame-ancestors 'none'";
-	}
-
-	/**
-	 * Serialize an already validated redirect URI into one exact CSP origin.
-	 *
-	 * @return string|null Null makes the caller retain the self-only policy.
-	 */
-	private static function redirect_origin_for_csp( string $redirect_uri ): ?string {
-		if ( '' === $redirect_uri || 1 === preg_match( '/[\\x00-\\x20\\x7f]/', $redirect_uri ) ) {
-			return null;
-		}
-
-		$parts = parse_url( $redirect_uri );
-		if ( ! is_array( $parts ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || isset( $parts['fragment'] ) ) {
-			return null;
-		}
-
-		$scheme = strtolower( (string) ( $parts['scheme'] ?? '' ) );
-		$host   = (string) ( $parts['host'] ?? '' );
-		if ( ! in_array( $scheme, array( 'http', 'https' ), true ) || '' === $host ) {
-			return null;
-		}
-
-		$is_bracketed = str_starts_with( $host, '[' ) || str_ends_with( $host, ']' );
-		if ( $is_bracketed ) {
-			if ( 1 !== preg_match( '/^\[([^\[\]]+)\]$/D', $host, $matches ) || ! filter_var( $matches[1], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6 ) ) {
-				return null;
-			}
-
-			$host_clean      = $matches[1];
-			$serialized_host = '[' . strtolower( $host_clean ) . ']';
-		} elseif ( filter_var( $host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4 ) ) {
-			$host_clean      = $host;
-			$serialized_host = $host;
-		} elseif ( filter_var( $host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME ) ) {
-			$host_clean      = $host;
-			$serialized_host = strtolower( $host );
-		} else {
-			return null;
-		}
-
-		$is_loopback = in_array( $host_clean, array( '127.0.0.1', '::1' ), true );
-		if ( 'http' === $scheme && ! $is_loopback ) {
-			return null;
-		}
-
-		$port = $parts['port'] ?? null;
-		if ( null !== $port && ( ! is_int( $port ) || $port < 1 || $port > 65535 ) ) {
-			return null;
-		}
-
-		return $scheme . '://' . $serialized_host . ( null !== $port ? ':' . $port : '' );
 	}
 
 	/**
@@ -375,7 +357,8 @@ final class ConsentScreenRenderer {
 		if ( ! function_exists( 'plugins_url' ) || ! defined( 'ABILITIES_MCP_ADAPTER_PATH' ) ) {
 			return '';
 		}
-		$ver = defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? '?v=' . rawurlencode( (string) ABILITIES_MCP_ADAPTER_VERSION ) : '';
+		$version = defined( 'MYCELIUM_VERSION' ) ? MYCELIUM_VERSION : ( defined( 'ABILITIES_MCP_ADAPTER_VERSION' ) ? ABILITIES_MCP_ADAPTER_VERSION : '' );
+		$ver = '' !== $version ? '?v=' . rawurlencode( (string) $version ) : '';
 		return plugins_url( 'assets/consent.css', ABILITIES_MCP_ADAPTER_PATH . 'abilities-mcp-adapter.php' ) . $ver;
 	}
 
@@ -417,7 +400,7 @@ final class ConsentScreenRenderer {
 	<h1 class="wp-mcp-consent-h1"><?php echo esc_html( $title ); ?></h1>
 	<p class="wp-mcp-consent-error"><?php echo esc_html( $detail ); ?></p>
 	<p class="wp-mcp-consent-footer-text">
-		<?php esc_html_e( 'No authorization has been granted. You can safely close this tab.', 'mcp-adapter' ); ?>
+		<?php esc_html_e( 'You can safely close this tab.', 'mcp-adapter' ); ?>
 	</p>
 </main>
 </body>

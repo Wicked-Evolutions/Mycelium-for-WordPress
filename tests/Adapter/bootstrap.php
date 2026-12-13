@@ -191,6 +191,15 @@ if ( ! isset( $GLOBALS['wp_test_user_meta'] ) ) {
 
 if ( ! function_exists( 'get_user_by' ) ) {
 	function get_user_by( $field, $value ) {
+		if ( 'login' === $field ) {
+			foreach ( $GLOBALS['wp_test_users'] as $user_id => $user ) {
+				if ( 0 === strcasecmp( (string) ( $user['user_login'] ?? '' ), (string) $value ) ) {
+					return get_userdata( $user_id );
+				}
+			}
+			return false;
+		}
+
 		if ( 'id' !== $field && 'ID' !== $field ) {
 			return false;
 		}
@@ -259,6 +268,19 @@ if ( ! function_exists( 'delete_user_meta' ) ) {
 if ( ! function_exists( 'get_current_blog_id' ) ) {
 	function get_current_blog_id() {
 		return $GLOBALS['wp_test_blog_id'] ?? 1;
+	}
+}
+
+if ( ! function_exists( 'is_user_member_of_blog' ) ) {
+	function is_user_member_of_blog( $user_id = 0, $blog_id = 0 ) {
+		$sites = $GLOBALS['wp_test_users'][ $user_id ]['site_memberships'] ?? array( 1 );
+		return false !== get_userdata( $user_id ) && in_array( (int) $blog_id, $sites, true );
+	}
+}
+
+if ( ! function_exists( 'wp_salt' ) ) {
+	function wp_salt( $scheme = 'auth' ) {
+		return 'mycelium-test-salt-' . $scheme;
 	}
 }
 
@@ -823,7 +845,8 @@ if ( ! function_exists( 'esc_js' ) ) {
 
 if ( ! function_exists( 'wp_nonce_field' ) ) {
 	function wp_nonce_field( $action = -1, $name = '_wpnonce', $referer = true, $echo = true ) {
-		$out = '<input type="hidden" name="' . htmlspecialchars( (string) $name ) . '" value="test-nonce" />';
+		$nonce = empty( $GLOBALS['wp_test_bind_nonce_action'] ) ? 'test-nonce' : wp_create_nonce( $action );
+		$out = '<input type="hidden" name="' . htmlspecialchars( (string) $name ) . '" value="' . $nonce . '" />';
 		if ( $echo ) {
 			echo $out;
 		}
@@ -903,14 +926,16 @@ if ( ! function_exists( 'wp_login_url' ) ) {
 
 if ( ! function_exists( 'wp_verify_nonce' ) ) {
 	function wp_verify_nonce( $nonce, $action = -1 ) {
-		// In tests, the nonce stub from wp_nonce_field() always emits 'test-nonce'.
-		return 'test-nonce' === $nonce ? 1 : false;
+		$expected = empty( $GLOBALS['wp_test_bind_nonce_action'] ) ? 'test-nonce' : wp_create_nonce( $action );
+		return $expected === $nonce ? 1 : false;
 	}
 }
 
 if ( ! function_exists( 'wp_create_nonce' ) ) {
 	function wp_create_nonce( $action = -1 ) {
-		return 'test-created-nonce';
+		return empty( $GLOBALS['wp_test_bind_nonce_action'] )
+			? 'test-created-nonce'
+			: hash_hmac( 'sha256', (string) $action, wp_salt( 'nonce' ) );
 	}
 }
 

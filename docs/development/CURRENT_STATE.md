@@ -1,8 +1,12 @@
 # Current development state
 
-Start with the intended checkout. Run `python3 bin/development-status.py --mode resume --fresh` and read the active [GitHub issue or PR](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues). Use the [workspace procedure](WORKSPACE_AND_DELIVERY.md) and [operating model](AI_TEAM_OPERATING_MODEL.md) to establish scope, ownership, and checks.
+Run `python3 bin/development-status.py --mode resume --fresh` in the intended checkout to verify the current `main` baseline. Read the active [GitHub issue or PR](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues). Use the [workspace procedure](WORKSPACE_AND_DELIVERY.md) and [operating model](AI_TEAM_OPERATING_MODEL.md#execution-ownership) to confirm who owns implementation and cleanup for the task.
 
-On 2026-12-12, GitHub `main` matched commit `16fbac72cb53e71436469867000463b87bccf004` for Mycelium 0.2.1. GitHub returned no workflow runs or statuses for that commit. The draft [PR #130](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/130) commit `77132ef2513c0da23512203577b2ad3ad26d88eb` passed all 11 jobs in [run 48986675853](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/actions/runs/48986675853). This establishes hosted execution for that draft, not a workflow run on `main` or branch protection. Founder acceptance remains open in [#78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78) and [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95). The inactive observer remains preserved under [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120). [#128](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/128) is a future investigation.
+The released baseline is Mycelium for WordPress [v0.2.2](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/releases/tag/v0.2.2) at merge commit `e4d0537` ([#133](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/pull/133)). Hosted CI passed all 11 jobs on that `main` commit. Documentation on `main` can advance independently of the release. [CI run 49081902808](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/actions/runs/49081902808)
+
+- Founder visual and functional acceptance remains open in [#78](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/78) and [#95](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/95).
+- The inactive observer remains preserved under [#120](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/120).
+- The built-in, scoped OAuth consent fix shipped in v0.2.2. The later Muse connectivity investigation remains deferred and its cause is unconfirmed. [#128](https://github.com/Wicked-Evolutions/Mycelium-for-WordPress/issues/128)
 
 ## Historical reconciliation — 3 October 2026
 

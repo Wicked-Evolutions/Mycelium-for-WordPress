@@ -313,8 +313,8 @@ final class AuthorizeEndpoint {
 		$payload     = RenderedScopeNonce::redeem( $nonce_value );
 		if ( null === $payload ) {
 			ConsentScreenRenderer::render_error(
-				__( 'Consent form expired', 'mcp-adapter' ),
-				__( 'Please restart the authorization flow from your bridge.', 'mcp-adapter' )
+				__( 'Consent form unavailable', 'mcp-adapter' ),
+				__( 'This form may have expired or already been submitted. Start a new connection attempt in your client.', 'mcp-adapter' )
 			);
 		}
 

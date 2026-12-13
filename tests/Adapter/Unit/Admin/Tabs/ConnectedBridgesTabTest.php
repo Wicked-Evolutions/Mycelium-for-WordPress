@@ -18,11 +18,17 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Admin\Tabs;
 use WickedEvolutions\McpAdapter\Admin\Tabs\ConnectedBridgesTab;
 use WickedEvolutions\McpAdapter\Admin\Bridges\BoundaryAuditBuffer;
 use WickedEvolutions\McpAdapter\Auth\OAuth\ScopeRegistry;
+use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\ConsentCallbackAllowance;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\LastConsentLookup;
 use WickedEvolutions\McpAdapter\Auth\OAuth\Consent\PolicyStore;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 class ConnectedBridgesTabTest extends TestCase {
+	private const CALLBACK_CLIENT = 'fixture-consent-client';
+	private const CALLBACK_URI = 'https://login.example.test/oauth/callback?registered=exact';
+	private const CALLBACK_ORIGIN = 'https://login.example.test';
+
+	private object $callback_fixture_wpdb;
 
 	protected function set_up(): void {
 		parent::set_up();
@@ -430,6 +436,187 @@ class ConnectedBridgesTabTest extends TestCase {
 		$this->assertStringContainsString( 'The policy could not be saved.', $this->capture_render() );
 	}
 
+	public function test_temporary_callback_save_and_removal_are_bound_to_the_actual_registration(): void {
+		$binding = $this->prepare_callback_fixture();
+		try {
+			$html = $this->capture_render();
+			$this->assertStringContainsString( 'Temporary consent callback', $html );
+			$this->assertStringContainsString( '<code>' . ConsentCallbackAllowance::fingerprint( $binding ) . '</code>', $html );
+			$this->assertStringContainsString( 'Allow for 8 minutes', $html );
+			$this->assertStringNotContainsString( 'DedicatedConsentMember', $html );
+			preg_match( '~<details class="wp-mcp-consent-callback-settings".*?</details>~s', $html, $form );
+			$this->assertNotEmpty( $form );
+			$this->assertStringNotContainsString( 'registered=exact', $form[0] );
+			$this->assertStringContainsString( wp_create_nonce( ConnectedBridgesTab::ACTION_SAVE_CALLBACK . '_' . $binding ), $form[0] );
+
+			ConnectedBridgesTab::handle_action();
+			$html = $this->capture_render();
+			$this->assertStringContainsString( 'Temporary callback allowance saved.', $html );
+			$this->assertStringContainsString( 'Allows https://app.example.test until', $html );
+			$this->assertStringContainsString( 'Remove allowance', $html );
+			$this->assertStringContainsString( '<code>DedicatedConsentMember</code>', $html );
+			$this->assertStringNotContainsString( 'Allow for 8 minutes', $html );
+			unset( $GLOBALS['wp_test_caps']['list_users'] );
+			$this->assertStringNotContainsString( 'DedicatedConsentMember', $this->capture_render() );
+
+			$record = ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN );
+			$this->assertSame( 9, $record['user_id'] );
+			$this->assertSame( array( 'origin', 'user_id', 'expires_at', 'id' ), array_keys( $record ) );
+			$this->assertNotNull( $GLOBALS['wpdb']->get_row( 'kl_oauth_clients' ) );
+
+			$save = $_POST;
+			$_POST[ ConnectedBridgesTab::ACTION_FIELD ] = ConnectedBridgesTab::ACTION_REMOVE_CALLBACK;
+			$_POST['callback_allowance_id'] = $record['id'];
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( $record, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding . '_' . $record['id'] );
+			$remove = $_POST;
+			ConnectedBridgesTab::handle_action();
+			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$this->assertStringContainsString( 'Temporary callback allowance removed.', $this->capture_render() );
+			$this->assertNotNull( $GLOBALS['wpdb']->get_row( 'kl_oauth_clients' ) );
+
+			$GLOBALS['wp_test_caps']['list_users'] = true;
+			$_POST = $save;
+			ConnectedBridgesTab::handle_action();
+			$replacement = ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN );
+			$this->assertNotNull( $replacement );
+			$this->assertNotSame( $record['id'], $replacement['id'] );
+			$_POST = $remove;
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( $replacement, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$_POST['callback_allowance_id'] = $replacement['id'];
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( $replacement, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$GLOBALS['wp_test_users'][9]['site_memberships'] = array( 2 );
+			$html = $this->capture_render();
+			$this->assertStringNotContainsString( 'DedicatedConsentMember', $html );
+			$this->assertStringContainsString( 'Remove allowance', $html );
+			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding . '_' . $replacement['id'] );
+			ConnectedBridgesTab::handle_action();
+			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+		} finally {
+			$this->clear_callback_fixture();
+		}
+	}
+
+	/** @dataProvider denied_callback_action_provider */
+	public function test_temporary_callback_rejects_unauthorized_or_mismatched_form( string $reason ): void {
+		$binding = $this->prepare_callback_fixture();
+		try {
+			switch ( $reason ) {
+				case 'network admin':
+					$GLOBALS['wp_test_is_network_admin'] = true;
+					$this->assertStringNotContainsString( 'Temporary consent callback', $this->capture_render() );
+					break;
+				case 'missing capability':
+					unset( $GLOBALS['wp_test_caps']['manage_options'] );
+					$this->assertStringNotContainsString( 'Temporary consent callback', $this->capture_render() );
+					break;
+				case 'cannot target another user':
+					unset( $GLOBALS['wp_test_caps']['list_users'] );
+					break;
+				case 'missing login':
+					unset( $_POST['callback_login'] );
+					break;
+				case 'array login':
+					$_POST['callback_login'] = array( 'DedicatedConsentMember' );
+					break;
+				case 'case mismatch':
+					$_POST['callback_login'] = 'dedicatedconsentmember';
+					break;
+				case 'nonmember':
+					$GLOBALS['wp_test_users'][9]['site_memberships'] = array( 2 );
+					break;
+				case 'missing confirmation':
+					unset( $_POST['callback_confirmed'] );
+					break;
+				case 'wrong nonce':
+					$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_SAVE_CALLBACK . '_' . str_repeat( 'a', 64 ) );
+					break;
+				case 'generic nonce':
+					$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::NONCE_ACTION );
+					break;
+				case 'stale registration':
+					$this->seed_client_list( array( (object) array(
+						'client_id' => self::CALLBACK_CLIENT,
+						'redirect_uris' => '["https://login.example.test/oauth/callback?registered=changed"]',
+					) ) );
+					break;
+				case 'client mismatch':
+					$_POST['client_id'] = 'another-client';
+					break;
+				case 'invalid origin':
+					$_POST['callback_origin'] = 'https://app.example.test/';
+					break;
+				case 'failed lock':
+					$GLOBALS['wpdb']->callback_lock_result = '0';
+					break;
+				case 'failed write':
+					$GLOBALS['wp_test_set_transient_result'] = false;
+					break;
+			}
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( array(), $GLOBALS['wp_test_transients'] );
+			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+		} finally {
+			$this->clear_callback_fixture();
+		}
+	}
+
+	public static function denied_callback_action_provider(): iterable {
+		foreach ( array(
+			'network admin', 'missing capability', 'cannot target another user', 'missing login',
+			'array login', 'case mismatch', 'nonmember', 'missing confirmation', 'wrong nonce',
+			'generic nonce', 'stale registration', 'client mismatch', 'invalid origin', 'failed lock', 'failed write',
+		) as $reason ) {
+			yield $reason => array( $reason );
+		}
+	}
+
+	private function prepare_callback_fixture(): string {
+		$this->callback_fixture_wpdb = $GLOBALS['wpdb'];
+		$this->seed_client_list( array( (object) array(
+			'client_id'     => self::CALLBACK_CLIENT,
+			'redirect_uris' => wp_json_encode( array( self::CALLBACK_URI, 'http://127.0.0.1:8192/cb' ) ),
+		) ) );
+		$GLOBALS['wp_test_caps'] = array( 'manage_options' => true, 'list_users' => true );
+		$GLOBALS['wp_test_current_user'] = 7;
+		$GLOBALS['wp_test_users'] = array(
+			7 => array( 'user_login' => 'fixture-admin' ),
+			9 => array( 'user_login' => 'DedicatedConsentMember' ),
+		);
+		$GLOBALS['wp_test_bind_nonce_action'] = true;
+		$GLOBALS['wp_test_transients'] = array();
+		$_GET['mcp_client'] = self::CALLBACK_CLIENT;
+
+		$binding = ConsentCallbackAllowance::binding( self::CALLBACK_CLIENT, self::CALLBACK_URI );
+		$_POST = array(
+			ConnectedBridgesTab::ACTION_FIELD => ConnectedBridgesTab::ACTION_SAVE_CALLBACK,
+			'mcp_bridges_callback_nonce' => wp_create_nonce( ConnectedBridgesTab::ACTION_SAVE_CALLBACK . '_' . $binding ),
+			'client_id' => self::CALLBACK_CLIENT,
+			'callback_binding' => $binding,
+			'callback_login' => 'DedicatedConsentMember',
+			'callback_origin' => 'https://app.example.test',
+			'callback_confirmed' => '1',
+		);
+		return $binding;
+	}
+
+	private function clear_callback_fixture(): void {
+		$this->capture_render();
+		$GLOBALS['wpdb'] = $this->callback_fixture_wpdb;
+		unset(
+			$GLOBALS['wp_test_bind_nonce_action'],
+			$GLOBALS['wp_test_current_user'],
+			$GLOBALS['wp_test_caps'],
+			$GLOBALS['wp_test_is_network_admin'],
+			$GLOBALS['wp_test_set_transient_result'],
+			$GLOBALS['wp_test_transients']
+		);
+		$_POST = array();
+	}
+
 	// ─── Helpers ────────────────────────────────────────────────────────────────
 
 	/** Capture render output. */
@@ -443,14 +630,17 @@ class ConnectedBridgesTabTest extends TestCase {
 	private function seed_client_list( array $clients, ?object $token = null ): void {
 		$GLOBALS['wpdb'] = new class( $clients, $token ) {
 			public string $prefix = 'wp_';
+			public string $callback_lock_result = '1';
 			private array $clients;
 			private ?object $token;
 			public function __construct( array $clients, ?object $token ) { $this->clients = $clients; $this->token = $token; }
 			public function get_results( $query ) {
 				return str_contains( (string) $query, 'kl_oauth_clients' ) ? $this->clients : array();
 			}
-			public function get_row( $query ) { return $this->token; }
-			public function get_var( $query ) { return null; }
+			public function get_row( $query ) {
+				return str_contains( (string) $query, 'kl_oauth_clients' ) ? ( $this->clients[0] ?? null ) : $this->token;
+			}
+			public function get_var( $query ) { return str_contains( (string) $query, 'GET_LOCK' ) ? $this->callback_lock_result : null; }
 			public function prepare( $query, ...$args ) { return $query; }
 			public function insert( $table, $data, $format = null ) { return 1; }
 			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }
