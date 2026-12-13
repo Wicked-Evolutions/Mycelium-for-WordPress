@@ -28,11 +28,10 @@ class ConnectedBridgesTabTest extends TestCase {
 	private const CALLBACK_URI = 'https://login.example.test/oauth/callback?registered=exact';
 	private const CALLBACK_ORIGIN = 'https://login.example.test';
 
-	private ?object $original_wpdb;
+	private object $callback_fixture_wpdb;
 
 	protected function set_up(): void {
 		parent::set_up();
-		$this->original_wpdb = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_filters']  = array();
 		$GLOBALS['wp_test_options']  = array();
 		$GLOBALS['wp_test_fail_update_option'] = array();
@@ -50,15 +49,6 @@ class ConnectedBridgesTabTest extends TestCase {
 			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }
 			public function query( $sql ) { return true; }
 		};
-	}
-
-	protected function tear_down(): void {
-		if ( null === $this->original_wpdb ) {
-			unset( $GLOBALS['wpdb'] );
-		} else {
-			$GLOBALS['wpdb'] = $this->original_wpdb;
-		}
-		parent::tear_down();
 	}
 
 	// ─── Diagnostic seam (Phase 2 contract, must remain intact) ─────────────────
@@ -585,6 +575,7 @@ class ConnectedBridgesTabTest extends TestCase {
 	}
 
 	private function prepare_callback_fixture(): string {
+		$this->callback_fixture_wpdb = $GLOBALS['wpdb'];
 		$this->seed_client_list( array( (object) array(
 			'client_id'     => self::CALLBACK_CLIENT,
 			'redirect_uris' => wp_json_encode( array( self::CALLBACK_URI, 'http://127.0.0.1:8192/cb' ) ),
@@ -614,6 +605,7 @@ class ConnectedBridgesTabTest extends TestCase {
 
 	private function clear_callback_fixture(): void {
 		$this->capture_render();
+		$GLOBALS['wpdb'] = $this->callback_fixture_wpdb;
 		unset(
 			$GLOBALS['wp_test_bind_nonce_action'],
 			$GLOBALS['wp_test_current_user'],
