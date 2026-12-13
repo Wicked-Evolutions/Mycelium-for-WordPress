@@ -28,8 +28,11 @@ class ConnectedBridgesTabTest extends TestCase {
 	private const CALLBACK_URI = 'https://login.example.test/oauth/callback?registered=exact';
 	private const CALLBACK_ORIGIN = 'https://login.example.test';
 
+	private ?object $original_wpdb;
+
 	protected function set_up(): void {
 		parent::set_up();
+		$this->original_wpdb = $GLOBALS['wpdb'] ?? null;
 		$GLOBALS['wp_test_filters']  = array();
 		$GLOBALS['wp_test_options']  = array();
 		$GLOBALS['wp_test_fail_update_option'] = array();
@@ -47,6 +50,15 @@ class ConnectedBridgesTabTest extends TestCase {
 			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }
 			public function query( $sql ) { return true; }
 		};
+	}
+
+	protected function tear_down(): void {
+		if ( null === $this->original_wpdb ) {
+			unset( $GLOBALS['wpdb'] );
+		} else {
+			$GLOBALS['wpdb'] = $this->original_wpdb;
+		}
+		parent::tear_down();
 	}
 
 	// ─── Diagnostic seam (Phase 2 contract, must remain intact) ─────────────────
@@ -459,17 +471,37 @@ class ConnectedBridgesTabTest extends TestCase {
 
 			$record = ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN );
 			$this->assertSame( 9, $record['user_id'] );
-			$this->assertSame( array( 'origin', 'user_id', 'expires_at' ), array_keys( $record ) );
+			$this->assertSame( array( 'origin', 'user_id', 'expires_at', 'id' ), array_keys( $record ) );
 			$this->assertNotNull( $GLOBALS['wpdb']->get_row( 'kl_oauth_clients' ) );
 
+			$save = $_POST;
 			$_POST[ ConnectedBridgesTab::ACTION_FIELD ] = ConnectedBridgesTab::ACTION_REMOVE_CALLBACK;
+			$_POST['callback_allowance_id'] = $record['id'];
 			ConnectedBridgesTab::handle_action();
 			$this->assertSame( $record, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
-			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding );
+			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding . '_' . $record['id'] );
+			$remove = $_POST;
 			ConnectedBridgesTab::handle_action();
 			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
 			$this->assertStringContainsString( 'Temporary callback allowance removed.', $this->capture_render() );
 			$this->assertNotNull( $GLOBALS['wpdb']->get_row( 'kl_oauth_clients' ) );
+
+			$GLOBALS['wp_test_caps']['list_users'] = true;
+			$_POST = $save;
+			ConnectedBridgesTab::handle_action();
+			$replacement = ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN );
+			$this->assertNotNull( $replacement );
+			$this->assertNotSame( $record['id'], $replacement['id'] );
+			$_POST = $remove;
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( $replacement, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$_POST['callback_allowance_id'] = $replacement['id'];
+			ConnectedBridgesTab::handle_action();
+			$this->assertSame( $replacement, ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
+			$GLOBALS['wp_test_users'][9]['site_memberships'] = array( 2 );
+			$_POST['mcp_bridges_callback_nonce'] = wp_create_nonce( ConnectedBridgesTab::ACTION_REMOVE_CALLBACK . '_' . $binding . '_' . $replacement['id'] );
+			ConnectedBridgesTab::handle_action();
+			$this->assertNull( ConsentCallbackAllowance::active( $binding, self::CALLBACK_ORIGIN ) );
 		} finally {
 			$this->clear_callback_fixture();
 		}
@@ -524,6 +556,9 @@ class ConnectedBridgesTabTest extends TestCase {
 				case 'invalid origin':
 					$_POST['callback_origin'] = 'https://app.example.test/';
 					break;
+				case 'failed lock':
+					$GLOBALS['wpdb']->callback_lock_result = '0';
+					break;
 				case 'failed write':
 					$GLOBALS['wp_test_set_transient_result'] = false;
 					break;
@@ -540,7 +575,7 @@ class ConnectedBridgesTabTest extends TestCase {
 		foreach ( array(
 			'network admin', 'missing capability', 'cannot target another user', 'missing login',
 			'array login', 'case mismatch', 'nonmember', 'missing confirmation', 'wrong nonce',
-			'generic nonce', 'stale registration', 'client mismatch', 'invalid origin', 'failed write',
+			'generic nonce', 'stale registration', 'client mismatch', 'invalid origin', 'failed lock', 'failed write',
 		) as $reason ) {
 			yield $reason => array( $reason );
 		}
@@ -600,6 +635,7 @@ class ConnectedBridgesTabTest extends TestCase {
 	private function seed_client_list( array $clients, ?object $token = null ): void {
 		$GLOBALS['wpdb'] = new class( $clients, $token ) {
 			public string $prefix = 'wp_';
+			public string $callback_lock_result = '1';
 			private array $clients;
 			private ?object $token;
 			public function __construct( array $clients, ?object $token ) { $this->clients = $clients; $this->token = $token; }
@@ -609,7 +645,7 @@ class ConnectedBridgesTabTest extends TestCase {
 			public function get_row( $query ) {
 				return str_contains( (string) $query, 'kl_oauth_clients' ) ? ( $this->clients[0] ?? null ) : $this->token;
 			}
-			public function get_var( $query ) { return null; }
+			public function get_var( $query ) { return str_contains( (string) $query, 'GET_LOCK' ) ? $this->callback_lock_result : null; }
 			public function prepare( $query, ...$args ) { return $query; }
 			public function insert( $table, $data, $format = null ) { return 1; }
 			public function update( $table, $data, $where, $format = null, $where_format = null ) { return 1; }

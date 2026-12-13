@@ -292,6 +292,7 @@ final class ConnectedBridgesTab {
 		<?php foreach ( $bindings as $binding => $origin ) :
 			$allowance = ConsentCallbackAllowance::active( $binding, $origin );
 			$action = null === $allowance ? self::ACTION_SAVE_CALLBACK : self::ACTION_REMOVE_CALLBACK;
+			$nonce_action = $action . '_' . $binding . ( null === $allowance ? '' : '_' . $allowance['id'] );
 			?>
 			<details class="wp-mcp-consent-callback-settings"<?php if ( 1 === count( $bindings ) || null !== $allowance ) : ?> open<?php endif; ?>>
 				<summary>
@@ -300,11 +301,12 @@ final class ConnectedBridgesTab {
 				</summary>
 				<p class="wp-mcp-adapter-hint"><?php esc_html_e( 'Registered callback origin', 'mcp-adapter' ); ?> <code><?php echo esc_html( $origin ); ?></code></p>
 				<form method="post" action="<?php echo esc_url( $form_url ); ?>">
-					<?php wp_nonce_field( $action . '_' . $binding, self::CALLBACK_NONCE, false ); ?>
+					<?php wp_nonce_field( $nonce_action, self::CALLBACK_NONCE, false ); ?>
 					<input type="hidden" name="<?php echo esc_attr( self::ACTION_FIELD ); ?>" value="<?php echo esc_attr( $action ); ?>">
 					<input type="hidden" name="client_id" value="<?php echo esc_attr( $client_id ); ?>">
 					<input type="hidden" name="callback_binding" value="<?php echo esc_attr( $binding ); ?>">
 					<?php if ( null !== $allowance ) : ?>
+						<input type="hidden" name="callback_allowance_id" value="<?php echo esc_attr( $allowance['id'] ); ?>">
 						<p>
 							<?php
 							echo esc_html( sprintf(
@@ -315,8 +317,13 @@ final class ConnectedBridgesTab {
 							) );
 							?>
 						</p>
-						<?php if ( $allowance['user_id'] === get_current_user_id() || current_user_can( 'list_users' ) ) : ?>
-							<p><?php esc_html_e( 'WordPress login for consent', 'mcp-adapter' ); ?> <code><?php echo esc_html( self::user_login( $allowance['user_id'] ) ); ?></code></p>
+						<?php
+						$login = $allowance['user_id'] === get_current_user_id() || current_user_can( 'list_users' )
+							? self::user_login( $allowance['user_id'] )
+							: '';
+						if ( '' !== $login ) :
+							?>
+							<p><?php esc_html_e( 'WordPress login for consent', 'mcp-adapter' ); ?> <code><?php echo esc_html( $login ); ?></code></p>
 						<?php endif; ?>
 						<button type="submit" class="button button-secondary"><?php esc_html_e( 'Remove allowance', 'mcp-adapter' ); ?></button>
 					<?php else : ?>
@@ -351,10 +358,13 @@ final class ConnectedBridgesTab {
 		$client_id = self::posted_string( 'client_id', false );
 		$binding   = self::posted_string( 'callback_binding', false );
 		$nonce     = self::posted_string( self::CALLBACK_NONCE, false );
+		$removing  = self::ACTION_REMOVE_CALLBACK === $action;
+		$allowance_id = $removing ? self::posted_string( 'callback_allowance_id', false ) : '';
 		self::$callback_notice = 'failed';
 
 		if ( null === $client_id || '' === $client_id || null === $binding || 1 !== preg_match( '/\A[a-f0-9]{64}\z/', $binding )
-			|| null === $nonce || ! wp_verify_nonce( $nonce, $action . '_' . $binding )
+			|| ( $removing && ( null === $allowance_id || 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $allowance_id ) ) )
+			|| null === $nonce || ! wp_verify_nonce( $nonce, $action . '_' . $binding . ( $removing ? '_' . $allowance_id : '' ) )
 		) {
 			return;
 		}
@@ -372,8 +382,8 @@ final class ConnectedBridgesTab {
 			return;
 		}
 
-		if ( self::ACTION_REMOVE_CALLBACK === $action ) {
-			if ( ConsentCallbackAllowance::remove( $binding ) ) {
+		if ( $removing ) {
+			if ( ConsentCallbackAllowance::remove( $binding, $origin, $allowance_id ) ) {
 				self::$callback_notice = 'removed';
 			}
 			return;

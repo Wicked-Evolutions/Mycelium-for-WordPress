@@ -280,7 +280,8 @@ final class ConsentScreenRendererTest extends TestCase {
 			$GLOBALS['wp_test_transients'][ $key ]['value'] = $invalid;
 			$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
 		}
-		$this->assertTrue( ConsentCallbackAllowance::remove( $binding ) );
+		$GLOBALS['wp_test_transients'][ $key ]['value'] = $entry;
+		$this->assertTrue( ConsentCallbackAllowance::remove( $binding, self::CALLBACK_ORIGIN, $entry['id'] ) );
 		$this->assertSame( $unconfigured, $this->csp_for( self::REGISTERED_CALLBACK, self::CLIENT_ID ) );
 	}
 

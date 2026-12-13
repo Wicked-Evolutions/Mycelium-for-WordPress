@@ -38,21 +38,25 @@ final class ConsentCallbackAllowance {
 		}
 
 		$allowance = self::active( $binding, $callback_origin );
-		return null !== $allowance && $user_id === $allowance['user_id'] ? $allowance['origin'] : null;
+		return null !== $allowance && $user_id === $allowance['user_id'] && self::is_site_member( $user_id )
+			? $allowance['origin']
+			: null;
 	}
 
-	/** @return array{origin:string,user_id:int,expires_at:int}|null */
+	/** @return array{origin:string,user_id:int,expires_at:int,id:string}|null */
 	public static function active( string $binding, string $callback_origin ): ?array {
 		$allowance = get_transient( self::TRANSIENT_PREFIX . $binding );
 		$now = time();
 		if ( ! is_array( $allowance )
 			|| ! is_string( $allowance['origin'] ?? null )
 			|| ! is_int( $allowance['user_id'] ?? null )
+			|| $allowance['user_id'] <= 0
 			|| ! is_int( $allowance['expires_at'] ?? null )
+			|| ! is_string( $allowance['id'] ?? null )
+			|| 1 !== preg_match( '/\A[a-f0-9]{32}\z/', $allowance['id'] )
 			|| $allowance['expires_at'] <= $now
 			|| $allowance['expires_at'] > $now + self::WINDOW_SECONDS
 			|| $allowance['origin'] !== self::validate_extra_origin( $allowance['origin'], $callback_origin )
-			|| ! self::is_site_member( $allowance['user_id'] )
 		) {
 			return null;
 		}
@@ -60,26 +64,67 @@ final class ConsentCallbackAllowance {
 		return $allowance;
 	}
 
-	/** Store an eight-minute allowance for a verified current member and registered callback. */
+	/** Store one allowance only. Concurrent admins must review the first saved allowance. */
 	public static function save( string $binding, string $callback_origin, string $extra_origin, int $user_id ): bool {
 		$origin = self::validate_extra_origin( $extra_origin, $callback_origin );
-		if ( null === $origin || ! self::is_site_member( $user_id ) || null !== self::active( $binding, $callback_origin ) ) {
+		if ( null === $origin ) {
 			return false;
 		}
 
-		return set_transient(
-			self::TRANSIENT_PREFIX . $binding,
-			array(
+		return self::with_lock( $binding, static function () use ( $binding, $callback_origin, $origin, $user_id ): bool {
+			if ( ! self::is_site_member( $user_id ) || null !== self::active( $binding, $callback_origin ) ) {
+				return false;
+			}
+
+			$allowance = array(
 				'origin'     => $origin,
 				'user_id'    => $user_id,
 				'expires_at' => time() + self::WINDOW_SECONDS,
-			),
-			self::WINDOW_SECONDS
-		);
+				'id'         => bin2hex( random_bytes( 16 ) ),
+			);
+			return set_transient( self::TRANSIENT_PREFIX . $binding, $allowance, self::WINDOW_SECONDS )
+				&& $allowance === self::active( $binding, $callback_origin );
+		} );
 	}
 
-	public static function remove( string $binding ): bool {
-		return delete_transient( self::TRANSIENT_PREFIX . $binding );
+	/** Remove only the allowance that the operator actually reviewed. */
+	public static function remove( string $binding, string $callback_origin, string $allowance_id ): bool {
+		return self::with_lock( $binding, static function () use ( $binding, $callback_origin, $allowance_id ): bool {
+			$allowance = self::active( $binding, $callback_origin );
+			$key = self::TRANSIENT_PREFIX . $binding;
+			return null !== $allowance && hash_equals( $allowance['id'], $allowance_id )
+				&& delete_transient( $key ) && false === get_transient( $key );
+		} );
+	}
+
+	/** Serialize changes to one binding. Consent renders only read the transient. */
+	private static function with_lock( string $binding, callable $update ): bool {
+		global $wpdb;
+
+		$lock_name = 'mcp_oauth_callback_' . substr( $binding, 0, 40 );
+		try {
+			$query = $wpdb->prepare( 'SELECT GET_LOCK(%s, %d)', $lock_name, 1 );
+			if ( ! is_string( $query ) || '1' !== (string) $wpdb->get_var( $query ) ) {
+				return false;
+			}
+		} catch ( \Throwable ) {
+			return false;
+		}
+
+		try {
+			return $update();
+		} catch ( \Throwable ) {
+			return false;
+		} finally {
+			try {
+				$query = $wpdb->prepare( 'SELECT RELEASE_LOCK(%s)', $lock_name );
+				if ( is_string( $query ) ) {
+					$wpdb->get_var( $query );
+				}
+			} catch ( \Throwable ) {
+				// The connection releases the lock when it closes.
+			}
+		}
 	}
 
 	private static function is_site_member( int $user_id ): bool {
