@@ -117,6 +117,54 @@ database backup only when restoration of the link is insufficient.
    used after restart. Restore the normal local policy afterwards and verify
    the development configuration and live configuration remain separate.
 
+## Consent when an HTTPS callback redirects to another origin
+
+Prefer registering the client's final HTTPS callback directly when the client
+supports it. By default, the consent form's Content Security Policy (CSP)
+allows the site and the exact origin of the registered callback. Some browsers
+block the redirect after a form submission if the callback forwards the browser
+to another origin.
+
+If that forwarding behavior is required, use the built-in **Temporary consent
+callback** control in **Mycelium → AI Connections → Clients**. A site
+administrator can grant an eight-minute allowance for one extra HTTPS origin,
+one exact registered callback and one existing WordPress site member. For the
+procedure and trust considerations, see the [connection
+guide](../../README.md#connect-a-client-that-forwards-consent-to-another-https-origin).
+
+1. Use controlled distinct HTTPS origins for the registered callback, the
+   additional origin and a downstream origin outside the allowance. Verify
+   the default direct path and record browser enforcement for the forwarding
+   paths. The authorization response must always go to the exact registered
+   callback first.
+2. Start a fresh authorization with PKCE S256. Match the registration
+   fingerprint on consent and in Clients. Enter the exact dedicated site login
+   and the verified additional bare origin. Use the existing administrator
+   session in site admin. Verify that Network Admin and accounts without site
+   settings authority cannot change the allowance.
+3. Reload the initial, unsubmitted GET. Verify that consent shows the extra
+   origin and the CSP contains only the site and the expected origin sources.
+   Test a different client, callback and user separately. A role confirmation
+   page comes from a POST. Use a fresh attempt after any submitted form.
+4. Approve once with only the required grants. Confirm token exchange and a
+   harmless read separately from browser navigation. Check denial in a
+   separate fresh consent attempt and confirm that it issues no code. Confirm
+   a submitted form cannot be replayed and verify write denial without
+   invoking a mutating callback.
+5. Remove the allowance and verify the default CSP on a newly rendered
+   page. Repeat the check after natural expiry. Verify an issued credential
+   remains governed by its grants and normal lifetime. Client-wide revocation
+   invalidates the registration, tokens and outstanding codes. Use that
+   separate action only with explicit authorization for the verified client.
+
+Record browser, WordPress, PHP and plugin versions along with non-sensitive
+status, origins and scope names. Keep callback queries, login names, codes,
+nonces, challenges, state, tokens and raw request data out of evidence.
+
+A later client-side connectivity failure occurred after a separate test had
+completed OAuth and a scoped read. Outbound connectivity investigation is
+deferred from this consent change.
+
 ## Evidence states
 
 Keep the following claims distinct:

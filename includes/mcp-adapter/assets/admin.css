@@ -392,6 +392,10 @@
 .mycelium-admin-shell .wp-mcp-client-metadata { display: grid; font-size: 12px; gap: 7px 10px; grid-template-columns: 130px minmax(0, 1fr); margin: 16px 0; }
 .mycelium-admin-shell .wp-mcp-client-metadata dt { color: var(--mycelium-shell-muted, #646970); }
 .mycelium-admin-shell .wp-mcp-client-metadata dd { margin: 0; overflow-wrap: anywhere; }
+.mycelium-admin-shell .wp-mcp-consent-callback-settings { margin: 8px 0; overflow-wrap: anywhere; }
+.mycelium-admin-shell .wp-mcp-consent-callback-settings summary { cursor: pointer; }
+.mycelium-admin-shell .wp-mcp-consent-callback-field { display: block; }
+.mycelium-admin-shell .wp-mcp-consent-callback-field input { display: block; width: 100%; }
 .mycelium-admin-shell .wp-mcp-client-uri-list { margin: 0; overflow-wrap: anywhere; padding-left: 18px; }
 .mycelium-admin-shell .wp-mcp-client-scopes { font-size: 12px; }
 .mycelium-admin-shell .wp-mcp-client-revoke { margin-top: 18px; }

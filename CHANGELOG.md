@@ -10,6 +10,17 @@ releases remain pre-stable.
 
 ## [Unreleased]
 
+## [0.2.2] — 2026-12-13
+
+- Adds an eight-minute OAuth consent callback allowance in AI Connections for
+  clients that forward the browser to a second HTTPS origin. A site
+  administrator binds it to the exact registered callback and one WordPress
+  account. The consent screen shows a matching fingerprint and the extra
+  origin when the allowance applies.
+- Clarifies how to recover from a blocked or already-submitted consent form.
+  Removing the allowance returns newly rendered consent pages to the default
+  policy. Existing OAuth credentials retain their normal lifetimes.
+
 ## [0.2.1] — 2026-11-02
 
 - Adds product documentation for the paired Mycelium for WordPress and
