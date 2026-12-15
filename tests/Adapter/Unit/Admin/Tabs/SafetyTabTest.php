@@ -5,11 +5,17 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Admin\Tabs;
 
 use WickedEvolutions\McpAdapter\Admin\Tabs\SafetyTab;
 use WickedEvolutions\McpAdapter\Settings\SafetySettingsRepository as Repo;
+use WickedEvolutions\McpAdapter\Tests\Fixtures\SafetySettingsOptionReader;
 use WickedEvolutions\McpAdapter\Tests\RedirectException;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 final class SafetyTabTest extends TestCase {
+	private $prior_db;
+
 	protected function set_up(): void {
+		require_once dirname( __DIR__, 3 ) . '/fixtures/SafetySettingsOptionReader.php';
+		$this->prior_db = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb'] = new SafetySettingsOptionReader();
 		parent::set_up();
 		$GLOBALS['wp_test_options'] = array( Repo::OPTION_MASTER_ENABLED => true );
 		$GLOBALS['wp_test_fail_update_option'] = array();
@@ -21,6 +27,7 @@ final class SafetyTabTest extends TestCase {
 	}
 
 	protected function tear_down(): void {
+		$GLOBALS['wpdb'] = $this->prior_db;
 		unset( $GLOBALS['wp_test_fail_update_option'], $GLOBALS['wp_test_fail_delete_option'], $GLOBALS['wp_test_caps'], $GLOBALS['wp_test_is_network_admin'] );
 		$GLOBALS['wp_test_transients'] = array();
 		$_GET = array();
@@ -165,6 +172,16 @@ final class SafetyTabTest extends TestCase {
 		);
 	}
 
+	public function test_restore_defaults_keeps_custom_keywords_in_admin(): void {
+		$GLOBALS['wp_test_options'][ Repo::OPTION_BUCKET3_KEYWORDS ] = array( 'custom_rule' );
+		$GLOBALS['wp_test_options'][ Repo::OPTION_BUCKET3_REMOVED_DEFAULTS ] = array( 'email' );
+		$GLOBALS['wp_test_fail_delete_option'][ Repo::OPTION_BUCKET3_KEYWORDS ] = true;
+		$_POST = array( 'mcp_safety_action' => 'restore_defaults', 'mcp_safety_nonce' => 'test-nonce' );
+		try { SafetyTab::handle_save(); $this->fail( 'Expected redirect sentinel.' ); } catch ( RedirectException $e ) { $this->assertStringContainsString( 'safety_result=saved', $e->getMessage() ); }
+		$this->assertSame( array( 'custom_rule' ), Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
+		$this->assertContains( 'email', Repo::get_active_keywords( Repo::BUCKET_CONTACT ) );
+	}
+
 	/** @dataProvider restore_option_provider */
 	public function test_restore_defaults_rejects_partial_delete_and_does_not_claim_success( string $option ): void {
 		$GLOBALS['wp_test_options'][ $option ] = array( 'custom_rule' );
@@ -175,6 +192,6 @@ final class SafetyTabTest extends TestCase {
 	}
 
 	public static function restore_option_provider(): array {
-		return array_map( static fn( string $option ): array => array( $option ), array( Repo::OPTION_BUCKET2_KEYWORDS, Repo::OPTION_BUCKET3_KEYWORDS, Repo::OPTION_BUCKET2_REMOVED_DEFAULTS, Repo::OPTION_BUCKET3_REMOVED_DEFAULTS ) );
+		return array_map( static fn( string $option ): array => array( $option ), array( Repo::OPTION_BUCKET2_REMOVED_DEFAULTS, Repo::OPTION_BUCKET3_REMOVED_DEFAULTS ) );
 	}
 }

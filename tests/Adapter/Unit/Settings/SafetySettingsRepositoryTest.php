@@ -11,11 +11,21 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Settings;
 
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Settings\SafetySettingsRepository as Repo;
+use WickedEvolutions\McpAdapter\Tests\Fixtures\SafetySettingsOptionReader;
 
 final class SafetySettingsRepositoryTest extends TestCase {
 
+	private $prior_db;
+
 	protected function setUp(): void {
+		require_once dirname( __DIR__, 2 ) . '/fixtures/SafetySettingsOptionReader.php';
+		$this->prior_db = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb'] = new SafetySettingsOptionReader();
 		$GLOBALS['wp_test_options'] = array();
+	}
+
+	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->prior_db;
 	}
 
 	public function test_master_toggle_default_on(): void {
@@ -99,17 +109,35 @@ final class SafetySettingsRepositoryTest extends TestCase {
 		$this->assertNotContains( 'email', Repo::get_removed_defaults( Repo::BUCKET_CONTACT ) );
 	}
 
-	public function test_restore_defaults_clears_customs_and_removed(): void {
+	public function test_restore_defaults_preserves_customs_exemptions_and_master_setting(): void {
 		Repo::add_custom_keyword( Repo::BUCKET_CONTACT, 'gravity_forms_secret' );
 		Repo::remove_default_keyword( Repo::BUCKET_CONTACT, 'email' );
 		Repo::add_custom_keyword( Repo::BUCKET_PAYMENT, 'wallet_id' );
+		Repo::remove_default_keyword( Repo::BUCKET_PAYMENT, 'card_number' );
+		Repo::add_exemption( Repo::BUCKET_CONTACT, 'demo/read' );
+		Repo::add_exemption( Repo::BUCKET_PAYMENT, 'demo/read-payment' );
+		Repo::set_master_enabled( false );
 
-		Repo::restore_defaults();
-
-		$this->assertEmpty( Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
-		$this->assertEmpty( Repo::get_custom_keywords( Repo::BUCKET_PAYMENT ) );
+		$this->assertTrue( Repo::restore_defaults() );
+		$this->assertSame( array( 'gravity_forms_secret' ), Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
+		$this->assertSame( array( 'wallet_id' ), Repo::get_custom_keywords( Repo::BUCKET_PAYMENT ) );
 		$this->assertEmpty( Repo::get_removed_defaults( Repo::BUCKET_CONTACT ) );
+		$this->assertEmpty( Repo::get_removed_defaults( Repo::BUCKET_PAYMENT ) );
 		$this->assertContains( 'email', Repo::get_active_keywords( Repo::BUCKET_CONTACT ) );
+		$this->assertContains( 'card_number', Repo::get_active_keywords( Repo::BUCKET_PAYMENT ) );
+		$this->assertSame( array( 'demo/read' ), Repo::get_exemptions( Repo::BUCKET_CONTACT ) );
+		$this->assertSame( array( 'demo/read-payment' ), Repo::get_exemptions( Repo::BUCKET_PAYMENT ) );
+		$this->assertFalse( Repo::is_master_enabled() );
+		$this->assertFalse( Repo::restore_defaults() );
+	}
+
+	public function test_restore_does_not_treat_a_database_read_failure_as_unchanged(): void {
+		Repo::remove_default_keyword( Repo::BUCKET_CONTACT, 'email' );
+		$GLOBALS['wpdb']->fail_read = true;
+		$result = Repo::restore_defaults();
+		$this->assertInstanceOf( \WP_Error::class, $result );
+		$this->assertSame( 'redaction_defaults_restore_unconfirmed', $result->get_error_code() );
+		$this->assertSame( array( 'email' ), Repo::get_removed_defaults( Repo::BUCKET_CONTACT ) );
 	}
 
 	public function test_keyword_sanitisation_lowercases_and_strips_invalid_chars(): void {

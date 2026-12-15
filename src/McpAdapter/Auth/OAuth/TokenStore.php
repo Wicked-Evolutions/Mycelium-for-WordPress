@@ -615,6 +615,33 @@ final class TokenStore {
 	}
 
 	/**
+	 * Read a live grant binding for an already authenticated user. This does
+	 * not authenticate a browser or expose any bearer token or token hash.
+	 * The caller must enforce the resource, scope and selected role.
+	 */
+	public static function lookup_active_access_grant( int $token_id, int $user_id ): ?object {
+		global $wpdb;
+
+		if ( $token_id < 1 || $user_id < 1 ) {
+			return null;
+		}
+		$suppressed = $wpdb->suppress_errors( true );
+		try {
+			return self::read_row(
+				$wpdb->prepare(
+					'SELECT client_id, resource, selected_role, scope, created_at FROM %i WHERE id = %d AND user_id = %d AND revoked = 0 AND expires_at > UTC_TIMESTAMP() AND ( authorization_expires_at IS NULL OR authorization_expires_at > UTC_TIMESTAMP() )',
+					self::access_table(),
+					$token_id,
+					$user_id
+				),
+				'token_access_grant_lookup'
+			);
+		} finally {
+			$wpdb->suppress_errors( $suppressed );
+		}
+	}
+
+	/**
 	 * Look up basic metadata (client_id, family_id, type) for a plaintext token.
 	 *
 	 * Returns an object with:

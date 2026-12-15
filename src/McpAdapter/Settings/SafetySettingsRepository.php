@@ -349,15 +349,84 @@ final class SafetySettingsRepository {
 	}
 
 	/**
-	 * Restore Bucket 2 + Bucket 3 lists to factory defaults.
+	 * Re-enable removed defaults without changing operator-added protection.
 	 *
-	 * Clears custom additions and removed-defaults for both buckets.
+	 * @return bool|\WP_Error Whether any removal lists changed, or a readback error.
 	 */
-	public static function restore_defaults(): void {
-		delete_option( self::OPTION_BUCKET3_KEYWORDS );
-		delete_option( self::OPTION_BUCKET2_KEYWORDS );
-		delete_option( self::OPTION_BUCKET3_REMOVED_DEFAULTS );
-		delete_option( self::OPTION_BUCKET2_REMOVED_DEFAULTS );
+	public static function restore_defaults(): bool|\WP_Error {
+		$before = self::pending_default_removals();
+		if ( null === $before ) {
+			return self::unconfirmed_restore();
+		}
+		$write_failed = false;
+		foreach ( $before as $option ) {
+			try {
+				if ( ! delete_option( $option ) ) {
+					$write_failed = true;
+				}
+			} catch ( \Throwable $exception ) {
+				$write_failed = true;
+			}
+		}
+		if ( $write_failed || array() !== self::pending_default_removals()
+			|| array() !== self::get_removed_defaults( self::BUCKET_PAYMENT )
+			|| array() !== self::get_removed_defaults( self::BUCKET_CONTACT ) ) {
+			return self::unconfirmed_restore();
+		}
+		return array() !== $before;
+	}
+
+	/**
+	 * Read both site option rows directly. get_option() can return its
+	 * default when storage fails, which is not proof of an absent option.
+	 *
+	 * @return string[]|null Pending removal options, or null on unreadable storage.
+	 */
+	private static function pending_default_removals(): ?array {
+		global $wpdb;
+
+		$options = array( self::OPTION_BUCKET2_REMOVED_DEFAULTS, self::OPTION_BUCKET3_REMOVED_DEFAULTS );
+		if ( ! is_object( $wpdb ) || ! isset( $wpdb->options )
+			|| ! method_exists( $wpdb, 'prepare' ) || ! method_exists( $wpdb, 'get_results' ) ) {
+			return null;
+		}
+		$suppressed = method_exists( $wpdb, 'suppress_errors' ) ? $wpdb->suppress_errors( true ) : null;
+		try {
+			$rows = $wpdb->get_results(
+				$wpdb->prepare( 'SELECT option_name, option_value FROM %i WHERE option_name IN (%s, %s) LIMIT 3', $wpdb->options, ...$options ),
+				'ARRAY_A'
+			);
+		} catch ( \Throwable $exception ) {
+			return null;
+		} finally {
+			if ( null !== $suppressed ) {
+				$wpdb->suppress_errors( $suppressed );
+			}
+		}
+		if ( ! is_array( $rows ) || ! isset( $wpdb->last_error ) || '' !== (string) $wpdb->last_error || count( $rows ) > count( $options ) ) {
+			return null;
+		}
+		$seen    = array();
+		$pending = array();
+		foreach ( $rows as $row ) {
+			$option = $row['option_name'] ?? null;
+			$value  = $row['option_value'] ?? null;
+			if ( ! in_array( $option, $options, true ) || isset( $seen[ $option ] ) || ! is_string( $value ) ) {
+				return null;
+			}
+			$seen[ $option ] = true;
+			if ( 'a:0:{}' !== $value ) {
+				$pending[] = $option;
+			}
+		}
+		return $pending;
+	}
+
+	private static function unconfirmed_restore(): \WP_Error {
+		return new \WP_Error(
+			'redaction_defaults_restore_unconfirmed',
+			'Some default keywords could not be restored. Custom keywords were retained.'
+		);
 	}
 
 	/**

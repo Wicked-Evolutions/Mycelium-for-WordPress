@@ -18,7 +18,12 @@
  * @since   2.0.0
  */
 
+use WickedEvolutions\Mycelium\Integrations\FluentForms\EntryExport;
+
 defined( 'ABSPATH' ) || exit;
+
+require_once __DIR__ . '/entry-export.php';
+EntryExport::register();
 
 add_action( 'wp_abilities_api_init', function() {
 
@@ -1395,17 +1400,18 @@ add_action( 'wp_abilities_api_init', function() {
 
 	$reg->read( 'fluent-forms/export-entries', array(
 		'label'       => 'Export Entries',
-		'description' => 'Generate an export file (csv / xls / json / pdf) for a form (Pro). Optional `date_from`/`date_to` (date strings), `status` filter, and `submission_ids` restrict the export. Returns a download_url with an expiry timestamp. Note: `format` is required (one of csv|xls|json|pdf) — it is not defaulted; the request fails if omitted.',
+		'description' => 'Prepare a private CSV or JSON download of up to 100 matching form entries. The link expires after 10 minutes and requires the same authorized WordPress account. Changes to the selected entries require a new export. Optional filters include YYYY-MM-DD dates, status and a nonempty list of submission IDs.',
 		'input_schema' => array(
 			'type'       => 'object',
+			'additionalProperties' => false,
 			'required'   => array( 'form_id', 'format' ),
 			'properties' => array(
-				'form_id'         => array( 'type' => 'integer' ),
-				'format'          => array( 'type' => 'string', 'enum' => array( 'csv', 'xls', 'json', 'pdf' ) ),
+				'form_id'         => array( 'type' => 'integer', 'minimum' => 1 ),
+				'format'          => array( 'type' => 'string', 'enum' => array( 'csv', 'json' ) ),
 				'date_from'       => array( 'type' => 'string' ),
 				'date_to'         => array( 'type' => 'string' ),
-				'status'          => array( 'type' => 'string' ),
-				'submission_ids'  => array( 'type' => 'array', 'items' => array( 'type' => 'integer' ) ),
+				'status'          => array( 'type' => 'string', 'enum' => array( 'unread', 'read', 'spam', 'trashed' ) ),
+				'submission_ids'  => array( 'type' => 'array', 'minItems' => 1, 'maxItems' => EntryExport::LIMIT, 'items' => array( 'type' => 'integer', 'minimum' => 1 ) ),
 			),
 		),
 		'output_schema' => fluent_abilities_schema_item_output( array(
@@ -1415,96 +1421,7 @@ add_action( 'wp_abilities_api_init', function() {
 			'expires_at'   => array( 'type' => 'string' ),
 			'count'        => array( 'type' => 'integer' ),
 		) ),
-		'callback' => function( $input ) {
-			if ( ! fluent_abilities_user_can( 'forms', 'read' ) ) {
-				return fluent_abilities_error( 'rest_forbidden', 'You do not have permission to export entries' );
-			}
-			$form_id = (int) ( $input['form_id'] ?? 0 );
-			$format  = isset( $input['format'] ) ? sanitize_key( (string) $input['format'] ) : '';
-			if ( $form_id < 1 || ! in_array( $format, array( 'csv', 'xls', 'json', 'pdf' ), true ) ) {
-				return fluent_abilities_error( 'ability_invalid_input', 'form_id and one of csv|xls|json|pdf format are required' );
-			}
-
-			global $wpdb;
-			$where  = array( 'form_id = %d' );
-			$params = array( $form_id );
-			if ( ! empty( $input['status'] ) ) {
-				$where[]  = 'status = %s';
-				$params[] = sanitize_text_field( (string) $input['status'] );
-			}
-			if ( ! empty( $input['date_from'] ) ) {
-				$where[]  = 'created_at >= %s';
-				$params[] = sanitize_text_field( (string) $input['date_from'] ) . ' 00:00:00';
-			}
-			if ( ! empty( $input['date_to'] ) ) {
-				$where[]  = 'created_at <= %s';
-				$params[] = sanitize_text_field( (string) $input['date_to'] ) . ' 23:59:59';
-			}
-			$submission_ids = array_filter( array_map( 'intval', (array) ( $input['submission_ids'] ?? array() ) ) );
-			if ( ! empty( $submission_ids ) ) {
-				$placeholders = implode( ',', array_fill( 0, count( $submission_ids ), '%d' ) );
-				$where[]      = "id IN ({$placeholders})";
-				$params       = array_merge( $params, $submission_ids );
-			}
-			$where_sql = implode( ' AND ', $where );
-
-			$rows = $wpdb->get_results( $wpdb->prepare(
-				"SELECT id, serial_number, response, status, created_at FROM {$wpdb->prefix}fluentform_submissions WHERE {$where_sql} ORDER BY id ASC",
-				$params
-			) );
-
-			$count = count( $rows );
-
-			$uploads = wp_upload_dir();
-			$base    = trailingslashit( $uploads['basedir'] ) . 'fluentform-exports';
-			if ( ! file_exists( $base ) ) {
-				wp_mkdir_p( $base );
-			}
-			$filename = sprintf( 'form-%d-entries-%s.%s', $form_id, wp_generate_password( 8, false, false ), $format );
-			$filepath = trailingslashit( $base ) . $filename;
-			$url      = trailingslashit( $uploads['baseurl'] ) . 'fluentform-exports/' . $filename;
-
-			if ( 'csv' === $format || 'xls' === $format ) {
-				$fh = fopen( $filepath, 'w' );
-				if ( false === $fh ) {
-					return fluent_abilities_error( 'ability_execution_failed', 'Could not open export file for writing.' );
-				}
-				fputcsv( $fh, array( 'id', 'serial_number', 'status', 'created_at', 'response' ) );
-				foreach ( $rows as $r ) {
-					fputcsv( $fh, array( $r->id, $r->serial_number, $r->status, $r->created_at, $r->response ) );
-				}
-				fclose( $fh );
-			} elseif ( 'json' === $format ) {
-				$out = array();
-				foreach ( $rows as $r ) {
-					$out[] = array(
-						'id'             => (int) $r->id,
-						'serial_number'  => (int) $r->serial_number,
-						'status'         => $r->status,
-						'created_at'     => $r->created_at,
-						'response'       => json_decode( $r->response, true ),
-					);
-				}
-				file_put_contents( $filepath, wp_json_encode( $out, JSON_PRETTY_PRINT ) );
-			} else { // pdf
-				$lines = array();
-				foreach ( $rows as $r ) {
-					$lines[] = sprintf( '#%d  [%s]  %s', $r->id, $r->status, $r->created_at );
-				}
-				file_put_contents(
-					$filepath,
-					"Fluent Forms PDF export placeholder.\nForm: {$form_id}\nFormat: pdf\n\n" . implode( "\n", $lines )
-				);
-			}
-
-			return array(
-				'form_id'      => $form_id,
-				'format'       => $format,
-				'download_url' => $url,
-				'expires_at'   => gmdate( 'Y-m-d H:i:s', time() + DAY_IN_SECONDS ),
-				'count'        => $count,
-			);
-		},
+		'callback' => array( EntryExport::class, 'issue' ),
 	) );
 
 	// =========================================================================

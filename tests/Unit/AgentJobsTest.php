@@ -56,7 +56,7 @@ class AgentJobsTest extends TestCase {
 		$GLOBALS['wp_test_users'] = array(
 			7 => (object) array( 'ID' => 7, 'user_login' => 'job-agent' ),
 		);
-		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_set_current_users'], $GLOBALS['wp_test_cron'], $GLOBALS['wp_test_http'], $GLOBALS['wp_test_safe_http'], $GLOBALS['wp_test_http_response'] );
+		unset( $GLOBALS['wpdb'], $GLOBALS['_test_current_user_id'], $GLOBALS['_test_user_caps'], $GLOBALS['_test_set_current_users'], $GLOBALS['wp_test_cron'], $GLOBALS['wp_test_http'], $GLOBALS['wp_test_safe_http'], $GLOBALS['wp_test_http_response'] );
 
 		// A default model so the engine's model resolution succeeds (Stage A1 hard-
 		// errors when neither a per-agent nor a global default model is set).

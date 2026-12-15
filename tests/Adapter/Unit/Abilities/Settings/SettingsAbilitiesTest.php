@@ -14,10 +14,16 @@ namespace WickedEvolutions\McpAdapter\Tests\Unit\Abilities\Settings;
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Abilities\Settings\SettingsAbilities;
 use WickedEvolutions\McpAdapter\Settings\SafetySettingsRepository as Repo;
+use WickedEvolutions\McpAdapter\Tests\Fixtures\SafetySettingsOptionReader;
 
 final class SettingsAbilitiesTest extends TestCase {
 
+	private $prior_db;
+
 	protected function setUp(): void {
+		require_once dirname( __DIR__, 3 ) . '/fixtures/SafetySettingsOptionReader.php';
+		$this->prior_db = $GLOBALS['wpdb'] ?? null;
+		$GLOBALS['wpdb'] = new SafetySettingsOptionReader();
 		$GLOBALS['wp_test_options']    = array();
 		$GLOBALS['wp_test_transients'] = array();
 		$GLOBALS['wp_test_abilities']  = array();
@@ -27,6 +33,10 @@ final class SettingsAbilitiesTest extends TestCase {
 		// guard_known_ability_name() calls wp_get_ability(); without registration
 		// it returns null and the guard rejects before the test logic runs.
 		wp_register_ability( 'users/list', array() );
+	}
+
+	protected function tearDown(): void {
+		$GLOBALS['wpdb'] = $this->prior_db;
 	}
 
 	public function test_get_redaction_list_returns_full_state(): void {
@@ -135,13 +145,38 @@ final class SettingsAbilitiesTest extends TestCase {
 	}
 
 	public function test_restore_defaults_strengthens_without_friction(): void {
-		Repo::add_custom_keyword( Repo::BUCKET_CONTACT, 'gravity_forms_secret' );
+		Repo::add_custom_keyword( Repo::BUCKET_CONTACT, 'participant_reference' );
 		Repo::remove_default_keyword( Repo::BUCKET_CONTACT, 'email' );
 
 		$out = SettingsAbilities::execute_restore_redaction_defaults();
 		$this->assertTrue( $out['success'] );
-		$this->assertEmpty( Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
+		$this->assertSame( array( 'participant_reference' ), Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
 		$this->assertContains( 'email', Repo::get_active_keywords( Repo::BUCKET_CONTACT ) );
+
+		$redacted = ( new \WickedEvolutions\McpAdapter\Infrastructure\Redaction\ResponseRedactor() )->redact(
+			array( 'participant_reference' => 'custom', 'email' => 'default' )
+		);
+		$this->assertSame( '[redacted:bucket_3]', $redacted['participant_reference'] );
+		$this->assertSame( '[redacted:bucket_3]', $redacted['email'] );
+	}
+
+	public function test_restore_defaults_reports_unconfirmed_persistence_without_success_event(): void {
+		Repo::add_custom_keyword( Repo::BUCKET_CONTACT, 'protected_custom' );
+		Repo::remove_default_keyword( Repo::BUCKET_CONTACT, 'email' );
+		Repo::remove_default_keyword( Repo::BUCKET_PAYMENT, 'card_number' );
+		$GLOBALS['wp_test_actions_invoked'] = array();
+		$GLOBALS['wp_test_fail_delete_option'] = array( Repo::OPTION_BUCKET3_REMOVED_DEFAULTS => true );
+		try {
+			$out = SettingsAbilities::execute_restore_redaction_defaults();
+			$this->assertInstanceOf( \WP_Error::class, $out );
+			$this->assertSame( 'redaction_defaults_restore_unconfirmed', $out->get_error_code() );
+			$this->assertSame( array(), $GLOBALS['wp_test_actions_invoked'] );
+			$this->assertSame( array( 'protected_custom' ), Repo::get_custom_keywords( Repo::BUCKET_CONTACT ) );
+			$this->assertSame( array( 'email' ), Repo::get_removed_defaults( Repo::BUCKET_CONTACT ) );
+			$this->assertSame( array(), Repo::get_removed_defaults( Repo::BUCKET_PAYMENT ) );
+		} finally {
+			unset( $GLOBALS['wp_test_fail_delete_option'] );
+		}
 	}
 
 	public function test_remove_custom_keyword_strengthens_without_friction(): void {

@@ -262,11 +262,11 @@ final class SafetyTab {
 			<?php wp_nonce_field( self::NONCE_FORM, 'mcp_safety_nonce' ); ?>
 			<input type="hidden" name="mcp_safety_action" value="restore_defaults" />
 			<?php submit_button(
-				__( 'Restore default redaction lists', 'mcp-adapter' ),
+				__( 'Restore default keywords', 'mcp-adapter' ),
 				'secondary',
 				'submit',
 				false,
-				array( 'onclick' => "return confirm('Restore both Bucket 2 and Bucket 3 to factory defaults? Custom additions and removed defaults will be cleared.')" )
+				array( 'onclick' => 'return confirm(' . wp_json_encode( __( 'Re-enable default keywords in both Buckets 2 and 3? Custom keywords will be kept.', 'mcp-adapter' ) ) . ')' )
 			); ?>
 		</form>
 		<?php
@@ -509,11 +509,14 @@ final class SafetyTab {
 	}
 
 	private static function handle_restore_defaults(): string {
-		Repo::restore_defaults();
-		if ( ! self::defaults_restored() ) {
-			return self::write_not_confirmed( __( 'Default restoration was not confirmed. Some custom or removed-default settings may remain.', 'mcp-adapter' ) );
+		$result = Repo::restore_defaults();
+		if ( is_wp_error( $result ) ) {
+			return self::write_not_confirmed( __( 'Some default keywords could not be restored. Custom keywords were retained.', 'mcp-adapter' ) );
 		}
-		self::$outcome = 'saved';
+		self::$outcome = $result ? 'saved' : 'unchanged';
+		if ( ! $result ) {
+			return __( 'Default redaction keywords were already enabled. Custom keywords were retained.', 'mcp-adapter' );
+		}
 
 		BoundaryEventEmitter::emit(
 			self::observability_handler(),
@@ -525,7 +528,7 @@ final class SafetyTab {
 			)
 		);
 
-		return __( 'Redaction lists restored to defaults.', 'mcp-adapter' );
+		return __( 'Default redaction keywords re-enabled. Custom keywords were retained.', 'mcp-adapter' );
 	}
 
 	private static function handle_set_exemption(): string {
@@ -666,12 +669,6 @@ final class SafetyTab {
 	private static function keyword_is_custom( int $bucket, string $keyword ): bool { return in_array( self::normalized_keyword( $keyword ), Repo::get_custom_keywords( $bucket ), true ); }
 	private static function keyword_is_removed_default( int $bucket, string $keyword ): bool { return in_array( self::normalized_keyword( $keyword ), Repo::get_removed_defaults( $bucket ), true ); }
 	private static function exemption_exists( int $bucket, string $ability ): bool { return in_array( self::normalized_ability( $ability ), Repo::get_exemptions( $bucket ), true ); }
-	private static function defaults_restored(): bool {
-		return array() === Repo::get_custom_keywords( Repo::BUCKET_PAYMENT )
-			&& array() === Repo::get_custom_keywords( Repo::BUCKET_CONTACT )
-			&& array() === Repo::get_removed_defaults( Repo::BUCKET_PAYMENT )
-			&& array() === Repo::get_removed_defaults( Repo::BUCKET_CONTACT );
-	}
 
 	/**
 	 * MCP-public ability names, sorted, namespaced.

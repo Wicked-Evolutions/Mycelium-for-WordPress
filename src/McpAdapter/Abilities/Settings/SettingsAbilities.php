@@ -403,7 +403,7 @@ final class SettingsAbilities {
 			'settings/restore-redaction-defaults',
 			array(
 				'label'               => 'Restore redaction defaults',
-				'description'         => 'Restore Bucket 2 + Bucket 3 redaction lists to factory defaults. Clears custom additions and removed-defaults. No confirmation required (strengthens safety).',
+				'description'         => 'Re-enable removed built-in redaction keywords in Buckets 2 and 3. Custom keywords, exceptions, and the master setting are preserved.',
 				'category'            => 'mcp-adapter',
 				'input_schema'        => array( 'type' => 'object' ),
 				'output_schema'       => array(
@@ -428,8 +428,14 @@ final class SettingsAbilities {
 		);
 	}
 
-	public static function execute_restore_redaction_defaults( $input = array() ): array {
-		Repo::restore_defaults();
+	public static function execute_restore_redaction_defaults( $input = array() ): array|\WP_Error {
+		$result = Repo::restore_defaults();
+		if ( is_wp_error( $result ) ) {
+			return $result;
+		}
+		if ( ! $result ) {
+			return array( 'success' => true, 'message' => 'Default redaction keywords were already enabled. Custom keywords were retained.' );
+		}
 
 		BoundaryEventEmitter::emit(
 			null,
@@ -444,7 +450,7 @@ final class SettingsAbilities {
 
 		return array(
 			'success' => true,
-			'message' => 'Redaction lists restored to defaults.',
+			'message' => 'Default redaction keywords re-enabled. Custom keywords were retained.',
 		);
 	}
 
