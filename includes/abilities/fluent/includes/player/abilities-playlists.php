@@ -331,7 +331,20 @@ function fluent_abilities_player_register_playlists_abilities() {
 			'type'       => 'object',
 			'properties' => array(
 				'total'    => array( 'type' => 'integer' ),
-				'captions' => array( 'type' => 'array' ),
+				'captions' => array(
+					'type'  => 'array',
+					'items' => array(
+						'type'        => array( 'boolean', 'string', 'array', 'object' ),
+						'description' => 'Caption records or values from the FluentPlayer Pro success and tracks envelope.',
+						'properties'  => array(
+							'trackId'      => array( 'type' => 'string' ),
+							'languageCode' => array( 'type' => 'string' ),
+							'label'        => array( 'type' => 'string' ),
+							'isAuto'       => array( 'type' => 'boolean' ),
+						),
+						'items'       => array( 'type' => 'object' ),
+					),
+				),
 			),
 		),
 		'callback'      => function ( $input ) {

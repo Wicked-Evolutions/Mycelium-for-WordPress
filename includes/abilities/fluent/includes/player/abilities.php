@@ -146,20 +146,19 @@ if ( ! function_exists( 'fluent_abilities_player_redact' ) ) {
 	}
 }
 
-// ─── Permissive collection schema for third-party-API-passthrough abilities ─
-// FluentPlayer/Pro controllers wrapping Bunny/Mux/etc. return wildly variant
-// shapes depending on connection state — array of objects when connected, array
-// of error-message strings when not. The shared `fluent_abilities_schema_collection_output()`
-// helper enforces `items: {type: object}` which fails validation on the
-// not-connected scalar path. This helper relaxes items.type, accepting any
-// shape under the items_key.
+// The Mux wrappers preserve vendor envelopes and legacy scalar messages.
+// Each caller describes the available item types for that operation.
 if ( ! function_exists( 'fluent_abilities_player_loose_collection_schema' ) ) {
-	function fluent_abilities_player_loose_collection_schema( $items_key = 'data' ) {
+	function fluent_abilities_player_loose_collection_schema( $items_key = 'data', ?array $item_schema = null ) {
+		$collection = array( 'type' => 'array' );
+		if ( null !== $item_schema ) {
+			$collection['items'] = $item_schema;
+		}
 		return array(
 			'type'       => 'object',
 			'properties' => array(
 				'total'    => array( 'type' => 'integer' ),
-				$items_key => array( 'type' => 'array' ),
+				$items_key => $collection,
 			),
 		);
 	}

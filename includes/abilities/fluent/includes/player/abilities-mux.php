@@ -61,7 +61,15 @@ function fluent_abilities_player_register_mux_abilities() {
 				'limit' => array( 'type' => 'integer', 'default' => 25 ),
 			),
 		),
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data', array(
+			'type'        => array( 'integer', 'string', 'array', 'object' ),
+			'description' => 'Mux asset records. FluentPlayer Pro may supply a nested asset list and total count.',
+			'properties'  => array(
+				'id'     => array( 'type' => 'string' ),
+				'status' => array( 'type' => 'string' ),
+			),
+			'items'       => array( 'type' => 'object' ),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$result = $mux_call( 'getAssets', $input, array() );
 			if ( is_wp_error( $result ) ) {
@@ -311,7 +319,15 @@ function fluent_abilities_player_register_mux_abilities() {
 		'label'         => 'Mux — list live streams',
 		'description'   => 'List Mux live streams on the connected account.',
 		'category'      => 'fluent-player',
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data', array(
+			'type'        => array( 'string', 'array', 'object' ),
+			'description' => 'Mux live-stream records or a nested list supplied by FluentPlayer Pro.',
+			'properties'  => array(
+				'id'     => array( 'type' => 'string' ),
+				'status' => array( 'type' => 'string' ),
+			),
+			'items'       => array( 'type' => 'object' ),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$r = $mux_call( 'getLiveStreams', $input );
 			if ( is_wp_error( $r ) ) {
@@ -411,7 +427,14 @@ function fluent_abilities_player_register_mux_abilities() {
 		'label'         => 'Mux — list playback restrictions',
 		'description'   => 'List Mux playback restrictions on the connected account.',
 		'category'      => 'fluent-player',
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data', array(
+			'type'        => array( 'string', 'array', 'object' ),
+			'description' => 'Mux playback restriction records or a nested list supplied by FluentPlayer Pro.',
+			'properties'  => array(
+				'id' => array( 'type' => 'string' ),
+			),
+			'items'       => array( 'type' => 'object' ),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$r = $mux_call( 'getPlaybackRestrictions', $input );
 			if ( is_wp_error( $r ) ) {
@@ -484,7 +507,16 @@ function fluent_abilities_player_register_mux_abilities() {
 				),
 			),
 		),
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data', array(
+			'type'        => array( 'integer', 'string', 'array', 'object' ),
+			'description' => 'Mux delivery usage records or values from a provider response envelope.',
+			'properties'  => array(
+				'asset_id'          => array( 'type' => 'string' ),
+				'live_stream_id'    => array( 'type' => array( 'string', 'null' ) ),
+				'delivered_seconds' => array( 'type' => 'number' ),
+			),
+			'items'       => array( 'type' => 'object' ),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$r = $mux_call( 'getDeliveryUsage', $input, array() );
 			if ( is_wp_error( $r ) ) {
@@ -502,7 +534,15 @@ function fluent_abilities_player_register_mux_abilities() {
 		'label'         => 'Mux — list signing keys',
 		'description'   => 'List Mux signing keys on the connected account (IDs + created_at only; private keys never re-exposed).',
 		'category'      => 'fluent-player',
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'data', array(
+			'type'        => array( 'string', 'array', 'object' ),
+			'description' => 'Public signing-key metadata or a nested list supplied by FluentPlayer Pro.',
+			'properties'  => array(
+				'id'         => array( 'type' => 'string' ),
+				'created_at' => array( 'type' => array( 'integer', 'string' ) ),
+			),
+			'items'       => array( 'type' => 'object' ),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$r = $mux_call( 'getSigningKeys', $input );
 			if ( is_wp_error( $r ) ) {
@@ -570,7 +610,17 @@ function fluent_abilities_player_register_mux_abilities() {
 			'required'   => array( 'asset_id' ),
 			'properties' => array( 'asset_id' => array( 'type' => 'string' ) ),
 		),
-		'output_schema' => fluent_abilities_player_loose_collection_schema( 'items' ),
+		'output_schema' => fluent_abilities_player_loose_collection_schema( 'items', array(
+			'type'        => array( 'string', 'object' ),
+			'description' => 'Caption or subtitle tracks for the Mux asset.',
+			'properties'  => array(
+				'track_id'   => array( 'type' => 'string' ),
+				'language'   => array( 'type' => array( 'string', 'null' ) ),
+				'label'      => array( 'type' => array( 'string', 'null' ) ),
+				'url'        => array( 'type' => 'string' ),
+				'is_default' => array( 'type' => 'boolean' ),
+			),
+		) ),
 		'callback'      => function ( $input ) use ( $mux_call ) {
 			$id = isset( $input['asset_id'] ) ? sanitize_text_field( $input['asset_id'] ) : '';
 			if ( '' === $id ) {

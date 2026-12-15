@@ -69,7 +69,18 @@ function fluent_abilities_player_register_bunny_abilities() {
 			'type'       => 'object',
 			'properties' => array(
 				'total'     => array( 'type' => 'integer' ),
-				'libraries' => array( 'type' => 'array' ),
+				'libraries' => array(
+					'type'  => 'array',
+					'items' => array(
+						'type'        => array( 'string', 'array', 'object' ),
+						'description' => 'Library records, a nested list from the FluentPlayer Pro envelope, or a legacy provider message.',
+						'properties'  => array(
+							'id'   => array( 'type' => array( 'integer', 'string', 'null' ) ),
+							'name' => array( 'type' => array( 'string', 'null' ) ),
+						),
+						'items'       => array( 'type' => 'object' ),
+					),
+				),
 			),
 		),
 		'callback'      => function ( $input ) use ( $call ) {
