@@ -1,8 +1,8 @@
 <?php
 /**
- * Boot the moved Abilities for Fluent Plugins suite and dump the FULL emitted
+ * Boot the moved Abilities for Fluent Plugins suite and dump its emitted
  * registry as a contracts-harness candidate snapshot, for the strict
- * draft-2020-12 schema gate over the FULL Fluent emission (issue #10 / #9 F1).
+ * draft-2020-12 schema gate in base and FluentPlayer Pro modes (issue #10 / #9 F1).
  *
  * Unlike the static extract-registry.py scan (which counts call-sites in source
  * regardless of runtime guards), this tool REGISTERS the abilities by firing the
@@ -14,7 +14,8 @@
  * the gate sees the most schemas), this dump:
  *
  *   1. defines the 13 Fluent product constants (the loader's `defined($const)`
- *      gate), so every module entry file loads;
+ *      gate), so every module entry file loads. The optional --player-pro flag
+ *      also enables the vendor edition guard for FluentPlayer Pro;
  *   2. stubs EVERY vendor class/function the moved tree gates registration on —
  *      derived PROGRAMMATICALLY by scanning the moved files for class_exists()/
  *      function_exists() symbols, never a hardcoded guess — so the in-callback
@@ -28,7 +29,8 @@
  * executes. Stubbing the guards therefore validates the real shipped schemas,
  * not a synthetic subset.
  *
- * Run: php tests/tools/dump-fluent-suite.php > candidate.json
+ * Run: php tests/tools/dump-fluent-suite.php > base.json
+ *      php tests/tools/dump-fluent-suite.php --player-pro > player-pro.json
  *
  * @package WickedEvolutions\Mycelium\Tests
  */
@@ -102,6 +104,10 @@ foreach ( array(
 	if ( ! defined( $const ) ) {
 		define( $const, 'dump' );
 	}
+}
+
+if ( in_array( '--player-pro', $argv ?? array(), true ) && ! defined( 'FLUENT_PLAYER_PRO_VERSION' ) ) {
+	define( 'FLUENT_PLAYER_PRO_VERSION', 'dump' );
 }
 
 // ── Programmatically stub every vendor guard symbol ──────────────────────────
@@ -401,7 +407,7 @@ $doc = array(
 			'fluent-player/list-provider-resources' => 'abilities-for-fluent-plugins#146',
 			'fluent-smtp/get-email-log' => 'abilities-for-fluent-plugins#146',
 		),
-		'note'             => 'Fluent suite full-emission dump. Vendor guards stubbed so the maximum ability set emits its real shipped schemas for meta-validation. 121 inherited shipped-source schema defects allowlisted (abilities-for-fluent-plugins#146) per issue #9 F1.',
+		'note'             => 'Fluent suite registration dump. FluentPlayer Pro is enabled only in the expanded mode. 121 inherited shipped-source schema defects allowlisted (abilities-for-fluent-plugins#146) per issue #9 F1.',
 	),
 	'_runtime'  => array(
 		'mode'   => 'partial',

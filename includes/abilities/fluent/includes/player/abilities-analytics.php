@@ -265,6 +265,33 @@ function fluent_abilities_player_register_analytics_abilities() {
 		},
 	) );
 
+	// The vendor controller returns retention points under data. Keep the
+	// historic retention_curve field in the schema for compatible responses.
+	$retention_points = array(
+		'type'  => 'array',
+		'items' => fluent_abilities_schema_item_output( array(
+			'time'              => array( 'type' => 'number' ),
+			'retention'         => array( 'type' => 'number' ),
+			'estimated_seconds' => array( 'type' => 'number' ),
+			'time_seconds'      => array( 'type' => 'number' ),
+		) ),
+	);
+	$device_rows = array(
+		'type'  => 'array',
+		'items' => fluent_abilities_schema_item_output( array(
+			'device_type' => array( 'type' => 'string' ),
+			'count'       => array( 'type' => 'integer' ),
+		) ),
+	);
+	$country_rows = array(
+		'type'  => 'array',
+		'items' => fluent_abilities_schema_item_output( array(
+			'country'      => array( 'type' => 'string' ),
+			'country_code' => array( 'type' => 'string' ),
+			'count'        => array( 'type' => 'integer' ),
+		) ),
+	);
+
 	// ─── Per-video ─────────────────────────────────────────────────────────
 
 	$media_id_schema = array(
@@ -307,8 +334,11 @@ function fluent_abilities_player_register_analytics_abilities() {
 		'category'      => 'fluent-player',
 		'input_schema'  => $media_id_schema,
 		'output_schema' => fluent_abilities_schema_item_output( array(
-			'media_id'        => array( 'type' => 'integer' ),
-			'retention_curve' => array( 'type' => 'array' ),
+			'media_id'           => array( 'type' => 'integer' ),
+			'retention_curve'    => $retention_points,
+			'data'               => $retention_points,
+			'average_percentage' => array( 'type' => 'number' ),
+			'duration'           => array( 'type' => 'number' ),
 		) ),
 		'callback'      => $with_id_callback( 'getVideoRetention' ),
 	) );
@@ -320,7 +350,8 @@ function fluent_abilities_player_register_analytics_abilities() {
 		'input_schema'  => $media_id_schema,
 		'output_schema' => fluent_abilities_schema_item_output( array(
 			'media_id' => array( 'type' => 'integer' ),
-			'devices'  => array( 'type' => 'array' ),
+			'devices'  => $device_rows,
+			'data'     => $device_rows,
 		) ),
 		'callback'      => $with_id_callback( 'getVideoDevices' ),
 	) );
@@ -332,9 +363,20 @@ function fluent_abilities_player_register_analytics_abilities() {
 		'input_schema'  => $media_id_schema,
 		'output_schema' => fluent_abilities_schema_item_output( array(
 			'media_id'  => array( 'type' => 'integer' ),
-			'countries' => array( 'type' => 'array' ),
+			'countries' => $country_rows,
+			'data'      => $country_rows,
 		) ),
 		'callback'      => $with_id_callback( 'getVideoLocationBreakdown' ),
+	) );
+
+	$viewer_row = fluent_abilities_schema_item_output( array(
+		'user_id'            => array( 'type' => array( 'integer', 'string' ) ),
+		'display_name'       => array( 'type' => 'string' ),
+		'location'           => array( 'type' => 'string' ),
+		'device'             => array( 'type' => 'string' ),
+		'views'              => array( 'type' => array( 'integer', 'string' ) ),
+		'total_watch_time'   => array( 'type' => array( 'number', 'string', 'null' ) ),
+		'average_watch_time' => array( 'type' => 'number' ),
 	) );
 
 	// SECURITY NOTE: response contains per-video viewer PII — flag for redaction in v1.2 meta-override.
@@ -356,7 +398,7 @@ function fluent_abilities_player_register_analytics_abilities() {
 		),
 		'output_schema' => fluent_abilities_schema_item_output( array(
 			'media_id' => array( 'type' => 'integer' ),
-			'viewers'  => array( 'type' => 'array' ),
+			'viewers'  => array( 'type' => 'array', 'items' => $viewer_row ),
 		) ),
 		'callback'      => $with_id_callback( 'getVideoTopViewers' ),
 	) );
@@ -425,6 +467,14 @@ function fluent_abilities_player_register_analytics_abilities() {
 		'callback'      => $with_user_callback( 'getUserStats' ),
 	) );
 
+	$video_row = fluent_abilities_schema_item_output( array(
+		'media_id'           => array( 'type' => array( 'integer', 'string' ) ),
+		'title'              => array( 'type' => array( 'string', 'null' ) ),
+		'views'              => array( 'type' => array( 'integer', 'string' ) ),
+		'total_watch_time'   => array( 'type' => array( 'number', 'string', 'null' ) ),
+		'average_watch_time' => array( 'type' => 'number' ),
+	) );
+
 	// SECURITY NOTE: response contains per-user viewing history PII — flag for redaction in v1.2 meta-override.
 	$reg->read( 'fluent-player/analytics-user-top-videos', array(
 		'label'         => 'Analytics — user top videos',
@@ -444,7 +494,7 @@ function fluent_abilities_player_register_analytics_abilities() {
 		),
 		'output_schema' => fluent_abilities_schema_item_output( array(
 			'user_id' => array( 'type' => 'integer' ),
-			'videos'  => array( 'type' => 'array' ),
+			'videos'  => array( 'type' => 'array', 'items' => $video_row ),
 		) ),
 		'callback'      => $with_user_callback( 'getUserTopVideos' ),
 	) );
@@ -457,7 +507,9 @@ function fluent_abilities_player_register_analytics_abilities() {
 		'input_schema'  => $user_id_schema,
 		'output_schema' => fluent_abilities_schema_item_output( array(
 			'user_id'         => array( 'type' => 'integer' ),
-			'retention_curve' => array( 'type' => 'array' ),
+			'retention_curve' => $retention_points,
+			'data'            => $retention_points,
+			'duration'        => array( 'type' => 'number' ),
 		) ),
 		'callback'      => $with_user_callback( 'getUserRetention' ),
 	) );

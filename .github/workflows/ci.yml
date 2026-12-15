@@ -146,6 +146,12 @@ jobs:
         run: php tests/tools/dump-fluent-suite.php > /tmp/fluent-emit.json
       - name: Fluent schema gate
         run: python3 contracts/bin/check_schemas.py /tmp/fluent-emit.json --fixture contracts/fixtures/afp-abilities.json
+      - name: Dump Fluent registrations with FluentPlayer Pro
+        run: php tests/tools/dump-fluent-suite.php --player-pro > /tmp/fluent-player-pro-emit.json
+      - name: Verify Fluent registrations in both vendor editions
+        run: python3 tests/tools/check-fluent-emissions.py /tmp/fluent-emit.json /tmp/fluent-player-pro-emit.json
+      - name: FluentPlayer Pro schema gate
+        run: python3 contracts/bin/check_schemas.py /tmp/fluent-player-pro-emit.json --fixture contracts/fixtures/afp-abilities.json
       - name: Dump the full vendor-suites emission
         run: php tests/tools/dump-suites.php > /tmp/suites-emit.json
       - name: Derive the suite-scoped fixture subset
