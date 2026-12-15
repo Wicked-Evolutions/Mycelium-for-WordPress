@@ -8,6 +8,7 @@ if [[ -z "${ZIP}" || ! -f "${ZIP}" ]]; then
 fi
 
 ZIP="$(cd "$(dirname "${ZIP}")" && pwd)/$(basename "${ZIP}")"
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/mycelium-wp-smoke.XXXXXX")"
 PROJECT="mycelium-smoke-$(basename "${WORK}" | tr '[:upper:].' '[:lower:]-')"
 
@@ -42,6 +43,7 @@ services:
     volumes:
       - wordpress:/var/www/html
       - "${ZIP}:/artifact/mycelium.zip:ro"
+      - "${REPO}/tests/Integration/AbilityBehavior:/harness/ability-behavior:ro"
   web:
     image: wordpress:6.9.4-php8.2-apache@sha256:29a3af5db27d8c1716367575280bbf449cd231ced707daf8ce411895c042ed76
     environment:
@@ -569,4 +571,5 @@ WP_CLI::success( "OAuth DCR, PKCE code exchange, bearer MCP, refresh rotation, r
 '
 
 wp_cli plugin is-active mycelium --allow-root
+wp_cli eval-file /harness/ability-behavior/core-effects.php --allow-root
 echo "WordPress 6.9.4 package activation and MCP/OAuth HTTP smoke passed."

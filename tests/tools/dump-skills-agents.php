@@ -81,24 +81,15 @@ require_once MYCELIUM_PATH . 'includes/abilities/member-messaging-settings-abili
 
 do_action( 'wp_abilities_api_init' );
 
-// Map each registered ability's op-type from its annotations so the fixture
-// carries operation + tier (matching the alpha fixture shape).
+require_once __DIR__ . '/ability-inventory-fields.php';
+
 $abilities = array();
 foreach ( wp_get_abilities() as $slug => $args ) {
-	$annotations = $args['meta']['annotations'] ?? array();
-	$operation   = 'read';
-	if ( ! empty( $annotations['destructive'] ) ) {
-		$operation = 'delete';
-	} elseif ( empty( $annotations['readonly'] ) ) {
-		$operation = 'write';
-	}
-
 	$entry = array(
 		'slug'      => $slug,
 		'category'  => $args['category'] ?? '',
-		'operation' => $operation,
 		'tier'      => $args['meta']['tier'] ?? 'free',
-	);
+	) + myc_inventory_fields( wp_get_ability( $slug ) );
 	if ( isset( $args['input_schema'] ) ) {
 		$entry['input_schema'] = $args['input_schema'];
 	}

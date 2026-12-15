@@ -182,6 +182,12 @@ jobs:
         run: python3 contracts/bin/check_schemas.py /tmp/skills-agents-emit.json --fixture contracts/fixtures/mycelium-abilities.json
       - name: Mycelium-native meta-shape validation
         run: python3 contracts/bin/check_meta_shape.py /tmp/skills-agents-emit.json --fixture contracts/fixtures/meta-contracts.json
+      - name: Verify inventory permission operations and declared ability flags
+        run: |
+          python3 tests/tools/check-ability-inventory.py \
+            /tmp/mycelium-core-library.json /tmp/knowledge-emit.json \
+            /tmp/fluent-emit.json /tmp/fluent-player-pro-emit.json /tmp/suites-emit.json \
+            /tmp/adapter-emit.json /tmp/skills-agents-emit.json
 
   contracts:
     name: Preserved contracts

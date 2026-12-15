@@ -129,23 +129,7 @@ $registry->register_categories();
 // wp_abilities_api_init at include time; fire it now.
 do_action( 'wp_abilities_api_init' );
 
-/**
- * Derive the operation type (read/write/delete) from the emitted annotations,
- * exactly as the static extractor and the fixtures encode it.
- *
- * @param array $meta The ability's meta block.
- * @return string
- */
-function myc_operation_from_meta( array $meta ) {
-	$ann = $meta['annotations'] ?? array();
-	if ( ! empty( $ann['readonly'] ) ) {
-		return 'read';
-	}
-	if ( ! empty( $ann['destructive'] ) ) {
-		return 'delete';
-	}
-	return 'write';
-}
+require_once __DIR__ . '/ability-inventory-fields.php';
 
 $abilities = array();
 foreach ( wp_get_abilities() as $slug => $args ) {
@@ -158,9 +142,8 @@ foreach ( wp_get_abilities() as $slug => $args ) {
 	$entry = array(
 		'slug'      => $slug,
 		'category'  => $category,
-		'operation' => myc_operation_from_meta( $meta ),
 		'tier'      => $meta['tier'] ?? null,
-	);
+	) + myc_inventory_fields( wp_get_ability( $slug ) );
 	if ( isset( $args['input_schema'] ) ) {
 		$entry['input_schema'] = $args['input_schema'];
 	}
