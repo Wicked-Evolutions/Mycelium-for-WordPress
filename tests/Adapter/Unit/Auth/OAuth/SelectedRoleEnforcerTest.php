@@ -7,14 +7,12 @@
  *
  * Pass-through paths (must not mutate $allcaps):
  *   - Not an OAuth request
- *   - selected_role is empty (single-role op or auto-approve path — the
- *     latter is the deliberate v1.4.5 carve-out tracked as a known limitation
- *     and follow-up issue #94)
+ *   - selected_role is empty (the token carries no role restriction)
  *   - User being checked is not the OAuth-bound user (defensive — no
  *     downgrade for other users on the same request)
  *
  * Downgrade path:
- *   - $allcaps replaced wholesale with the selected role's capability map
+ *   - Only WordPress grants supported by the selected role survive
  *
  * Fail-closed:
  *   - Unknown role slug → empty caps (never silently full caps)
@@ -26,11 +24,25 @@ declare( strict_types=1 );
 
 namespace WickedEvolutions\McpAdapter\Tests\Unit\Auth\OAuth;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use WickedEvolutions\McpAdapter\Auth\OAuth\OAuthRequestContext;
 use WickedEvolutions\McpAdapter\Auth\OAuth\SelectedRoleEnforcer;
 
 final class SelectedRoleEnforcerTest extends TestCase {
+
+	private const ADMIN_PREREQUISITES = array(
+		'install_plugins' => true,
+		'activate_plugins' => true,
+		'switch_themes' => true,
+	);
+
+	private const DERIVED_GRANTS = array(
+		'view_site_health_checks' => true,
+		'install_languages' => true,
+		'resume_plugins' => true,
+		'resume_themes' => true,
+	);
 
 	protected function setUp(): void {
 		OAuthRequestContext::reset();
@@ -80,7 +92,7 @@ final class SelectedRoleEnforcerTest extends TestCase {
 	}
 
 	public function test_passthrough_when_selected_role_is_empty(): void {
-		// OAuth request, but selected_role is '' — single-role op, or auto-approve.
+		// The OAuth token has an empty selected_role.
 		OAuthRequestContext::set( 7, array( 'abilities:read' ), 'https://example.com/wp-json/mcp/x', 'client-x', 1, '' );
 
 		$allcaps = array( 'manage_options' => true );
@@ -126,7 +138,7 @@ final class SelectedRoleEnforcerTest extends TestCase {
 
 		$result = SelectedRoleEnforcer::apply( $allcaps, array( 'manage_options' ), array(), $user );
 
-		// Editor caps replace $allcaps entirely — manage_options is gone.
+		// Only the caps granted by both WordPress and the selected role survive.
 		$this->assertArrayNotHasKey( 'manage_options', $result, 'Admin-only cap must not survive editor downgrade.' );
 		$this->assertSame( true, $result['edit_posts'] ?? null );
 		$this->assertSame( true, $result['edit_pages'] ?? null );
@@ -155,6 +167,145 @@ final class SelectedRoleEnforcerTest extends TestCase {
 
 		$this->assertArrayNotHasKey( 'manage_options', $result );
 		$this->assertSame( true, $result['edit_posts'] ?? null );
+	}
+
+	public static function derived_grant_cases(): iterable {
+		yield 'administrator only' => array( 'administrator', array( 'administrator' ), false, array_keys( self::DERIVED_GRANTS ) );
+		yield 'editor only' => array( 'editor', array( 'editor' ), false, array() );
+		yield 'administrator selected from two roles' => array( 'administrator', array( 'administrator', 'editor' ), false, array_keys( self::DERIVED_GRANTS ) );
+		yield 'editor selected from two roles' => array( 'editor', array( 'administrator', 'editor' ), false, array() );
+		// Compare the primitive filter output. WordPress map_meta_cap separately
+		// denies the requested install_languages check for a site administrator.
+		yield 'multisite primitive capability map' => array( 'administrator', array( 'administrator' ), true, array( 'install_languages', 'resume_plugins', 'resume_themes' ) );
+	}
+
+	#[DataProvider( 'derived_grant_cases' )]
+	public function test_derived_grants_require_the_selected_role( string $role, array $assigned, bool $multisite, array $granted ): void {
+		$this->register_core_grant_filters();
+		try {
+			$GLOBALS['wp_test_is_multisite'] = $multisite;
+			$GLOBALS['wp_test_roles']['administrator']['capabilities'] += self::ADMIN_PREREQUISITES;
+			OAuthRequestContext::set( 7, array(), 'https://example.com/wp-json/mcp/x', 'client-x', 1, $role );
+			$raw_grants = array( 'moderate_comments' => true );
+			foreach ( $assigned as $role_slug ) {
+				$raw_grants += $GLOBALS['wp_test_roles'][ $role_slug ]['capabilities'];
+			}
+			$user = (object) array( 'ID' => 7, 'allcaps' => $raw_grants );
+			$filtered = $this->apply_cap_filters( $user );
+
+			$this->assertEqualsCanonicalizing( $granted, array_keys( array_intersect_key( array_filter( $filtered ), self::DERIVED_GRANTS ) ) );
+			$this->assertArrayNotHasKey( 'moderate_comments', $filtered );
+		} finally {
+			remove_all_filters( 'user_has_cap' );
+			unset( $GLOBALS['wp_test_is_multisite'] );
+		}
+	}
+
+	public static function stored_denials(): iterable {
+		yield 'boolean false' => array( false );
+		yield 'numeric zero' => array( 0 );
+		yield 'string zero' => array( '0' );
+	}
+
+	#[DataProvider( 'stored_denials' )]
+	public function test_preserves_denied_prerequisites_and_derived_caps( bool|int|string $denial ): void {
+		$this->register_core_grant_filters();
+		try {
+			$GLOBALS['wp_test_roles']['administrator']['capabilities'] += self::ADMIN_PREREQUISITES;
+			OAuthRequestContext::set( 7, array(), 'https://example.com/wp-json/mcp/x', 'client-x', 1, 'administrator' );
+			$user = (object) array(
+				'ID' => 7,
+				'allcaps' => array(
+					'manage_options' => true,
+					'install_plugins' => true,
+					'activate_plugins' => true,
+					'switch_themes' => true,
+					'resume_plugins' => $denial,
+				),
+				'caps' => array( 'resume_plugins' => $denial ),
+			);
+			\add_filter( 'user_has_cap', static function ( array $grants ): array {
+				unset( $grants['install_plugins'], $grants['manage_options'] );
+				$grants['resume_themes'] = false;
+				return $grants;
+			}, 5 );
+			$result = $this->apply_cap_filters( $user );
+
+			$this->assertEmpty( $result['install_plugins'] ?? null );
+			$this->assertEmpty( $result['manage_options'] ?? null );
+			foreach ( array_keys( self::DERIVED_GRANTS ) as $cap ) {
+				$this->assertEmpty( $result[ $cap ] ?? null, $cap );
+			}
+		} finally {
+			remove_all_filters( 'user_has_cap' );
+		}
+	}
+
+	public function test_excludes_raw_prerequisite_denials_even_when_filtered_grant_is_true(): void {
+		$this->register_core_grant_filters();
+		try {
+			$GLOBALS['wp_test_roles']['administrator']['capabilities'] += self::ADMIN_PREREQUISITES;
+			OAuthRequestContext::set( 7, array(), 'https://example.com/wp-json/mcp/x', 'client-x', 1, 'administrator' );
+			$user = (object) array(
+				'ID' => 7,
+				'allcaps' => array_replace( self::ADMIN_PREREQUISITES, array( 'install_plugins' => false ) ),
+			);
+			\add_filter( 'user_has_cap', static function ( array $grants ): array {
+				$grants['install_plugins'] = true;
+				$grants['view_site_health_checks'] = true;
+				$grants['install_languages'] = true;
+				return $grants;
+			}, 5 );
+			$result = $this->apply_cap_filters( $user );
+
+			$this->assertEmpty( $result['install_plugins'] ?? null );
+			$this->assertEmpty( $result['view_site_health_checks'] ?? null );
+			$this->assertEmpty( $result['install_languages'] ?? null );
+			$this->assertTrue( $result['resume_plugins'] );
+			$this->assertTrue( $result['resume_themes'] );
+		} finally {
+			remove_all_filters( 'user_has_cap' );
+		}
+	}
+
+	public function test_respects_removed_core_callback_and_later_denials(): void {
+		$this->register_core_grant_filters( false );
+		try {
+			$GLOBALS['wp_test_roles']['administrator']['capabilities'] += self::ADMIN_PREREQUISITES;
+			OAuthRequestContext::set( 7, array(), 'https://example.com/wp-json/mcp/x', 'client-x', 1, 'administrator' );
+			$user = (object) array(
+				'ID' => 7,
+				'allcaps' => self::ADMIN_PREREQUISITES + array( 'view_site_health_checks' => true ),
+			);
+			\add_filter( 'user_has_cap', static function ( array $grants ): array {
+				$grants['resume_themes'] = false;
+				return $grants;
+			}, 11 );
+			$result = $this->apply_cap_filters( $user );
+
+			$this->assertEmpty( $result['view_site_health_checks'] ?? null );
+			$this->assertFalse( $result['resume_themes'] );
+			$this->assertTrue( $result['resume_plugins'] );
+			$this->assertTrue( $result['install_languages'] );
+		} finally {
+			remove_all_filters( 'user_has_cap' );
+		}
+	}
+
+	private function register_core_grant_filters( bool $register_site_health = true ): void {
+		require_once dirname( __DIR__, 3 ) . '/fixtures/wordpress-derived-caps.php';
+		\add_filter( 'user_has_cap', 'wp_maybe_grant_install_languages_cap', 1 );
+		\add_filter( 'user_has_cap', 'wp_maybe_grant_resume_extensions_caps', 1 );
+		if ( $register_site_health ) {
+			\add_filter( 'user_has_cap', 'wp_maybe_grant_site_health_caps', 1, 4 );
+		}
+		\add_filter( 'user_has_cap', array( SelectedRoleEnforcer::class, 'apply' ), 10, 4 );
+	}
+
+	private function apply_cap_filters( object $user ): array {
+		// The adapter test bootstrap dispatches in registration order.
+		usort( $GLOBALS['wp_test_filters']['user_has_cap'], static fn( array $a, array $b ): int => $a['pri'] <=> $b['pri'] );
+		return \apply_filters( 'user_has_cap', $user->allcaps, array( 'view_site_health_checks' ), array( 'view_site_health_checks', $user->ID ), $user );
 	}
 
 	// -------------------------------------------------------------------------
@@ -201,7 +352,7 @@ final class SelectedRoleEnforcerTest extends TestCase {
 
 		OAuthRequestContext::set( 7, array(), 'https://example.com/wp-json/mcp/x', 'client-x', 1, 'custom' );
 
-		$allcaps = array( 'manage_options' => true );
+		$allcaps = array( 'manage_options' => true, 'custom_cap' => true );
 		$user    = (object) array( 'ID' => 7 );
 
 		$result = SelectedRoleEnforcer::apply( $allcaps, array( 'custom_cap' ), array(), $user );

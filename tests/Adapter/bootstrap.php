@@ -375,6 +375,21 @@ if ( ! function_exists( 'add_filter' ) ) {
 	}
 }
 
+if ( ! function_exists( 'has_filter' ) ) {
+	function has_filter( $hook, $callback = false ) {
+		$registered = $GLOBALS['wp_test_filters'][ $hook ] ?? array();
+		if ( false === $callback ) {
+			return ! empty( $registered );
+		}
+		foreach ( (array) $registered as $entry ) {
+			if ( is_array( $entry ) && ( $entry['cb'] ?? null ) === $callback ) {
+				return $entry['pri'];
+			}
+		}
+		return false;
+	}
+}
+
 if ( ! function_exists( 'remove_all_filters' ) ) {
 	function remove_all_filters( $hook = null ) {
 		if ( null === $hook ) {

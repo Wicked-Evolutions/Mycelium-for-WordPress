@@ -6,9 +6,9 @@
  * (Appendix H.4.5 role switcher), that choice is persisted on the auth-code
  * → access-token → refresh-token chain and surfaced via OAuthRequestContext::
  * selected_role(). This enforcer wires the persisted role into WordPress'
- * capability resolution: for the OAuth-bound user on this request, $allcaps
- * is replaced with the chosen role's capability map. All other users on the
- * same request, and all non-OAuth requests, are passed through untouched.
+ * capability resolution: for the OAuth-bound user on this request, only
+ * WordPress grants supported by the chosen role survive. All other users
+ * on the same request and all non-OAuth requests pass through untouched.
  *
  * Why a `user_has_cap` filter instead of mutating $current_user->roles /
  * allcaps directly: this is request-scoped, reversible, and orthogonal to
@@ -63,18 +63,15 @@ final class SelectedRoleEnforcer {
 	 *   1. Not an OAuth request — request was authenticated by a non-Bearer
 	 *      mechanism (cookie, application password, etc.); selected_role does
 	 *      not apply.
-	 *   2. selected_role is empty — single-role operator, or a token issued
-	 *      via the auto-approve path. Today's behavior preserved (full caps).
+	 *   2. selected_role is empty — the token carries no role restriction.
 	 *   3. The user being checked is not the OAuth-bound user — defensive
 	 *      guard for code that does cap checks against arbitrary users
 	 *      (e.g. admin UI checking another user's caps); we never downgrade
 	 *      a user that did not authenticate via this token.
 	 *
-	 * On the downgrade path, $allcaps is replaced wholesale with the role's
-	 * capability map. The role's caps are looked up at filter time (not
-	 * cached on context) so that capability changes via filters like
-	 * `role_has_cap` or runtime role-cap edits are reflected on the next
-	 * cap check, matching how WP normally resolves caps.
+	 * On the downgrade path, evaluate core's derived grants on the narrowed
+	 * role capabilities. Earlier filters, explicit denials and the normal
+	 * WordPress meta-capability checks still restrict the result.
 	 *
 	 * @param array         $allcaps All caps the user is asserted to have.
 	 * @param array         $caps    Capabilities required for this check.
@@ -106,7 +103,47 @@ final class SelectedRoleEnforcer {
 			return $allcaps;
 		}
 
-		return self::role_capabilities( $role );
+		$role_caps = self::role_capabilities( $role );
+		if ( ! $role_caps ) {
+			return array();
+		}
+
+		$granted     = array_filter( $allcaps );
+		$is_denied   = static fn( $grant ): bool => ! $grant;
+		$denied      = array_filter( $role_caps, $is_denied );
+		// Core may set a derived grant to true over a stored explicit denial.
+		foreach ( array( $user->allcaps ?? null, $user->caps ?? null ) as $stored_caps ) {
+			if ( is_array( $stored_caps ) ) {
+				$denied += array_filter( $stored_caps, $is_denied );
+			}
+		}
+
+		$scoped = array_diff_key( array_intersect_key( $role_caps, $granted ), $denied );
+		if ( ! $scoped ) {
+			return array();
+		}
+
+		// Core's earlier callbacks saw the user's combined roles. Evaluate the
+		// same grant rules using only prerequisites from the selected role.
+		if ( self::core_grant_filter_is_active( 'wp_maybe_grant_install_languages_cap' ) ) {
+			$scoped = wp_maybe_grant_install_languages_cap( $scoped );
+		}
+		if ( self::core_grant_filter_is_active( 'wp_maybe_grant_resume_extensions_caps' ) ) {
+			$scoped = wp_maybe_grant_resume_extensions_caps( $scoped );
+		}
+		if ( is_object( $user ) && self::core_grant_filter_is_active( 'wp_maybe_grant_site_health_caps' ) ) {
+			$scoped = wp_maybe_grant_site_health_caps( $scoped, $caps, $args, $user );
+		}
+
+		// Keep earlier removals and denials, including on derived grants.
+		return array_diff_key( array_intersect_key( $scoped, $granted ), $denied );
+	}
+
+	/** Respect sites that remove one of the default WordPress grant callbacks. */
+	private static function core_grant_filter_is_active( string $callback ): bool {
+		return function_exists( $callback )
+			&& function_exists( 'has_filter' )
+			&& false !== has_filter( 'user_has_cap', $callback );
 	}
 
 	/**
