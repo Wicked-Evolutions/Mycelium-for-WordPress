@@ -63,7 +63,7 @@ function fluent_abilities_player_register_bunny_abilities() {
 
 	$reg->read( 'fluent-player/bunny-stream-list-libraries', array(
 		'label'         => 'Bunny Stream — list libraries',
-		'description'   => 'List Bunny Stream libraries available on the connected account.',
+		'description'   => 'List library IDs and names on an enabled Bunny Stream account without refreshing stored settings.',
 		'category'      => 'fluent-player',
 		'output_schema' => array(
 			'type'       => 'object',
@@ -72,24 +72,55 @@ function fluent_abilities_player_register_bunny_abilities() {
 				'libraries' => array(
 					'type'  => 'array',
 					'items' => array(
-						'type'        => array( 'string', 'array', 'object' ),
-						'description' => 'Library records, a nested list from the FluentPlayer Pro envelope, or a legacy provider message.',
-						'properties'  => array(
-							'id'   => array( 'type' => array( 'integer', 'string', 'null' ) ),
-							'name' => array( 'type' => array( 'string', 'null' ) ),
+						'type'       => 'object',
+						'required'   => array( 'id', 'name' ),
+						'properties' => array(
+							'id'   => array( 'type' => array( 'integer', 'string' ) ),
+							'name' => array( 'type' => 'string' ),
 						),
-						'items'       => array( 'type' => 'object' ),
+						'additionalProperties' => false,
 					),
 				),
 			),
 		),
-		'callback'      => function ( $input ) use ( $call ) {
-			$result    = $call( '\FluentPlayerPro\App\Http\Controllers\BunnyCDNController', 'getLibraries', $input );
-			if ( is_wp_error( $result ) ) {
-				return $result;
+		'callback'      => static function () {
+			$integration = \FluentPlayerPro\App\Integrations\BunnyCDNStreamIntegration::class;
+			try {
+				$integrations = apply_filters( 'fluent_player/integrations', array() );
+				$registered   = is_array( $integrations ) ? $integrations['bunnycdn_stream'] ?? null : null;
+				if ( ! is_string( $registered ) || $integration !== ltrim( $registered, '\\' )
+					|| ! class_exists( $integration ) || ! method_exists( $integration, 'getClient' ) ) {
+					return fluent_abilities_error( 'integration_unavailable', 'Bunny Stream read access is unavailable.' );
+				}
+				// The vendor controller's list calls a service that refreshes stored
+				// integration settings. The client itself issues only the library GET.
+				$client = ( new $integration() )->getClient();
+				if ( is_wp_error( $client ) ) {
+					return fluent_abilities_error( 'integration_not_configured', 'Bunny Stream is not enabled or configured.' );
+				}
+				if ( ! is_object( $client ) || \FluentPlayerPro\App\Libraries\BunnyCDN::class !== get_class( $client ) || ! is_callable( array( $client, 'getLibraries' ) ) ) {
+					return fluent_abilities_error( 'integration_unavailable', 'Bunny Stream read access is unavailable.' );
+				}
+				$result = $client->getLibraries();
+			} catch ( \Throwable $e ) {
+				return fluent_abilities_error( 'vendor_error', 'Could not list Bunny Stream libraries.' );
 			}
-			$items     = $result['libraries'] ?? ( is_array( $result ) ? array_values( $result ) : array() );
-			return array( 'libraries' => $items, 'total' => is_array( $items ) ? count( $items ) : 0 );
+			if ( ! is_array( $result ) || ! array_is_list( $result ) ) {
+				return fluent_abilities_error( 'vendor_error', 'Could not list Bunny Stream libraries.' );
+			}
+			$libraries = array();
+			foreach ( $result as $library ) {
+				if ( ! is_array( $library ) ) {
+					return fluent_abilities_error( 'vendor_error', 'Bunny Stream returned an invalid library list.' );
+				}
+				$id   = $library['Id'] ?? null;
+				$name = is_string( $library['Name'] ?? null ) ? sanitize_text_field( $library['Name'] ) : '';
+				if ( ! ( ( is_int( $id ) && $id > 0 ) || ( is_string( $id ) && preg_match( '/^[1-9][0-9]*$/D', $id ) ) ) || '' === $name ) {
+					return fluent_abilities_error( 'vendor_error', 'Bunny Stream returned an invalid library list.' );
+				}
+				$libraries[] = array( 'id' => $id, 'name' => $name );
+			}
+			return array( 'libraries' => $libraries, 'total' => count( $libraries ) );
 		},
 	) );
 

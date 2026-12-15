@@ -17,7 +17,7 @@ PLAYER_ARRAY_ITEMS = {
     "analytics-video-location-breakdown": (("countries", "data"), {"object"}),
     "analytics-video-retention": (("retention_curve", "data"), {"object"}),
     "analytics-video-top-users": (("viewers",), {"object"}),
-    "bunny-stream-list-libraries": (("libraries",), {"object", "array", "string"}),
+    "bunny-stream-list-libraries": (("libraries",), {"object"}),
     "get-youtube-captions": (("captions",), {"object", "array", "boolean", "string"}),
     "mux-get-asset-captions": (("items",), {"object", "string"}),
     "mux-get-delivery-usage": (("data",), {"object", "array", "integer", "string"}),
