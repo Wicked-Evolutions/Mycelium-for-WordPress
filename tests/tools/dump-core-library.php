@@ -14,9 +14,7 @@
  *     "abilities": [ { slug, category, operation, tier,
  *                      input_schema, output_schema, meta } ] }
  *
- * operation prefers the Registrar's explicit meta.annotations.permission value,
- * then falls back to readonly/destructive hints for inherited registrations.
- * This keeps authorization class separate from a stricter MCP safety hint.
+ * Authorization operation and declared behavior flags are projected separately.
  * Tier comes from meta.tier. The snapshot drives:
  *   - check_abilities.py: scoped slug/category/operation/tier diff vs the
  *     category-scoped subset of afa-abilities.json,
@@ -101,29 +99,7 @@ $registry->register_categories();
 // wp_abilities_api_init at include time; fire it now.
 do_action( 'wp_abilities_api_init' );
 
-/**
- * Resolve the authorization operation from emitted annotations.
- *
- * Registrar-authored abilities carry an explicit permission value. Prefer it
- * because destructive is also an MCP safety hint: a write may legitimately be
- * marked destructive without becoming a delete permission.
- *
- * @param array $meta The ability's meta block.
- * @return string
- */
-function myc_operation_from_meta( array $meta ) {
-	$ann = $meta['annotations'] ?? array();
-	if ( isset( $ann['permission'] ) && in_array( $ann['permission'], array( 'read', 'write', 'delete' ), true ) ) {
-		return $ann['permission'];
-	}
-	if ( ! empty( $ann['readonly'] ) ) {
-		return 'read';
-	}
-	if ( ! empty( $ann['destructive'] ) ) {
-		return 'delete';
-	}
-	return 'write';
-}
+require_once __DIR__ . '/ability-inventory-fields.php';
 
 $abilities = array();
 foreach ( wp_get_abilities() as $slug => $args ) {
@@ -131,9 +107,8 @@ foreach ( wp_get_abilities() as $slug => $args ) {
 	$entry = array(
 		'slug'      => $slug,
 		'category'  => $args['category'] ?? null,
-		'operation' => myc_operation_from_meta( $meta ),
 		'tier'      => $meta['tier'] ?? null,
-	);
+	) + myc_inventory_fields( wp_get_ability( $slug ) );
 	if ( isset( $args['input_schema'] ) ) {
 		$entry['input_schema'] = $args['input_schema'];
 	}

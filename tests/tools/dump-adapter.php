@@ -17,9 +17,8 @@
  * Unlike the static check_oauth extraction, this tool REGISTERS the abilities by
  * calling the moved subsystem's registration methods directly (the same methods
  * the boot wiring hooks onto wp_abilities_api_init / the default category init),
- * then projects every emitted ability into the contracts snapshot shape, with
- * operation derived from meta.annotations (readonly => read, destructive =>
- * delete, else => write — the same rule dump-suites.php uses) and tier from meta.
+ * then projects every emitted ability into the contracts snapshot shape.
+ * The two dispatchers retain their historical fixture operations explicitly.
  * The schemas are static literals in each registration array, so the emission is
  * the real shipped schema shape.
  *
@@ -72,23 +71,14 @@ ExecuteAbilityAbility::register();
 BatchExecuteAbility::register();
 SettingsAbilities::register_all();
 
-/**
- * Derive the operation type (read/write/delete) from emitted annotations — the
- * same rule the static fixture and dump-suites.php use.
- *
- * @param array $meta The ability's meta block.
- * @return string
- */
-function myc_adapter_operation_from_meta( array $meta ) {
-	$ann = $meta['annotations'] ?? array();
-	if ( ! empty( $ann['readonly'] ) ) {
-		return 'read';
-	}
-	if ( ! empty( $ann['destructive'] ) ) {
-		return 'delete';
-	}
-	return 'write';
-}
+require_once __DIR__ . '/ability-inventory-fields.php';
+
+// The frozen alpha fixture predates explicit read permission on the two
+// dispatchers. Keep its comparison field separate from current permission.
+$historical_operations = array(
+	'mcp-adapter/execute-ability' => 'delete',
+	'mcp-adapter/batch-execute'   => 'delete',
+);
 
 $abilities = array();
 foreach ( $GLOBALS['wp_test_abilities'] as $slug => $ability ) {
@@ -97,9 +87,8 @@ foreach ( $GLOBALS['wp_test_abilities'] as $slug => $ability ) {
 	$entry = array(
 		'slug'      => $slug,
 		'category'  => $ability->get_category(),
-		'operation' => myc_adapter_operation_from_meta( $meta ),
 		'tier'      => $meta['tier'] ?? null,
-	);
+	) + myc_inventory_fields( $ability, $historical_operations[ $slug ] ?? null );
 	$input  = $ability->get_input_schema();
 	$output = $ability->get_output_schema();
 	if ( ! empty( $input ) ) {
