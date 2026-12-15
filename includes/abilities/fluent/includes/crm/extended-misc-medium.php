@@ -20,6 +20,94 @@ defined( 'ABSPATH' ) || exit;
 
 add_action( 'wp_abilities_api_init', 'fluent_abilities_crm_register_extended_misc_medium', 11 );
 
+/**
+ * Validate the uncoerced full-set input and build the vendor fields list.
+ *
+ * @return array|WP_Error
+ */
+function fluent_abilities_crm_prepare_contact_field_replacement( array $input ) {
+	$fields = $input['fields'] ?? null;
+	if ( ! is_array( $fields ) || ! array_is_list( $fields ) ) {
+		return new WP_Error( 'fluent_crm_custom_fields_missing', 'A list of field definitions is required.' );
+	}
+	// WordPress schema validation accepts boolean-like strings and integers.
+	// Only the literal JSON true may confirm a full replacement.
+	if ( true !== ( $input['confirm_full_replace'] ?? null ) ) {
+		return new WP_Error(
+			'fluent_crm_custom_fields_destructive_unconfirmed',
+			'Pass confirm_full_replace: true to replace all definitions. Any omitted fields will be removed globally.'
+		);
+	}
+	if ( array() === $fields && true !== ( $input['confirm_clear_all'] ?? null ) ) {
+		return new WP_Error( 'fluent_crm_custom_fields_clear_unconfirmed', 'Also pass confirm_clear_all: true when removing all definitions.' );
+	}
+	$slugs           = array();
+	$generating_slug = false;
+	foreach ( $fields as $index => $field ) {
+		$field = $field instanceof \stdClass ? (array) $field : $field;
+		if ( ! is_array( $field )
+			|| ! is_string( $field['slug'] ?? null )
+			|| ! is_string( $field['label'] ?? null ) || '' === trim( $field['label'] )
+			|| ! is_string( $field['type'] ?? null ) || '' === trim( $field['type'] )
+			|| ( '' !== $field['slug'] && '' === trim( $field['slug'] ) ) ) {
+			return new WP_Error( 'fluent_crm_custom_fields_invalid', 'Each definition needs a label, a type, and a valid slug or an empty slug for vendor generation.' );
+		}
+		// FluentCRM de-duplicates with a loose comparison. An empty
+		// slug or "0" invokes its generator, which does not reserve
+		// earlier generated slugs in the same replacement.
+		$slug = $field['slug'];
+		if ( empty( $slug ) ) {
+			if ( $generating_slug ) {
+				return new WP_Error( 'fluent_crm_custom_fields_invalid', 'Supply explicit unique slugs when adding multiple definitions in one replacement.' );
+			}
+			$generating_slug = true;
+		} elseif ( in_array( $slug, $slugs, false ) ) {
+			return new WP_Error( 'fluent_crm_custom_fields_invalid', 'Full replacement requires distinct field slugs.' );
+		} else {
+			$slugs[] = $slug;
+		}
+		$fields[ $index ] = $field;
+	}
+	return $fields;
+}
+
+/**
+ * WordPress 7.1 REST validates before coercion, which would otherwise cast
+ * a string confirmation or malformed field list to a valid-looking value.
+ */
+function fluent_abilities_crm_validate_contact_field_replacement( $valid, $input, string $ability_name ) {
+	if ( true !== $valid || 'fluent-crm/update-contact-custom-fields' !== $ability_name ) {
+		return $valid;
+	}
+	$fields = fluent_abilities_crm_prepare_contact_field_replacement( (array) $input );
+	return is_wp_error( $fields ) ? $fields : $valid;
+}
+add_filter( 'wp_ability_validate_input', 'fluent_abilities_crm_validate_contact_field_replacement', 10, 3 );
+
+/**
+ * The native REST run route represents destructive idempotent abilities as
+ * DELETE. Query values are strings, so accept only explicit text "true" on
+ * this exact route, for an already well-formed nonempty replacements list.
+ */
+function fluent_abilities_crm_confirm_replacement_rest_query( $result, $server, $request ) {
+	if ( null !== $result || 'DELETE' !== $request->get_method()
+		|| '/wp-abilities/v1/abilities/fluent-crm/update-contact-custom-fields/run' !== rtrim( $request->get_route(), '/' ) ) {
+		return $result;
+	}
+	$query = $request->get_query_params();
+	$input = $query['input'] ?? null;
+	if ( ! is_array( $input ) || 'true' !== ( $input['confirm_full_replace'] ?? null ) || empty( $input['fields'] ) ) {
+		return $result;
+	}
+	$input['confirm_full_replace'] = true;
+	if ( ! is_wp_error( fluent_abilities_crm_prepare_contact_field_replacement( $input ) ) ) {
+		$query['input'] = $input;
+		$request->set_query_params( $query );
+	}
+	return $result;
+}
+add_filter( 'rest_pre_dispatch', 'fluent_abilities_crm_confirm_replacement_rest_query', 10, 3 );
+
 function fluent_abilities_crm_register_extended_misc_medium() {
 
 	$reg = new Fluent_Abilities_Registrar( 'crm' );
@@ -131,16 +219,16 @@ function fluent_abilities_crm_register_extended_misc_medium() {
 
 	$reg->write( 'fluent-crm/update-contact-custom-fields', array(
 		'label'         => 'Update CRM Contact Custom Field Definitions (DESTRUCTIVE — full replace)',
-		'description'   => 'DESTRUCTIVE FULL REPLACE. This ability replaces the entire custom-field definition set with the provided `fields` array — there is no merge mode. Any existing field NOT in `fields` is dropped globally for every contact. Empty array (`fields: []`) clears ALL custom-field definitions site-wide; that variant requires explicit `confirm_full_replace: true` and is otherwise rejected with a typed WP_Error. To preview the current set before replacing, read `fluent-crm/get-contact-custom-fields`. To rename a group only, use `fluent-crm/update-contact-custom-fields-group-name`. Source: \FluentCrm\App\Http\Controllers\CustomContactFieldsController::saveGlobalFields (PUT /custom-fields/contacts) — the previously cited CustomFieldsController::updateContactFields does not exist in the installed FluentCRM (Addendum 2 citation correction). V8 destructive annotation + V7 input whitelist applied.',
+		'description'   => 'Replace the entire global custom-field definition set. Any existing field omitted from fields is dropped for every contact. An empty list clears all definitions and also requires confirm_clear_all: true. Always pass confirm_full_replace: true. Use fluent-crm/get-contact-custom-fields to preview the current set or fluent-crm/update-contact-custom-fields-group-name to rename a group.',
 		'category'      => 'fluent-crm',
 		'annotations'   => array( 'destructive' => true ),
 		'input_schema'  => array(
 			'type'       => 'object',
-			'required'   => array( 'fields' ),
+			'required'   => array( 'fields', 'confirm_full_replace' ),
 			'properties' => array(
 				'fields'               => array(
 					'type'        => 'array',
-					'description' => 'Full replacement set of custom-field definitions. Any existing definition NOT in this array is dropped — there is no merge mode. Empty array clears all definitions globally and requires `confirm_full_replace: true`.',
+					'description' => 'Complete list of definitions to retain. Omitted definitions are removed and an empty list clears all definitions.',
 					'items'       => array(
 						'type'                 => 'object',
 						'required'             => array( 'slug', 'label', 'type' ),
@@ -157,32 +245,22 @@ function fluent_abilities_crm_register_extended_misc_medium() {
 				),
 				'confirm_full_replace' => array(
 					'type'        => 'boolean',
-					'description' => 'Required (must be true) when `fields` is the empty array `[]`. Guards against silent global wipe of all custom-field definitions. Without this confirmation an empty-array call returns a typed WP_Error and no vendor write occurs.',
+					'description' => 'Must be true to confirm replacement of the complete global definition set.',
+				),
+				'confirm_clear_all'    => array(
+					'type'        => 'boolean',
+					'description' => 'Must also be true when fields is empty to confirm clearing every definition.',
 				),
 			),
 		),
 		'output_schema' => fluent_abilities_schema_success_output(),
-		'callback'      => function ( $input ) use ( $proxy ) {
-			// V8 destructive-semantics guard. Vendor's PUT /custom-fields/contacts is
-			// a full-set replace; passing an empty array wipes every custom-field
-			// definition for every contact. Phase 2 of the v1.4.0 cold-start re-test
-			// wiped 8 production definitions on helenawillow this way. Refuse the
-			// destructive variant unless the caller passes confirm_full_replace:true.
-			$fields = isset( $input['fields'] ) && is_array( $input['fields'] ) ? $input['fields'] : null;
-			if ( null === $fields ) {
-				return new WP_Error(
-					'fluent_crm_custom_fields_missing',
-					'fluent-crm/update-contact-custom-fields requires `fields` (array). To clear all definitions, pass `fields: []` together with `confirm_full_replace: true`.'
-				);
+		'callback'      => static function ( $input ) use ( $proxy ) {
+			$fields = fluent_abilities_crm_prepare_contact_field_replacement( $input );
+			if ( is_wp_error( $fields ) ) {
+				return $fields;
 			}
-			if ( array() === $fields && empty( $input['confirm_full_replace'] ) ) {
-				return new WP_Error(
-					'fluent_crm_custom_fields_destructive_unconfirmed',
-					'fluent-crm/update-contact-custom-fields with `fields: []` clears ALL custom-field definitions globally (full-replace, not a delta). Pass `confirm_full_replace: true` to confirm this is intentional. Read `fluent-crm/get-contact-custom-fields` first to verify what will be destroyed.'
-				);
-			}
-			// V7: whitelist payload to vendor-consumed keys. The local confirmation
-			// flag is not part of the vendor contract.
+			// Dispatch through the vendor REST route so CustomFieldsPolicy still
+			// authorizes the operation. Only fields is a vendor parameter.
 			return $proxy( 'PUT', '/fluent-crm/v2/custom-fields/contacts', array( 'fields' => $fields ) );
 		},
 	) );

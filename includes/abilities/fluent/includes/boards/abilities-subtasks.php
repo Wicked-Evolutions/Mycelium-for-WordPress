@@ -8,10 +8,8 @@
  * Subtask groups live in fbs_task_metas with key=SUBTASK_GROUP_NAME (definitions)
  * and key=SUBTASK_GROUP_CHILD (subtask → group_id mapping).
  *
- * KD-6 ([#50]) — §4.4.7 move-subtask-to-board is DESTRUCTIVE: when a subtask is
- *   promoted to a top-level task on a different board, vendor cleans assignees,
- *   labels, watchers, custom fields, comments, and activities. Marked
- *   destructive=true with explicit warning.
+ * §4.4.7 move-subtask-to-board retains its destructive annotation. Promotion
+ * removes the subtask's own group linkage and is confined to the original board.
  *
  * @package Fluent_Abilities
  */
@@ -366,17 +364,20 @@ $reg->write( 'fluent-boards/update-subtask-position', array(
 // =========================================================================
 // §4.4.7 — move-subtask-to-board (DESTRUCTIVE — KD-6)
 // =========================================================================
+require_once __DIR__ . '/subtask-promotion.php';
+
 $reg->write( 'fluent-boards/move-subtask-to-board', array(
 	'label'       => 'Move Subtask To Board (DESTRUCTIVE)',
-	'description' => 'Promote a subtask to a top-level task on a target board and stage. DESTRUCTIVE: vendor strips assignees, labels, watchers, custom-field values, comments, and activity-log entries from the promoted task because it no longer belongs to the original board\'s relations (per KD-6 [#50]). Cross-board moves cannot be reverted.',
+	'description' => 'Promote a subtask to a top-level task in a stage on its original board. Pass confirm_move: true to detach the subtask from its group. Comments, assignments and other task data are preserved. Cross-board promotion is unavailable.',
 	'category'    => 'fluent-boards',
 	'input_schema' => array(
 		'type'       => 'object',
-		'required'   => array( 'board_id', 'subtask_id', 'stage_id' ),
+		'required'   => array( 'board_id', 'subtask_id', 'stage_id', 'confirm_move' ),
 		'properties' => array(
-			'board_id'   => array( 'type' => 'integer', 'description' => 'Target board id.' ),
-			'subtask_id' => array( 'type' => 'integer' ),
-			'stage_id'   => array( 'type' => 'integer', 'description' => 'Stage on the target board.' ),
+			'board_id'     => array( 'type' => 'integer', 'description' => 'The original board ID.' ),
+			'subtask_id'   => array( 'type' => 'integer' ),
+			'stage_id'     => array( 'type' => 'integer', 'description' => 'Destination stage on the original board.' ),
+			'confirm_move' => array( 'type' => 'boolean', 'description' => 'Must be true to confirm promotion and detach the group link.' ),
 		),
 	),
 	'output_schema' => fluent_abilities_schema_success_output( array(
@@ -385,30 +386,7 @@ $reg->write( 'fluent-boards/move-subtask-to-board', array(
 		'new_task_id'   => array( 'type' => 'integer' ),
 	) ),
 	'annotations' => array( 'destructive' => true, 'idempotent' => false ),
-	'callback'    => function( $input ) {
-		$tgt_board = (int) $input['board_id'];
-		$subtask_id = (int) $input['subtask_id'];
-		$stage_id   = (int) $input['stage_id'];
-		$subtask    = wpFluent()->table( 'fbs_tasks' )->where( 'id', $subtask_id )->whereNotNull( 'parent_id' )->first();
-		if ( ! $subtask ) {
-			return fluent_abilities_error( 'not_found', 'Subtask not found.' );
-		}
-		$src_parent = (int) $subtask->parent_id;
-		// Strip relations + comments + activities (mirrors vendor cleanup).
-		wpFluent()->table( 'fbs_comments' )->where( 'task_id', $subtask_id )->delete();
-		wpFluent()->table( 'fbs_activities' )->where( 'object_id', $subtask_id )->where( 'object_type', 'task_activity' )->delete();
-		wpFluent()->table( 'fbs_relations' )->where( 'object_id', $subtask_id )->whereIn( 'object_type', array( 'task_assignee', 'task_user_watch', 'task_label', 'TASK_CUSTOM_FIELD' ) )->delete();
-		wpFluent()->table( 'fbs_task_metas' )->where( 'task_id', $src_parent )->where( 'key', 'subtask_group_child' )->where( 'value', 'LIKE', '%i:' . $subtask_id . ';%' )->delete();
-		// Promote: clear parent_id, set new board/stage.
-		wpFluent()->table( 'fbs_tasks' )->where( 'id', $subtask_id )->update( array(
-			'parent_id'  => null,
-			'board_id'   => $tgt_board,
-			'stage_id'   => $stage_id,
-			'type'       => 'task',
-			'updated_at' => current_time( 'mysql' ),
-		) );
-		return array( 'success' => true, 'subtask_id' => $subtask_id, 'new_board_id' => $tgt_board, 'new_task_id' => $subtask_id );
-	},
+	'callback'    => 'fluent_abilities_boards_promote_subtask',
 ) );
 
 // =========================================================================
